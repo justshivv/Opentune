@@ -54,6 +54,7 @@ import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.collect.ImmutableList
 import kotlinx.coroutines.guava.future
 import com.opentune.data.DebugLog as Log
+import com.opentune.data.download.spokenDownload
 import com.opentune.data.isYouTubeId
 import com.opentune.data.subsonic.Subsonic
 import com.opentune.data.listenbrainz.ListenBrainz
@@ -2198,7 +2199,7 @@ class PlaybackService : MediaLibraryService() {
         override fun onPlayerError(error: PlaybackException) {
             val item = mediaSession?.player?.currentMediaItem
             val external = item?.localConfiguration?.uri?.let(::externalStreamKeyOf) != null
-            if (external) Log.e(TAG, "External playback failed: ${error.errorCodeName}")
+            if (external || item?.mediaId?.let(::spokenDownload) == true) Log.e(TAG, "External playback failed: ${error.errorCodeName}")
             else Log.e(TAG, "Playback error on ${item?.mediaId}: ${error.errorCodeName}", error)
             recover(error)
         }
@@ -3896,6 +3897,8 @@ class PlaybackService : MediaLibraryService() {
             uri?.let(::startupToken) != null -> "Loading audio…"
             LocalMusic.isLocal(item.mediaId) -> "Local file"
             Radio.isRadio(item.mediaId) -> "Internet radio"
+            uri?.scheme == "file" && spokenDownload(item.mediaId) -> "Downloaded file"
+            com.opentune.data.audiobooks.Audiobooks.isChapter(item.mediaId) -> "Audiobook"
             com.opentune.data.podcasts.PodcastFeeds.isFeedEpisode(item.mediaId) -> "Podcast feed"
             Subsonic.isSubsonic(item.mediaId) -> "Your music server"
             com.opentune.data.telegram.Telegram.isTelegram(item.mediaId) -> "Telegram"
@@ -4936,12 +4939,14 @@ class PlaybackService : MediaLibraryService() {
         val player = mediaSession?.player as? ExoPlayer ?: return
         val item = player.currentMediaItem ?: return
         val mediaId = item.mediaId
+        val logId = if (spokenDownload(mediaId)) "spoken audio" else mediaId
+        fun fallbackUri() = if (spokenDownload(mediaId)) trackUri(mediaId) else streamUri(mediaId, upgraded = false)
         val uri = item.localConfiguration?.uri?.let(::selectedUri)
         if (uri?.scheme == "file" && error.errorCode == PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND &&
-            com.opentune.data.isYouTubeId(mediaId) && Downloads.playbackEntry(mediaId)?.path != uri.path) {
+            com.opentune.data.download.downloadable(mediaId) && Downloads.playbackEntry(mediaId)?.path != uri.path) {
             // A removed file may have been replaced under another ID while it was queued.
             val replacement = Downloads.fileFor(mediaId)?.let { android.net.Uri.fromFile(it) }
-                ?: streamUri(mediaId, upgraded = false)
+                ?: fallbackUri()
             val index = player.currentMediaItemIndex
             val position = player.currentPosition
             player.replaceMediaItem(index, item.buildUpon().setUri(replacement).setMimeType(null).build())
@@ -4961,7 +4966,7 @@ class PlaybackService : MediaLibraryService() {
             }
             val index = player.currentMediaItemIndex
             val position = player.currentPosition
-            player.replaceMediaItem(index, item.buildUpon().setUri(streamUri(mediaId, upgraded = false)).setMimeType(null).build())
+            player.replaceMediaItem(index, item.buildUpon().setUri(fallbackUri()).setMimeType(null).build())
             player.seekTo(index, position)
             player.prepare()
             return
@@ -4970,7 +4975,7 @@ class PlaybackService : MediaLibraryService() {
         // plays on from its file.
         val file = if (uri?.scheme != "file") com.opentune.data.download.Downloads.fileFor(mediaId) else null
         if (file != null && (error.errorCode in IO_ERRORS || !AppSettings.isOnline())) {
-            Log.w(TAG, "Stream for $mediaId failed (${error.errorCodeName}); playing its download")
+            Log.w(TAG, "Stream for $logId failed (${error.errorCodeName}); playing its download")
             val index = player.currentMediaItemIndex
             val position = player.currentPosition
             player.replaceMediaItem(index, item.buildUpon().setUri(android.net.Uri.fromFile(file)).setMimeType(null).build())
@@ -5006,7 +5011,7 @@ class PlaybackService : MediaLibraryService() {
             // A size the listener chose wouldn't play (this phone couldn't decode it after all,
             // or its link was refused): the video goes on at Auto, where it stands, and stays on
             // Auto for the session. If Auto fails too, the branch below takes it back to the song.
-            Log.w(TAG, "Music video for $mediaId failed at ${chosenHeight}p (${error.errorCodeName}); trying Auto")
+            Log.w(TAG, "Music video for $logId failed at ${chosenHeight}p (${error.errorCodeName}); trying Auto")
             autoVideoOnly += mediaId
             StreamResolver.forgetVideo(mediaId)
             val cache = AudioCache.get(this)
@@ -5027,7 +5032,7 @@ class PlaybackService : MediaLibraryService() {
             // same place, out of video mode, rather than the retry and skip below, which
             // took the listener to the next song for tapping Video. The held picture is
             // forgotten, so the next tap resolves afresh.
-            Log.w(TAG, "Music video for $mediaId failed (${error.errorCodeName}); back to the song")
+            Log.w(TAG, "Music video for $logId failed (${error.errorCodeName}); back to the song")
             StreamResolver.forgetVideo(mediaId)
             // The video's cache key doesn't say which format filled it: a half-cached
             // picture from one format, finished from another, never parses. Cleared, so
@@ -5063,14 +5068,14 @@ class PlaybackService : MediaLibraryService() {
             val raw = item.localConfiguration?.uri
             val index = player.currentMediaItemIndex
             val position = player.currentPosition
-            Log.w(TAG, "Add-on stream for $mediaId failed (${error.errorCodeName}) at ${position}ms; asking ${addonFile.provider} again")
+            Log.w(TAG, "Add-on stream for $logId failed (${error.errorCodeName}) at ${position}ms; asking ${addonFile.provider} again")
             addonRetry?.cancel()
             addonRetry = scope.launch {
                 val fresh = withContext(Dispatchers.IO) { runCatching { ExternalStreams.renewPlaying(mediaId, addonKey) }.getOrNull() }
                 // Skipped, swapped or already playing again meanwhile: nothing to do.
                 if (player.currentMediaItem?.mediaId != mediaId || player.currentMediaItem?.localConfiguration?.uri != raw || player.playerError == null) return@launch
                 if (fresh != null) {
-                    Log.i(TAG, "${addonFile.provider} gave $mediaId a new link; carrying on at ${position}ms")
+                    Log.i(TAG, "${addonFile.provider} gave $logId a new link; carrying on at ${position}ms")
                     player.seekTo(index, position)
                     player.prepare()
                 } else {
@@ -5082,7 +5087,7 @@ class PlaybackService : MediaLibraryService() {
             return
         }
         if (uri != null && (isUpgradedUri(uri) || externalStreamKeyOf(uri) != null)) {
-            Log.w(TAG, "Upgraded stream for $mediaId failed (${error.errorCodeName}); back to the one before it")
+            Log.w(TAG, "Upgraded stream for $logId failed (${error.errorCodeName}); back to the one before it")
             StreamResolver.dropUpgrade(mediaId)
             externalStreamKeyOf(uri)?.let { ExternalStreams.failed(mediaId, it) }
             val index = player.currentMediaItemIndex
@@ -5100,19 +5105,19 @@ class PlaybackService : MediaLibraryService() {
             .any { it is StreamResolver.PermanentlyUnplayableException }
 
         if (!permanent && retriedMediaId != mediaId) {
-            Log.w(TAG, "Retrying $mediaId after ${error.errorCodeName}")
+            Log.w(TAG, "Retrying $logId after ${error.errorCodeName}")
             retriedMediaId = mediaId
             player.prepare()
             return
         }
         failedInRow++
         if (failedInRow >= MAX_FAILED_IN_ROW) {
-            Log.w(TAG, "$failedInRow tracks in a row failed (last: $mediaId, ${error.errorCodeName}); stopping")
+            Log.w(TAG, "$failedInRow tracks in a row failed (last: $logId, ${error.errorCodeName}); stopping")
             failedInRow = 0
             return
         }
         if (player.hasNextMediaItem()) {
-            Log.w(TAG, "Skipping $mediaId after ${error.errorCodeName}")
+            Log.w(TAG, "Skipping $logId after ${error.errorCodeName}")
             player.seekToNextMediaItem()
             player.prepare()
         }

@@ -1,0 +1,136 @@
+package com.opentune.data.download
+
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import androidx.work.Configuration
+import androidx.work.WorkManager
+import com.opentune.data.DataBackup
+import com.opentune.data.isYouTubeId
+import com.opentune.data.model.Song
+import com.opentune.data.podcasts.PodcastFeeds
+import com.opentune.data.settings.AppSettings
+import com.opentune.playback.trackUri
+import java.net.ServerSocket
+import kotlin.concurrent.thread
+import java.io.File
+import java.io.IOException
+import java.net.InetSocketAddress
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.runBlocking
+import okhttp3.OkHttpClient
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowLog
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], application = android.app.Application::class)
+class SpokenDownloadTest {
+    private val context: Context get() = ApplicationProvider.getApplicationContext()
+
+    @Before fun setup() {
+        runCatching { WorkManager.initialize(context, Configuration.Builder().build()) }
+        AppSettings.init(context)
+        Downloads.init(context)
+    }
+
+    @Test fun schedulingKeepsPrivateAndLongIdentifiersOutOfWorkNames() {
+        val url = "https://example.invalid/file?token=private-test-" + "a".repeat(12000)
+        val ids = listOf(PodcastFeeds.episodeId(url), "book:test/dir/chapter.mp3")
+        val songs = ids.map { Song(it, "Title", "Reader", null) }
+        assertEquals("abcdefghijk", downloadKey("abcdefghijk"))
+        assertEquals(songs, Downloads.selection(songs).wanted)
+        Downloads.enqueueAll(context, songs)
+        for (id in ids) {
+            assertFalse(isYouTubeId(id))
+            assertTrue(downloadKey(id).matches(Regex("spoken-[a-f0-9]{64}")))
+            assertNotNull(Downloads.entryNow(id)?.workId)
+            assertFalse(Downloads.downloadAgainLossless(context, id))
+            assertNull(Downloads.lyricsFileFor(id))
+        }
+        assertFalse(DataBackup.export(includePodcasts = false).toString().contains(ids.first()))
+        Downloads.cancelAll(context, songs)
+        assertTrue(ids.none { Downloads.entryNow(it) != null })
+        assertTrue(ShadowLog.getLogs().none { it.msg.contains("private-test-") || it.msg.contains(ids.first()) })
+    }
+
+    @Test fun redirectedEpisodeAndChapterPlayFromDiskAndRejectLoginPages() = runBlocking {
+        val server = ServerSocket().apply { bind(InetSocketAddress("127.0.0.1", 0)) }
+        val base = "http://127.0.0.1:${server.localPort}"
+        val ranged = AtomicBoolean()
+        // A header-only RIFF fixture, no audio samples.
+        val header = "524946462400000057415645666d74201000000001000100401f0000803e0000020010006461746100000000"
+            .chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+        val worker = thread(isDaemon = true) {
+            while (!server.isClosed) {
+                val socket = try { server.accept() } catch (_: IOException) { break }
+                socket.use {
+                    val reader = it.getInputStream().bufferedReader()
+                    val path = reader.readLine().split(' ')[1].substringBefore('?')
+                    while (true) {
+                        val line = reader.readLine().orEmpty()
+                        if (line.isEmpty()) break
+                        if (line.startsWith("Range:", ignoreCase = true)) ranged.set(true)
+                    }
+                    val output = it.getOutputStream()
+                    if (path == "/start") {
+                        output.write("HTTP/1.1 302 Found\r\nLocation: /episode.bin\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+                    } else {
+                        val bytes = if (path == "/login") "<html>Expired</html>".toByteArray() else header
+                        val type = when (path) {
+                            "/login" -> "audio/mpeg"
+                            "/episode.bin" -> "audio/wav"
+                            else -> "application/octet-stream"
+                        }
+                        output.write("HTTP/1.1 200 OK\r\nContent-Type: $type\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n".toByteArray())
+                        output.write(bytes)
+                    }
+                }
+            }
+        }
+        val dir = File(context.cacheDir, "spoken-test").apply { mkdirs() }
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            val url = base.toHttpUrl().newBuilder().encodedPath(request.url.encodedPath).build()
+            chain.proceed(request.newBuilder().url(url).build())
+        }.build()
+        val ids = listOf(PodcastFeeds.episodeId("$base/start?token=private-test"), "book:test/path/part 2.wav")
+        try {
+            Downloads.enqueueAll(context, ids.map { Song(it, "Title", "Reader", null) })
+            for (id in ids) {
+                var progress = 0f
+                val entry = checkNotNull(Downloads.entryNow(id))
+                assertNotNull(entry.workId)
+                SpokenDownload.save(entry, dir, client) { progress = it }
+                val saved = checkNotNull(Downloads.entryNow(id))
+                assertEquals(DownloadState.DONE, saved.state)
+                assertEquals(false, saved.fromYouTube)
+                assertNull(saved.loudnessDb)
+                val file = checkNotNull(Downloads.fileFor(id))
+                assertEquals(1f, progress)
+                assertEquals("${downloadKey(id)}.wav", file.name)
+                assertArrayEquals(header, file.readBytes())
+            }
+            val expired = PodcastFeeds.episodeId("$base/login?token=private-test")
+            val failure = runCatching { SpokenDownload.fetch(expired, dir, client) {} }.exceptionOrNull()
+            assertTrue(failure is IOException)
+            assertFalse(failure.toString().contains("private-test"))
+            assertTrue(dir.listFiles().orEmpty().none { it.extension == "part" })
+            assertFalse(ranged.get())
+        } finally {
+            server.close()
+            worker.join(2000)
+        }
+        try {
+            for (id in ids) assertEquals(Downloads.fileFor(id)?.path, trackUri(id).path)
+            assertTrue(ShadowLog.getLogs().none { it.msg.contains("private-test") || it.msg.contains(ids.first()) })
+        } finally {
+            ids.forEach { Downloads.remove(context, it) }
+            dir.deleteRecursively()
+        }
+    }
+}

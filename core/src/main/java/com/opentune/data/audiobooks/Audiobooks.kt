@@ -180,13 +180,8 @@ object Audiobooks {
 
     private fun inferredLastChapter(book: String, current: String, queue: List<String>): String? {
         val chapters = queue.filter { isChapter(it) && bookOf(it) == book }
-        val downloaded = com.opentune.data.download.Downloads.entries.value.values.filter {
-            it.state == com.opentune.data.download.DownloadState.DONE && isChapter(it.song.videoId) &&
-                bookOf(it.song.videoId) == book
-        }.map { it.song.videoId }
-        // A single queued chapter can be a standalone selection from a longer book.
-        if (chapters.size > 1 && current in chapters) return chapters.last()
-        return orderChapters(book, downloaded).lastOrNull()?.takeIf { current in downloaded }
+        // Downloaded chapters can be a sparse subset of the book.
+        return chapters.lastOrNull()?.takeIf { chapters.size > 1 && current in chapters }
     }
 
     /** Where to pick [chapterId] up, when it's the chapter its book was left in. */

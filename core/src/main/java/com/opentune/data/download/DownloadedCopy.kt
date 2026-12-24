@@ -150,5 +150,5 @@ object DownloadedCopy {
 
     /** "Download again in lossless" is offered for a finished copy that isn't lossless, when an add-on can supply one. */
     fun canRedownloadLossless(entry: DownloadEntry, addonCanDownload: Boolean): Boolean =
-        addonCanDownload && entry.state == DownloadState.DONE && entry.upgrade == null && !lossless(entry)
+        !spokenDownload(entry.song.videoId) && addonCanDownload && entry.state == DownloadState.DONE && entry.upgrade == null && !lossless(entry)
 }

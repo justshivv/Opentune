@@ -52,10 +52,11 @@ fun trackUri(videoId: String): Uri = when {
     Subsonic.isSubsonic(videoId) -> Subsonic.streamUrl(videoId)?.let(Uri::parse) ?: Uri.EMPTY
     // A station streams from its own server.
     Radio.isRadio(videoId) -> Radio.streamUrl(videoId)?.let(Uri::parse) ?: Uri.EMPTY
-    // An audiobook's chapter plays straight from the Internet Archive.
-    com.opentune.data.audiobooks.Audiobooks.isChapter(videoId) -> Uri.parse(com.opentune.data.audiobooks.Audiobooks.urlOf(videoId))
-    // A podcast episode from the show's own feed plays straight from its audio file.
-    com.opentune.data.podcasts.PodcastFeeds.isFeedEpisode(videoId) -> Uri.parse(com.opentune.data.podcasts.PodcastFeeds.urlOf(videoId))
+    // Prefer the saved enclosure even when the phone streams downloaded music online.
+    com.opentune.data.audiobooks.Audiobooks.isChapter(videoId) ->
+        Downloads.fileFor(videoId)?.let(Uri::fromFile) ?: Uri.parse(com.opentune.data.audiobooks.Audiobooks.urlOf(videoId))
+    com.opentune.data.podcasts.PodcastFeeds.isFeedEpisode(videoId) ->
+        Downloads.fileFor(videoId)?.let(Uri::fromFile) ?: Uri.parse(com.opentune.data.podcasts.PodcastFeeds.urlOf(videoId))
     // A download plays its file offline. With internet it streams in the best quality
     // found, on Wi-Fi only or on any network as chosen, unless the file is lossless.
     else -> Downloads.playableFile(videoId)?.let(Uri::fromFile)

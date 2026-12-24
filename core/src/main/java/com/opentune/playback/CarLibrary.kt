@@ -439,7 +439,7 @@ class CarLibrary(
         val useLocal = download || !online()
         val items = songs.mapIndexedNotNull { index, song ->
             if (hideExplicit() && song.isExplicit == true) return@mapIndexedNotNull null
-            val file = if (useLocal) Downloads.fileFor(song.videoId) else null
+            val file = if (useLocal) Downloads.copyOf(song)?.let { Downloads.fileFor(it.song.videoId) } else null
             if (download && file == null) return@mapIndexedNotNull null
             val item = song.toMediaItem().buildUpon().apply {
                 file?.let { setUri(Uri.fromFile(it)) }
@@ -460,20 +460,17 @@ class CarLibrary(
     private suspend fun continueBook(bookId: String): MediaSession.MediaItemsWithStartPosition? {
         val local = downloadedChapters(bookId)
         val initial = Audiobooks.progress.value[bookId] ?: return null
-        val localIds = local.map(Song::videoId)
-        val localIndex = if (initial.chapterEnded) {
-            val next = Audiobooks.nextChapter(initial)
-            if (next != null) localIds.indexOf(next).takeIf { it >= 0 } else initial.resumeIndex(localIds)
-        } else initial.resumeIndex(localIds)
-        if (localIndex != null) {
-            return queue(local, localIndex, initial.positionFor(local[localIndex].videoId) ?: 0L,
-                explicit = true, download = true)
-        }
         val stored = Audiobooks.savedOrder(bookId)
         val previous = collectionPages[BOOK_PAGE + Uri.encode(bookId)]?.previous().orEmpty()
-        val chapters = if (initial.chapterEnded && initial.chapterId in stored) {
+        // Files alone are a sparse subset. Keep missing chapters in the queue so
+        // starting at a download never silently skips the middle of the book.
+        val chapters = if (initial.chapterId in stored && (initial.chapterEnded || local.isNotEmpty())) {
             val byId = (previous + local).associateBy { it.videoId }
             stored.map { byId[it] ?: bookSong(initial).copy(videoId = it) }
+        } else if (stored.isEmpty() && initial.lastChapterId == local.lastOrNull()?.videoId &&
+            initial.resumeIndex(local.map(Song::videoId)) != null && local.isNotEmpty()
+        ) {
+            local
         } else loadOr(emptyList()) { bookChapters(bookId, Audiobooks.nextChapter(initial) ?: initial.chapterId) }
         // Re-read after the network request. The listener may have moved to a new chapter.
         val saved = Audiobooks.progress.value[bookId] ?: return null
@@ -585,7 +582,9 @@ class CarLibrary(
     private fun playable(id: String): Boolean =
         online() || LocalMusic.isLocal(id) || Downloads.fileFor(id) != null
 
-    private fun available(songs: List<Song>): List<Song> = filtered(songs).filter { playable(it.videoId) }
+    private fun available(songs: List<Song>): List<Song> = filtered(songs).filter { song ->
+        playable(song.videoId) || Downloads.copyOf(song)?.let { Downloads.fileFor(it.song.videoId) } != null
+    }
 
     // Scanning every saved album on each tab switch is costly. Cache track IDs briefly,
     // scoped to the library owner, and check file availability against current downloads.
@@ -852,6 +851,7 @@ class CarLibrary(
         category(DOWNLOAD_ALBUMS, "Albums", AppIcons.Album),
         category(DOWNLOAD_ARTISTS, "Artists", AppIcons.Person),
         category(DOWNLOAD_PODCASTS, "Podcasts", AppIcons.Podcasts),
+        category(DOWNLOAD_BOOKS, "Books", AppIcons.MenuBook),
     )
 
     private fun category(id: String, title: String, icon: Int): MediaItem =

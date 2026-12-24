@@ -10,7 +10,7 @@ import java.io.IOException
 /** Use the same container sniffers as playback before marking a download complete. */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 internal object DownloadAudio {
-    fun validate(file: File, expected: com.opentune.data.addons.AddonStream? = null) {
+    fun validate(file: File, expected: com.opentune.data.addons.AddonStream? = null, spoken: Boolean = false) {
         if (expected?.codec == "flac") {
             val header = ByteArray(42).also { bytes -> java.io.DataInputStream(file.inputStream()).use { it.readFully(bytes) } }
             val actual = com.opentune.data.lossless.LosslessSource.flacInfo(header)
@@ -20,7 +20,11 @@ internal object DownloadAudio {
                 throw IOException("The downloaded FLAC quality changed; trying another source")
         }
         if (file.length() == 0L) throw IOException("The server returned empty audio")
-        val extractors = arrayOf(Mp4Extractor(), FragmentedMp4Extractor(), MatroskaExtractor(), androidx.media3.extractor.flac.FlacExtractor(), androidx.media3.extractor.wav.WavExtractor(), androidx.media3.extractor.ogg.OggExtractor())
+        val extractors = mutableListOf<androidx.media3.extractor.Extractor>(Mp4Extractor(), FragmentedMp4Extractor(), MatroskaExtractor(), androidx.media3.extractor.flac.FlacExtractor(), androidx.media3.extractor.wav.WavExtractor(), androidx.media3.extractor.ogg.OggExtractor())
+        if (spoken) {
+            extractors.add(androidx.media3.extractor.mp3.Mp3Extractor())
+            extractors.add(androidx.media3.extractor.ts.AdtsExtractor())
+        }
         try {
             val playable = extractors.any { extractor ->
                 file.inputStream().buffered().use { stream ->

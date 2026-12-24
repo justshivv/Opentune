@@ -33,6 +33,7 @@ import kotlinx.serialization.json.put
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -254,7 +255,7 @@ class CarLibraryTest {
             val library = car.children(CarLibrary.LIBRARY, browser).map { it.mediaId }
             val hidden = if (limit in 2..3) all - expected.toSet() else emptyList()
             assertEquals(hidden + CarLibrary.DOWNLOADS, library.take(hidden.size + 1))
-            assertEquals(listOf("Playlists", "Albums", "Artists", "Podcasts"),
+            assertEquals(listOf("Playlists", "Albums", "Artists", "Podcasts", "Books"),
                 car.children(CarLibrary.DOWNLOADS, browser).map { it.mediaMetadata.title.toString() })
         }
     }
@@ -828,6 +829,7 @@ class CarLibraryTest {
         }
         try {
             val show = car.children(CarLibrary.DOWNLOAD_PODCASTS, null).single { it.mediaMetadata.title == "A show" }
+            assertTrue(car.children(CarLibrary.DOWNLOADS, null).any { it.mediaId == CarLibrary.DOWNLOAD_BOOKS })
             val bookFolder = car.children(CarLibrary.DOWNLOAD_BOOKS, null).single { it.mediaMetadata.title == "A book" }
             assertTrue(car.children(CarLibrary.DOWNLOAD_TRACKS, null).none { it.mediaId.endsWith(episode.videoId) || it.mediaId.endsWith(book.videoId) })
             for ((parent, id) in listOf(show.mediaId to episode.videoId, bookFolder.mediaId to book.videoId)) {
@@ -1156,7 +1158,26 @@ class CarLibraryTest {
     }
 
     @Test
-    fun lastChapterCanBeInferredWithoutCatalogue() = runBlocking {
+    fun partialBookKeepsUndownloadedChaptersInOrder() = runBlocking {
+        Audiobooks.init(context)
+        val ids = (1..5).map { "book:sparse/$it.mp3" }
+        Audiobooks.rememberChapters("sparse", ids.mapIndexed { i, id -> Audiobooks.Chapter(id, i + 1, id, 60_000L) })
+        Audiobooks.save(ids[1], 21_000, "Sparse", "Reader")
+        withDownloadedFiles(listOf(ids[1], ids[4])) {
+            car.loadBook = { _, _ -> throw AssertionError("Unexpected network request") }
+            val tile = car.homeResumeItems().single { it.mediaId.endsWith(ids[1]) }
+            val queue = car.resolve(listOf(tile), 0, 0)
+            assertEquals(ids, queue.mediaItems.map { it.mediaId })
+            assertEquals(1, queue.startIndex)
+            assertEquals(21_000L, queue.startPositionMs)
+            assertEquals(listOf("https", "file", "https", "https", "file"), queue.mediaItems.map { it.localConfiguration?.uri?.scheme })
+            Audiobooks.save(ids[1], 60_000, "Sparse", "Reader", reachedEnd = true)
+            assertEquals(2, car.resolve(listOf(tile), 0, 0).startIndex)
+        }
+    }
+
+    @Test
+    fun lastChapterCanBeInferredFromQueueButNotDownloads() = runBlocking {
         Audiobooks.init(context)
         val queue = listOf("book:fromQueue/one", "book:fromQueue/two")
         Audiobooks.save(queue.last(), 40_000, "Book", "Author", reachedEnd = true, queueChapters = queue)
@@ -1164,7 +1185,7 @@ class CarLibraryTest {
         val files = listOf("book:fromFiles/10.mp3", "book:fromFiles/2.mp3")
         withDownloadedFiles(files) {
             Audiobooks.save(files.first(), 40_000, "Book", "Author", reachedEnd = true)
-            assertTrue(Audiobooks.progress.value.getValue("fromFiles").finished)
+            assertFalse(Audiobooks.progress.value.getValue("fromFiles").finished)
         }
     }
 
