@@ -127,7 +127,7 @@ private fun rememberSmartFacts(): SmartPlaylists.Facts? {
         // Only finished downloads count, so one on its way (whose progress ticks many times
         // a second) doesn't work the whole list out again with every tick.
         val finished = Downloads.entries
-            .map { all -> all.filterValues { it.state == com.opentune.data.download.DownloadState.DONE } }
+            .map { all -> all.filterValues { it.state == com.opentune.data.download.DownloadState.DONE && !com.opentune.data.download.isSpoken(it) } }
             .distinctUntilChanged()
         combine(History.records, LibraryStore.liked, finished, LibraryStore.playlists) { h, l, d, p ->
             SmartPlaylists.Facts(h, l, d, p)

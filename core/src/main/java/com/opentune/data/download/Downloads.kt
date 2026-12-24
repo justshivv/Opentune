@@ -509,6 +509,8 @@ object Downloads {
     suspend fun measureLoudness(videoId: String, urgent: Boolean = true): Boolean = com.opentune.playback.SpectralDecoder.measuringTurn(urgent) turn@{
         val found = _entries.value[videoId]?.takeIf { it.state == DownloadState.DONE } ?: return@turn false
         if (found.currentMeasurement() != null) return@turn true
+        // Hours of a book decoded for one figure: it plays as it is.
+        if (spokenDownload(videoId) && (found.fileDurationMs ?: DownloadCopies.duration(found.song.durationText) ?: 0L) > MAX_MEASURED_SPOKEN_MS) return@turn false
         val entry = found
         val path = entry.path ?: return@turn false
         val file = File(path).takeIf { it.isFile && it.length() == entry.bytes } ?: return@turn false
@@ -1150,6 +1152,7 @@ object Downloads {
     private fun workName(videoId: String) = "download:${downloadKey(videoId)}"
     private const val TAG = "downloads"
     private const val BACKGROUND_WAIT_MS = 60_000L
+    private const val MAX_MEASURED_SPOKEN_MS = 30 * 60_000L
     /** How long a file that wouldn't decode is left before it's tried again. */
     private const val UNMEASURABLE_RETRY_MS = 10 * 60_000L
     private const val BACKGROUND_GAP_MS = 2_000L
@@ -1236,7 +1239,9 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 checkSmartPolicy(force = true)
                 if (spoken) {
                     var last = -1000L
-                    SpokenDownload.save(entry, dir) { progress ->
+                    SpokenDownload.save(entry, dir, cover = {
+                        fetchArt(entry.song.thumbnailUrl.artworkAt(PLAYER_ART_PX), File(dir, "${downloadKey(id)}.jpg"))
+                    }) { progress ->
                         checkSmartPolicy()
                         val now = android.os.SystemClock.elapsedRealtime()
                         if (now - last >= 500L || progress >= 1f) {

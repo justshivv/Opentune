@@ -105,10 +105,12 @@ class SpokenDownloadTest {
                 var progress = 0f
                 val entry = checkNotNull(Downloads.entryNow(id))
                 assertNotNull(entry.workId)
-                SpokenDownload.save(entry, dir, client) { progress = it }
+                val cover = File(dir, "${downloadKey(id)}.jpg").apply { writeText("cover") }
+                SpokenDownload.save(entry, dir, client, cover = { cover }) { progress = it }
                 val saved = checkNotNull(Downloads.entryNow(id))
                 assertEquals(DownloadState.DONE, saved.state)
                 assertEquals(false, saved.fromYouTube)
+                assertEquals(cover, Downloads.artFor(id))
                 assertNull(saved.loudnessDb)
                 val file = checkNotNull(Downloads.fileFor(id))
                 assertEquals(1f, progress)
@@ -131,6 +133,30 @@ class SpokenDownloadTest {
         } finally {
             ids.forEach { Downloads.remove(context, it) }
             dir.deleteRecursively()
+        }
+    }
+
+    // A book is listed in its own order, apart from the songs, whatever order it was downloaded in.
+    @Test fun booksAndEpisodesAreListedApartFromSongs() {
+        fun entry(id: String, at: Long) = DownloadEntry(com.opentune.data.library.SongRef(id, id, "Reader"), state = DownloadState.DONE, addedAt = at)
+        val episode = PodcastFeeds.episodeId("https://example.invalid/a.mp3")
+        val all = listOf(entry("abcdefghijk", 9), entry("book:one/ch10.mp3", 5), entry("book:two/ch1.mp3", 7), entry("book:one/ch9.mp3", 6), entry(episode, 8))
+        assertEquals(listOf("abcdefghijk"), all.filterNot(::isSpoken).map { it.song.videoId })
+        assertEquals(listOf(episode), downloadedEpisodes(all).map { it.song.videoId })
+        assertEquals(listOf("book:two/ch1.mp3", "book:one/ch9.mp3", "book:one/ch10.mp3"), downloadedChapters(all).map { it.song.videoId })
+    }
+
+    @Test fun aLongChapterIsNotDecodedForItsLoudness() = runBlocking {
+        val id = "book:long/ch1.mp3"
+        val file = File(context.filesDir, "long.mp3").apply { writeText("audio") }
+        try {
+            Downloads.put(id) { DownloadEntry(com.opentune.data.library.SongRef(id, "One", "Reader"), state = DownloadState.DONE,
+                path = file.path, bytes = file.length(), fileDurationMs = 2 * 3_600_000L) }
+            assertFalse(Downloads.measureLoudness(id))
+            val tried = Downloads::class.java.getDeclaredField("unmeasurable").apply { isAccessible = true }.get(Downloads) as Map<*, *>
+            assertTrue("never opened", tried.keys.none { it.toString().startsWith(file.path) })
+        } finally {
+            Downloads.remove(context, id)
         }
     }
 }
