@@ -68,6 +68,7 @@ import com.opentune.data.model.QueueTier
 import com.opentune.data.model.Song
 import com.opentune.data.reco.Recommendations
 import com.opentune.data.settings.AppSettings
+import com.opentune.data.settings.NotificationControls
 import com.opentune.data.settings.bitPerfectMode
 import com.opentune.data.settings.CrossfeedChoice
 import com.opentune.data.settings.EffectsQuality
@@ -667,6 +668,9 @@ class PlaybackService : MediaLibraryService() {
         }
         scope.launch {
             AppSettings.playback.map { it.skipSilence }.distinctUntilChanged().collect { player.skipSilenceEnabled = it }
+        }
+        scope.launch {
+            AppSettings.playback.map { it.notificationControls }.distinctUntilChanged().collect { refreshButtons() }
         }
         networkWatch()
         // Data saver coming on or off (the network, Android's Data Saver, the setting): what's
@@ -1290,23 +1294,15 @@ class PlaybackService : MediaLibraryService() {
         }
     }
 
-    /** Like and Shuffle beside the other device's song too, as beside the phone's own: acting on that song and that device. */
     private fun remoteButtons(device: com.opentune.data.connect.Device?): List<CommandButton> {
         val state = device?.state
         val liked = state?.track?.id?.let(LibraryStore::isLiked) == true
-        val shuffle = state?.shuffle == true
-        return listOf(
-            CommandButton.Builder(if (liked) CommandButton.ICON_HEART_FILLED else CommandButton.ICON_HEART_UNFILLED)
-                .setDisplayName(com.opentune.i18n.Tr.t(if (liked) "Remove from Liked" else "Like"))
-                .setSessionCommand(LIKE_COMMAND)
-                .setSlots(CommandButton.SLOT_OVERFLOW)
-                .build(),
-            CommandButton.Builder(if (shuffle) CommandButton.ICON_SHUFFLE_ON else CommandButton.ICON_SHUFFLE_OFF)
-                .setDisplayName(com.opentune.i18n.Tr.t(if (shuffle) "Shuffle off" else "Shuffle on"))
-                .setSessionCommand(SHUFFLE_COMMAND)
-                .setSlots(CommandButton.SLOT_OVERFLOW)
-                .build(),
-        )
+        val repeat = when (state?.repeat) {
+            "all" -> Player.REPEAT_MODE_ALL
+            "one" -> Player.REPEAT_MODE_ONE
+            else -> Player.REPEAT_MODE_OFF
+        }
+        return mediaButtons(liked, state?.shuffle == true, repeat)
     }
 
     private val remoteCallback = object : MediaSession.Callback {
@@ -1314,6 +1310,7 @@ class PlaybackService : MediaLibraryService() {
             val commands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
                 .add(LIKE_COMMAND)
                 .add(SHUFFLE_COMMAND)
+                .add(REPEAT_COMMAND)
                 .build()
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                 .setAvailableSessionCommands(commands)
@@ -1333,6 +1330,7 @@ class PlaybackService : MediaLibraryService() {
                     LibraryStore.setLiked(t.toSong(), !LibraryStore.isLiked(t.id))
                 }
                 ACTION_SHUFFLE -> com.opentune.data.connect.Connect.toggleShuffle()
+                ACTION_REPEAT -> com.opentune.data.connect.Connect.cycleRepeat()
                 else -> return Futures.immediateFuture(SessionResult(SessionError.ERROR_NOT_SUPPORTED))
             }
             session.setMediaButtonPreferences(remoteButtons(device))
@@ -1568,6 +1566,7 @@ class PlaybackService : MediaLibraryService() {
             val commands = MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS.buildUpon()
                 .add(LIKE_COMMAND)
                 .add(SHUFFLE_COMMAND)
+                .add(REPEAT_COMMAND)
                 .build()
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                 .setAvailableSessionCommands(commands)
@@ -1587,6 +1586,7 @@ class PlaybackService : MediaLibraryService() {
                     LibraryStore.setLiked(song, !LibraryStore.isLiked(song.videoId))
                 }
                 ACTION_SHUFFLE -> player.shuffleModeEnabled = !player.shuffleModeEnabled
+                ACTION_REPEAT -> player.repeatMode = nextRepeatMode(player.repeatMode)
                 else -> return Futures.immediateFuture(SessionResult(SessionError.ERROR_NOT_SUPPORTED))
             }
             refreshButtons()
@@ -1693,23 +1693,39 @@ class PlaybackService : MediaLibraryService() {
         }
     }
 
-    /** Like (heart) and Shuffle, as the notification and Android Auto show them now. */
     private fun mediaButtons(): List<CommandButton> {
         val player = mediaSession?.player
         val liked = player?.currentMediaItem?.mediaId?.let(LibraryStore::isLiked) == true
-        val shuffle = player?.shuffleModeEnabled == true
-        return listOf(
-            CommandButton.Builder(if (liked) CommandButton.ICON_HEART_FILLED else CommandButton.ICON_HEART_UNFILLED)
-                .setDisplayName(com.opentune.i18n.Tr.t(if (liked) "Remove from Liked" else "Like"))
-                .setSessionCommand(LIKE_COMMAND)
-                .setSlots(CommandButton.SLOT_OVERFLOW)
-                .build(),
-            CommandButton.Builder(if (shuffle) CommandButton.ICON_SHUFFLE_ON else CommandButton.ICON_SHUFFLE_OFF)
-                .setDisplayName(com.opentune.i18n.Tr.t(if (shuffle) "Shuffle off" else "Shuffle on"))
-                .setSessionCommand(SHUFFLE_COMMAND)
-                .setSlots(CommandButton.SLOT_OVERFLOW)
-                .build(),
-        )
+        return mediaButtons(liked, player?.shuffleModeEnabled == true, player?.repeatMode ?: Player.REPEAT_MODE_OFF)
+    }
+
+    internal fun mediaButtons(
+        liked: Boolean,
+        shuffle: Boolean,
+        repeat: Int,
+        controls: NotificationControls = AppSettings.playback.value.notificationControls,
+    ): List<CommandButton> {
+        fun button(icon: Int, label: String, command: SessionCommand) = CommandButton.Builder(icon)
+            .setDisplayName(com.opentune.i18n.Tr.t(label))
+            .setSessionCommand(command)
+            .setSlots(CommandButton.SLOT_OVERFLOW)
+            .build()
+
+        return buildList {
+            if (controls != NotificationControls.SHUFFLE_REPEAT) add(button(
+                if (liked) CommandButton.ICON_HEART_FILLED else CommandButton.ICON_HEART_UNFILLED,
+                if (liked) "Remove from Liked" else "Like", LIKE_COMMAND,
+            ))
+            if (controls != NotificationControls.LIKE_REPEAT) add(button(
+                if (shuffle) CommandButton.ICON_SHUFFLE_ON else CommandButton.ICON_SHUFFLE_OFF,
+                if (shuffle) "Shuffle off" else "Shuffle on", SHUFFLE_COMMAND,
+            ))
+            if (controls != NotificationControls.LIKE_SHUFFLE) add(when (repeat) {
+                Player.REPEAT_MODE_ALL -> button(CommandButton.ICON_REPEAT_ALL, "Repeat this song", REPEAT_COMMAND)
+                Player.REPEAT_MODE_ONE -> button(CommandButton.ICON_REPEAT_ONE, "Turn repeat off", REPEAT_COMMAND)
+                else -> button(CommandButton.ICON_REPEAT_OFF, "Repeat all", REPEAT_COMMAND)
+            })
+        }
     }
 
     /**
@@ -1846,6 +1862,7 @@ class PlaybackService : MediaLibraryService() {
             if (events.containsAny(
                     Player.EVENT_MEDIA_ITEM_TRANSITION,
                     Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED,
+                    Player.EVENT_REPEAT_MODE_CHANGED,
                     Player.EVENT_IS_PLAYING_CHANGED,
                     Player.EVENT_MEDIA_METADATA_CHANGED,
                 )
@@ -5054,6 +5071,8 @@ class PlaybackService : MediaLibraryService() {
         const val ACTION_LIKE = "com.opentune.LIKE"
         /** The most songs a widget's start command plays. */
         private const val MAX_SENT_SONGS = 300
+        const val ACTION_REPEAT = "com.opentune.REPEAT"
+        val REPEAT_COMMAND = SessionCommand(ACTION_REPEAT, Bundle.EMPTY)
         const val ACTION_SHUFFLE = "com.opentune.SHUFFLE"
         val LIKE_COMMAND = SessionCommand(ACTION_LIKE, Bundle.EMPTY)
         val SHUFFLE_COMMAND = SessionCommand(ACTION_SHUFFLE, Bundle.EMPTY)

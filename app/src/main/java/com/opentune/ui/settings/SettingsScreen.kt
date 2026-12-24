@@ -90,6 +90,7 @@ import com.opentune.data.listenbrainz.ListenBrainz
 import com.opentune.data.local.LocalMusic
 import com.opentune.data.releases.NewReleases
 import com.opentune.data.settings.AppSettings
+import com.opentune.data.settings.NotificationControls
 import com.opentune.data.settings.AudioQuality
 import com.opentune.data.settings.ChoiceMenuStyle
 import com.opentune.data.settings.ControlStyle
@@ -879,6 +880,7 @@ private fun settingsSections(
     var fontDialog by remember { mutableStateOf(false) }
     var languageDialog by remember { mutableStateOf(false) }
     var recommenderDialog by remember { mutableStateOf(false) }
+    var notificationControlsDialog by remember { mutableStateOf(false) }
     var historyTargetDialog by remember { mutableStateOf(false) }
     var followedDialog by remember { mutableStateOf(false) }
     var hiddenDialog by remember { mutableStateOf(false) }
@@ -1090,6 +1092,16 @@ private fun settingsSections(
             label = { it.label },
             onSelect = { language -> languageDialog = false; com.opentune.ui.theme.AppLanguages.select(context, language) },
             onDismiss = { languageDialog = false },
+        )
+    }
+    if (notificationControlsDialog) {
+        ChoiceSheet(
+            title = "Media notification buttons",
+            options = NotificationControls.entries,
+            selected = pb.notificationControls,
+            label = { it.label },
+            onSelect = { buttons -> AppSettings.updatePlayback { it.copy(notificationControls = buttons) } },
+            onDismiss = { notificationControlsDialog = false },
         )
     }
     if (historyTargetDialog) {
@@ -1883,6 +1895,10 @@ private fun settingsSections(
                     ToggleRow("Songs, not music videos", pb.songsOnly, { v -> AppSettings.updatePlayback { it.copy(songsOnly = v) } },
                         summary = "Plays one version of each song in radio and mixes",
                         icon = ImageVector.vectorResource(AppIcons.MusicNote))
+                },
+                Entry("Media notification buttons", "like shuffle repeat loop quick settings") {
+                    NavRow("Media notification buttons", { notificationControlsDialog = true },
+                        icon = ImageVector.vectorResource(AppIcons.Repeat), value = pb.notificationControls.label)
                 },
                 Entry("Smart shuffle", "shuffle similar songs mix recommendations playlist album sparkle") {
                     ToggleRow("Smart shuffle", pb.smartShuffle, { v -> AppSettings.updatePlayback { it.copy(smartShuffle = v) } }, summary = "Mixes in a similar song after every four", icon = ImageVector.vectorResource(AppIcons.AutoAwesome))
