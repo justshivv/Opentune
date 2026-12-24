@@ -46,7 +46,10 @@ class PoTokenGeneratorTest {
         override suspend fun generatePoToken(identifier: String): String {
             if (identifier == hangOn) awaitCancellation()
             if (identifier == gatedId) gate?.await()
-            if (identifier == failOn) throw PoTokenException("WebView content lost")
+            if (identifier == failOn) {
+                answered() // as PoTokenWebView: an error is an answer
+                throw PoTokenException("WebView content lost")
+            }
             if (identifier == timeoutOn) throw AnswerTimeout()
             if (identifier == slowId) delay(slowMs)
             if (identifier.startsWith("video")) delay(slowPlayerMs)
@@ -61,8 +64,12 @@ class PoTokenGeneratorTest {
         }
     }
 
-    private fun generator(timeoutMs: Long = TIMEOUT_MS, create: suspend () -> PoTokenMinter) =
-        PoTokenGenerator({ true }, create, timeoutMs, Dispatchers.Unconfined, clockNs = { System.nanoTime() + sleptNs })
+    private fun generator(
+        timeoutMs: Long = TIMEOUT_MS,
+        clockNs: () -> Long = { System.nanoTime() + sleptNs },
+        awakeNs: () -> Long = System::nanoTime,
+        create: suspend () -> PoTokenMinter,
+    ) = PoTokenGenerator({ true }, create, timeoutMs, Dispatchers.Unconfined, clockNs, awakeNs)
 
     /** Time the phone spent asleep, which the WebView spent too. */
     @Volatile private var sleptNs = 0L
@@ -374,6 +381,45 @@ class PoTokenGeneratorTest {
         assertNull(generator.getWebClientPoToken("video2", "session"))
         until("the hung WebView is closed") { first.closed }
         assertEquals("pot-video3", generator.getWebClientPoToken("video3", "session")?.playerRequestPoToken)
+    }
+
+    @Test
+    fun `a phone asleep during a mint does not make its WebView look hung`() = runBlocking {
+        val minter = FakeMinter(hangOn = "slow")
+        // Hardly awake at all while the call ran out.
+        val generator = generator(awakeNs = { 0L }) { minter }
+        assertNotNull(generator.getWebClientPoToken("video1", "session"))
+        sleptNs = 60_000_000_000L
+        assertNull(generator.getWebClientPoToken("slow", "session"))
+        delay(100)
+        assertFalse(minter.closed)
+    }
+
+    @Test
+    fun `a WebView a call waited for is new even if the phone slept before the mint`() = runBlocking {
+        val minter = FakeMinter(hangOn = "video1")
+        // An hour asleep, straight after the set-up's finish is noted.
+        var noted = false
+        val generator = generator(clockNs = {
+            val slept = if (noted) 3_600_000_000_000L else 0L
+            if ("session" in minter.minted) noted = true
+            System.nanoTime() + slept
+        }) { minter }
+        assertNull(generator.getWebClientPoToken("video1", "session"))
+        delay(100)
+        assertFalse("its own watch still covers it", minter.closed)
+        assertEquals("pot-video2", generator.getWebClientPoToken("video2", "session")?.playerRequestPoToken)
+    }
+
+    @Test
+    fun `an error on the same WebView counts as an answer`() = runBlocking {
+        val minter = FakeMinter(hangOn = "slow", failOn = "bad")
+        val generator = generator { minter }
+        assertNotNull(generator.getWebClientPoToken("video1", "session"))
+        val before = minter.answerCount
+        runCatching { minter.generatePoToken("bad") }
+        assertFalse(minter.retireIfSilent(before))
+        assertFalse(minter.closed)
     }
 
     @Test

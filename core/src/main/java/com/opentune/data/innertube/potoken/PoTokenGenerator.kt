@@ -30,6 +30,8 @@ class PoTokenGenerator internal constructor(
     private val mainDispatcher: CoroutineDispatcher,
     /** Counts the time the phone sleeps too: a WebView gets old meanwhile. */
     private val clockNs: () -> Long = android.os.SystemClock::elapsedRealtimeNanos,
+    /** Leaves the time asleep out: a WebView can't answer then, so silence says nothing. */
+    private val awakeNs: () -> Long = System::nanoTime,
 ) {
     constructor(context: Context) : this(
         checkWebView = { runCatching { CookieManager.getInstance() }.isSuccess },
@@ -88,6 +90,10 @@ class PoTokenGenerator internal constructor(
         /** When the set-up this call last took finished. */
         @Volatile var takenSetUpAt = 0L
         @Volatile var mintStartedAt = 0L
+        /** The same by [awakeNs]. */
+        @Volatile var mintStartedAwake = 0L
+        /** Whether this call waited for [minter]'s set-up: new, however long the phone slept since. */
+        @Volatile var waitedForMinter = false
         @Volatile var answersAtStart = 0L
         @Volatile var waitingForSetUp = false
     }
@@ -144,13 +150,14 @@ class PoTokenGenerator internal constructor(
                 //   [NEW_FOR_TIMEOUTS] limits or more before this mint (one that sat ready). A new
                 //   one's first mint on a busy slow phone can be slow, and PoTokenWebView's own
                 //   15 s watch still closes it if it really hung;
-                // - it has had at least [mintHangMs] and no other request succeeded in that time.
+                // - it has had at least [mintHangMs] awake, and no other request was answered (with a
+                //   token or an error) in that time.
                 // Cleaned up off this call, so the fallback isn't held up behind the lock.
                 attempt.minter?.takeIf { minter ->
                     val notNew = minter === provenMinter ||
-                        attempt.mintStartedAt - attempt.minterSetUpAt >= NEW_FOR_TIMEOUTS * timeoutMs * 1_000_000
+                        !attempt.waitedForMinter && attempt.mintStartedAt - attempt.minterSetUpAt >= NEW_FOR_TIMEOUTS * timeoutMs * 1_000_000
                     notNew && minter.answerCount == attempt.answersAtStart &&
-                        clockNs() - attempt.mintStartedAt >= mintHangMs * 1_000_000
+                        awakeNs() - attempt.mintStartedAwake >= mintHangMs * 1_000_000
                 }
                     ?.let { hung -> initScope.launch { closeIfCurrent(hung, attempt.answersAtStart) } }
                 null
@@ -394,6 +401,8 @@ class PoTokenGenerator internal constructor(
             }
         attempt.answersAtStart = poTokenGenerator.answerCount
         attempt.mintStartedAt = clockNs()
+        attempt.mintStartedAwake = awakeNs()
+        attempt.waitedForMinter = justMade
         attempt.minter = poTokenGenerator
 
         val playerPot = try {
