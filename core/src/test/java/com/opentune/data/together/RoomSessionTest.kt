@@ -112,6 +112,40 @@ class RoomSessionTest {
         throw AssertionError("timed out waiting for: $what")
     }
 
+    @Test fun anEmptyRoomSaysLittleUntilSomeoneComesIn() = runBlocking {
+        val hub = Hub()
+        val code = RoomCode.generate()
+        val sent = java.util.concurrent.atomic.AtomicInteger()
+        val counted = object : RoomTransport by hub.transport() {
+            override fun publish(event: NostrEvent): Boolean { sent.incrementAndGet(); return hub.flow.tryEmit(event) }
+        }
+        val hostPlayer = FakePlayer()
+        val hostState = MutableStateFlow<Together.Room?>(Together.Room(code, true, "Asha"))
+        val guestState = MutableStateFlow<Together.Room?>(Together.Room(code, false, "Ravi"))
+        lateinit var host: RoomSession
+        onThread {
+            hostPlayer.playAll(listOf(a, b), 0, false, null, 30_000)
+            host = RoomSession(code, "Asha", true, hostPlayer, counted, hostState, {}, scope, askToJoin = false).also { it.start() }
+        }
+        waitFor("the first state") { sent.get() > 0 }
+        delay(500)
+        val alone = sent.get()
+        delay(5_000)
+        assertEquals("nothing new, nobody there", alone, sent.get())
+        // A change still goes out, and someone coming in hears where the song is without waiting.
+        onThread { hostPlayer.skipNext() }
+        waitFor("the next song") { sent.get() > alone }
+        val guestPlayer = FakePlayer()
+        onThread { RoomSession(code, "Ravi", false, guestPlayer, hub.transport(), guestState, {}, scope).start() }
+        waitFor("the guest has the song", timeoutMs = 5_000) { guestState.value!!.track?.id == b.videoId }
+        // With someone there, the regular pace.
+        waitFor("in the room") { hostState.value!!.members.size == 2 }
+        val before = sent.get()
+        delay(5_500)
+        assertTrue("${sent.get() - before} sent", sent.get() - before >= 2)
+        onThread { host.stop(saying = true) }
+    }
+
     @Test fun aGuestFollowsTheHost() = runBlocking {
         val hub = Hub()
         val code = RoomCode.generate()

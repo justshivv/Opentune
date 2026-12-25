@@ -125,6 +125,32 @@ const until = async (check: () => boolean, ms = 8_000) => {
 };
 
 describe('a room', () => {
+  it('says little until someone comes in', async () => {
+    const code = await RoomCode.of(RoomCode.generate());
+    const inner = bus();
+    let sent = 0;
+    const counted: TransportFactory = (f, onEvent, onConnected) => {
+      const t = inner(f, onEvent, onConnected);
+      return { ...t, publish: (e) => { sent++; return t.publish(e); } };
+    };
+    const host = fakePlayer({ id: 'dQw4w9WgXcQ', title: 'Song', artist: 'Artist', thumb: null, length: '3:33', album: null });
+    const guest = fakePlayer();
+    let hostView: RoomView | null = null;
+    const hosting = new RoomSession(code, 'Host', true, host.player, (v) => (hostView = v), () => undefined, false, counted);
+    await hosting.start();
+    await until(() => sent > 0);
+    await new Promise((r) => setTimeout(r, 4_000));
+    expect(sent).toBe(1);
+    // Someone coming in has the song at once, and from then on hears the regular pace.
+    const joining = new RoomSession(code, 'Guest', false, guest.player, () => undefined, () => undefined, true, inner);
+    await joining.start();
+    await until(() => guest.s.track?.id === 'dQw4w9WgXcQ' && hostView?.members.length === 2, 5_000);
+    const before = sent;
+    await new Promise((r) => setTimeout(r, 5_500));
+    expect(sent - before).toBeGreaterThanOrEqual(2);
+    hosting.stop(true);
+    joining.stop(false);
+  }, 25_000);
   it('lets a guest knock, be let in and follow the host’s song', async () => {
     const code = await RoomCode.of(RoomCode.generate());
     const transport = bus();
