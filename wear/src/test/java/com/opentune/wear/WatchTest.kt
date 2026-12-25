@@ -4,8 +4,11 @@ import android.graphics.Bitmap
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.test.core.app.ApplicationProvider
 import androidx.wear.compose.material3.MaterialTheme
 import com.opentune.data.connect.CTrack
@@ -48,6 +51,20 @@ class WatchTest {
         save("wear-home")
     }
 
+    @Test fun theModesPillShowsShuffleRepeatAndAutoplay() {
+        val player = WatchPlayer(ApplicationProvider.getApplicationContext(), connectNow = false)
+        compose.setContent {
+            androidx.wear.compose.material3.MaterialTheme {
+                androidx.compose.foundation.layout.Box(Modifier.fillMaxSize(), contentAlignment = androidx.compose.ui.Alignment.Center) { com.opentune.wear.ui.ModesPill(player) }
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Shuffle off").assertExists()
+        compose.onNodeWithContentDescription("Repeat off").assertExists()
+        compose.onNodeWithContentDescription("AutoPlay").assertExists()
+        save("wear-modes-pill")
+    }
+
     @Test fun theCrownTurnsVolumeOneStepAtATime() {
         assertEquals(AudioManager.ADJUST_RAISE, WatchVolume.step(40f))
         assertEquals(AudioManager.ADJUST_LOWER, WatchVolume.step(-40f))
@@ -85,6 +102,23 @@ class WatchTest {
         assertEquals("Pixel 9", far?.on)
         assertTrue(far!!.playing)
         assertNull(WatchRemote.shown(local, true, device(null)))
+    }
+
+    @Test fun shuffleAndRepeatShowWhatTheOtherDeviceHas() {
+        fun with(shuffle: Boolean = false, smart: Boolean = false, repeat: String = "off") =
+            Device("p1", "Pixel 9", "phone", 0, ConnectMsg.State("p1", 0, 0, track = t('a'), shuffle = shuffle, smart = smart, repeat = repeat))
+        assertEquals(com.opentune.playback.ShuffleMode.OFF, WatchRemote.shuffleOf(with()))
+        assertEquals(com.opentune.playback.ShuffleMode.ON, WatchRemote.shuffleOf(with(shuffle = true)))
+        assertEquals(com.opentune.playback.ShuffleMode.SMART, WatchRemote.shuffleOf(with(shuffle = true, smart = true)))
+        assertEquals(RepeatMode.OFF, WatchRemote.repeatOf(with()))
+        assertEquals(RepeatMode.ALL, WatchRemote.repeatOf(with(repeat = "all")))
+        assertEquals(RepeatMode.ONE, WatchRemote.repeatOf(with(repeat = "one")))
+    }
+
+    @Test fun repeatFollowsMedia3sModes() {
+        assertEquals(RepeatMode.OFF, RepeatMode.of(androidx.media3.common.Player.REPEAT_MODE_OFF))
+        assertEquals(RepeatMode.ALL, RepeatMode.of(androidx.media3.common.Player.REPEAT_MODE_ALL))
+        assertEquals(RepeatMode.ONE, RepeatMode.of(androidx.media3.common.Player.REPEAT_MODE_ONE))
     }
 
     @Test fun theCrownMovesTheOtherDevicesVolumeWithinBounds() {

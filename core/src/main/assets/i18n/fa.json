@@ -4851,5 +4851,20 @@
   "{0}{1} episodes": "{0}{1} قسمت",
   "álbum": "álbum",
   "Čeština": "Čeština",
-  "…and {0} more": "…و {0} مورد دیگر"
+  "…and {0} more": "…و {0} مورد دیگر",
+  "All songs": "همه آهنگ‌ها",
+  "Allow NepTune to install apps, then try again.": "به NepTune اجازه نصب برنامه بدهید و دوباره امتحان کنید.",
+  "Confirm the install when the watch asks.": "وقتی ساعت پرسید، نصب را تأیید کنید.",
+  "Couldn't check. Check the watch's connection.": "بررسی ممکن نشد. اتصال ساعت را بررسی کنید.",
+  "Installing": "در حال نصب",
+  "NepTune is up to date.": "NepTune به‌روز است.",
+  "Smart": "هوشمند",
+  "The newest release has no watch app yet.": "آخرین نسخه هنوز برنامه ساعت ندارد.",
+  "The update couldn't be installed. Try again.": "به‌روزرسانی نصب نشد. دوباره امتحان کنید.",
+  "The update didn't download. Try again.": "به‌روزرسانی دانلود نشد. دوباره امتحان کنید.",
+  "This song": "این آهنگ",
+  "Up to date": "به‌روز",
+  "Update available": "به‌روزرسانی موجود است",
+  "Update now": "اکنون به‌روزرسانی کن",
+  "The watch isn't on Wi-Fi. Connect it and try again.": "ساعت به Wi-Fi وصل نیست. آن را وصل کنید و دوباره امتحان کنید."
 }

@@ -4851,5 +4851,20 @@
   "{0}{1} episodes": "{0}{1} bölüm",
   "álbum": "álbum",
   "Čeština": "Čeština",
-  "…and {0} more": "…ve {0} tane daha"
+  "…and {0} more": "…ve {0} tane daha",
+  "All songs": "Tüm şarkılar",
+  "Allow NepTune to install apps, then try again.": "NepTune'un uygulama yüklemesine izin verin ve tekrar deneyin.",
+  "Confirm the install when the watch asks.": "Saat sorduğunda yüklemeyi onaylayın.",
+  "Couldn't check. Check the watch's connection.": "Kontrol edilemedi. Saatin bağlantısını kontrol edin.",
+  "Installing": "Yükleniyor",
+  "NepTune is up to date.": "NepTune güncel.",
+  "Smart": "Akıllı",
+  "The newest release has no watch app yet.": "En yeni sürümde henüz saat uygulaması yok.",
+  "The update couldn't be installed. Try again.": "Güncelleme yüklenemedi. Tekrar deneyin.",
+  "The update didn't download. Try again.": "Güncelleme indirilemedi. Tekrar deneyin.",
+  "This song": "Bu şarkı",
+  "Up to date": "Güncel",
+  "Update available": "Güncelleme var",
+  "Update now": "Şimdi güncelle",
+  "The watch isn't on Wi-Fi. Connect it and try again.": "Saat Wi-Fi’ye bağlı değil. Bağlayıp tekrar deneyin."
 }

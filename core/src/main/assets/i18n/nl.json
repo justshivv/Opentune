@@ -4851,5 +4851,20 @@
   "{0}{1} episodes": "{0}{1} afleveringen",
   "álbum": "álbum",
   "Čeština": "Čeština",
-  "…and {0} more": "…en nog {0}"
+  "…and {0} more": "…en nog {0}",
+  "All songs": "Alle nummers",
+  "Allow NepTune to install apps, then try again.": "Sta NepTune toe apps te installeren en probeer het opnieuw.",
+  "Confirm the install when the watch asks.": "Bevestig de installatie als het horloge erom vraagt.",
+  "Couldn't check. Check the watch's connection.": "Controleren mislukt. Controleer de verbinding van het horloge.",
+  "Installing": "Installeren",
+  "NepTune is up to date.": "NepTune is bijgewerkt.",
+  "Smart": "Slim",
+  "The newest release has no watch app yet.": "De nieuwste release heeft nog geen horlogeapp.",
+  "The update couldn't be installed. Try again.": "De update kon niet worden geïnstalleerd. Probeer het opnieuw.",
+  "The update didn't download. Try again.": "De update is niet gedownload. Probeer het opnieuw.",
+  "This song": "Dit nummer",
+  "Up to date": "Bijgewerkt",
+  "Update available": "Update beschikbaar",
+  "Update now": "Nu updaten",
+  "The watch isn't on Wi-Fi. Connect it and try again.": "Het horloge zit niet op wifi. Verbind het en probeer het opnieuw."
 }

@@ -201,13 +201,14 @@ fun Pair(onDone: () -> Unit) {
 
 /** Connect and the account on the watch. */
 @Composable
-fun Settings(onPair: () -> Unit) {
+fun Settings(onPair: () -> Unit, onUpdate: () -> Unit) {
     val name by Connect.deviceName.collectAsState()
     val enabled by Connect.enabled.collectAsState()
     val group by Connect.group.collectAsState()
     val sync by Connect.accountSync.collectAsState()
     val signedIn by AccountStore.signedIn.collectAsState()
     val account by AccountStore.account.collectAsState()
+    val update by com.opentune.wear.WatchSelfUpdate.state.collectAsState()
     val rename = rememberWords("This watch's name") { Connect.setDeviceName(it) }
     var confirmLeave by remember { mutableStateOf(false) }
     val speaker by WatchSpeaker.allowed.collectAsState()
@@ -222,6 +223,7 @@ fun Settings(onPair: () -> Unit) {
                 Place("Play on speaker", AppIcons.Speaker, secondary = if (speaker) "On" else "Off, needs headphones") { WatchSpeaker.set(!speaker) }
             }
             item { Place("Connect", AppIcons.PowerSettingsNew, secondary = if (enabled) "On" else "Off") { Connect.setEnabled(!enabled) } }
+            item { Place("Updates", AppIcons.SystemUpdate, secondary = com.opentune.wear.ui.UpdateText.short(update), onClick = onUpdate) }
             item { Place(if (group == null) "Pair with phone" else "Pair again", AppIcons.QrCode2, onClick = onPair) }
             if (group != null) item {
                 Place(if (confirmLeave) "Tap again to leave" else "Leave devices", AppIcons.LinkOff) {

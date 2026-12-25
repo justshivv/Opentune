@@ -7,6 +7,8 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- Asks for Wi-Fi while songs download: Wear OS keeps it off while Bluetooth to the phone is up. -->
     <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
+    <!-- The watch app updates itself: Android asks the person to confirm the install. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <application
         android:name=".WearApp"
@@ -31,6 +33,11 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- The package installer's answers while an update installs. -->
+        <receiver
+            android:name="com.opentune.data.Updater$StatusReceiver"
+            android:exported="false" />
 
         <!-- The same player service as the phone app. -->
         <service

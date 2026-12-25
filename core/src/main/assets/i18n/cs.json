@@ -4851,5 +4851,20 @@
   "{0}{1} episodes": "Epizody: {0}{1}",
   "álbum": "álbum",
   "Čeština": "Čeština",
-  "…and {0} more": "…a další ({0})"
+  "…and {0} more": "…a další ({0})",
+  "All songs": "Všechny písně",
+  "Allow NepTune to install apps, then try again.": "Povolte NepTune instalovat aplikace a zkuste to znovu.",
+  "Confirm the install when the watch asks.": "Až se hodinky zeptají, potvrďte instalaci.",
+  "Couldn't check. Check the watch's connection.": "Nepodařilo se zkontrolovat. Zkontrolujte připojení hodinek.",
+  "Installing": "Instaluje se",
+  "NepTune is up to date.": "NepTune je aktuální.",
+  "Smart": "Chytré",
+  "The newest release has no watch app yet.": "Nejnovější vydání zatím nemá aplikaci pro hodinky.",
+  "The update couldn't be installed. Try again.": "Aktualizaci se nepodařilo nainstalovat. Zkuste to znovu.",
+  "The update didn't download. Try again.": "Aktualizace se nestáhla. Zkuste to znovu.",
+  "This song": "Tato píseň",
+  "Up to date": "Aktuální",
+  "Update available": "Je dostupná aktualizace",
+  "Update now": "Aktualizovat",
+  "The watch isn't on Wi-Fi. Connect it and try again.": "Hodinky nejsou na Wi-Fi. Připojte je a zkuste to znovu."
 }

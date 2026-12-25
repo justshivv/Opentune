@@ -4851,5 +4851,20 @@
   "{0}{1} episodes": "{0}{1} avsnitt",
   "álbum": "álbum",
   "Čeština": "Čeština",
-  "…and {0} more": "…och {0} till"
+  "…and {0} more": "…och {0} till",
+  "All songs": "Alla låtar",
+  "Allow NepTune to install apps, then try again.": "Tillåt NepTune att installera appar och försök igen.",
+  "Confirm the install when the watch asks.": "Bekräfta installationen när klockan frågar.",
+  "Couldn't check. Check the watch's connection.": "Kunde inte kontrollera. Kontrollera klockans anslutning.",
+  "Installing": "Installerar",
+  "NepTune is up to date.": "NepTune är uppdaterat.",
+  "Smart": "Smart",
+  "The newest release has no watch app yet.": "Den senaste versionen har ingen klockapp än.",
+  "The update couldn't be installed. Try again.": "Uppdateringen kunde inte installeras. Försök igen.",
+  "The update didn't download. Try again.": "Uppdateringen laddades inte ner. Försök igen.",
+  "This song": "Den här låten",
+  "Up to date": "Uppdaterad",
+  "Update available": "Uppdatering tillgänglig",
+  "Update now": "Uppdatera nu",
+  "The watch isn't on Wi-Fi. Connect it and try again.": "Klockan är inte ansluten till Wi-Fi. Anslut den och försök igen."
 }

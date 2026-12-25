@@ -4851,5 +4851,20 @@
   "{0}{1} episodes": "{0}{1} episode",
   "álbum": "álbum",
   "Čeština": "Čeština",
-  "…and {0} more": "…dan {0} lainnya"
+  "…and {0} more": "…dan {0} lainnya",
+  "All songs": "Semua lagu",
+  "Allow NepTune to install apps, then try again.": "Izinkan NepTune memasang aplikasi, lalu coba lagi.",
+  "Confirm the install when the watch asks.": "Konfirmasi pemasangan saat jam menanyakannya.",
+  "Couldn't check. Check the watch's connection.": "Tidak bisa memeriksa. Periksa koneksi jam.",
+  "Installing": "Memasang",
+  "NepTune is up to date.": "NepTune sudah yang terbaru.",
+  "Smart": "Cerdas",
+  "The newest release has no watch app yet.": "Rilis terbaru belum punya aplikasi jam.",
+  "The update couldn't be installed. Try again.": "Pembaruan tidak dapat dipasang. Coba lagi.",
+  "The update didn't download. Try again.": "Pembaruan tidak terunduh. Coba lagi.",
+  "This song": "Lagu ini",
+  "Up to date": "Terbaru",
+  "Update available": "Pembaruan tersedia",
+  "Update now": "Perbarui sekarang",
+  "The watch isn't on Wi-Fi. Connect it and try again.": "Jam tidak terhubung ke Wi-Fi. Hubungkan lalu coba lagi."
 }

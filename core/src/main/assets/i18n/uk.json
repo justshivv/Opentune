@@ -4851,5 +4851,20 @@
   "{0}{1} episodes": "Епізодів: {0}{1}",
   "álbum": "álbum",
   "Čeština": "Čeština",
-  "…and {0} more": "…і ще {0}"
+  "…and {0} more": "…і ще {0}",
+  "All songs": "Усі пісні",
+  "Allow NepTune to install apps, then try again.": "Дозвольте NepTune встановлювати застосунки й повторіть спробу.",
+  "Confirm the install when the watch asks.": "Підтвердьте встановлення, коли годинник запитає.",
+  "Couldn't check. Check the watch's connection.": "Не вдалося перевірити. Перевірте підключення годинника.",
+  "Installing": "Встановлення",
+  "NepTune is up to date.": "NepTune оновлено.",
+  "Smart": "Розумне",
+  "The newest release has no watch app yet.": "В останньому випуску ще немає застосунку для годинника.",
+  "The update couldn't be installed. Try again.": "Не вдалося встановити оновлення. Повторіть спробу.",
+  "The update didn't download. Try again.": "Оновлення не завантажилося. Повторіть спробу.",
+  "This song": "Ця пісня",
+  "Up to date": "Оновлено",
+  "Update available": "Доступне оновлення",
+  "Update now": "Оновити зараз",
+  "The watch isn't on Wi-Fi. Connect it and try again.": "Годинник не підключено до Wi-Fi. Підключіть його й спробуйте ще раз."
 }

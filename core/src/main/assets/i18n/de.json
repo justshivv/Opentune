@@ -4851,5 +4851,20 @@
   "{0}{1} episodes": "{0}{1} Folgen",
   "álbum": "álbum",
   "Čeština": "Čeština",
-  "…and {0} more": "… und {0} weitere"
+  "…and {0} more": "… und {0} weitere",
+  "All songs": "Alle Titel",
+  "Allow NepTune to install apps, then try again.": "Erlaube NepTune, Apps zu installieren, und versuche es erneut.",
+  "Confirm the install when the watch asks.": "Bestätige die Installation, wenn die Uhr danach fragt.",
+  "Couldn't check. Check the watch's connection.": "Prüfen nicht möglich. Prüfe die Verbindung der Uhr.",
+  "Installing": "Wird installiert",
+  "NepTune is up to date.": "NepTune ist aktuell.",
+  "Smart": "Smart",
+  "The newest release has no watch app yet.": "Die neueste Version hat noch keine Uhren-App.",
+  "The update couldn't be installed. Try again.": "Das Update konnte nicht installiert werden. Versuche es erneut.",
+  "The update didn't download. Try again.": "Das Update wurde nicht heruntergeladen. Versuche es erneut.",
+  "This song": "Dieser Titel",
+  "Up to date": "Aktuell",
+  "Update available": "Update verfügbar",
+  "Update now": "Jetzt aktualisieren",
+  "The watch isn't on Wi-Fi. Connect it and try again.": "Die Uhr ist nicht im WLAN. Verbinde sie und versuche es erneut."
 }

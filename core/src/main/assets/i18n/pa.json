@@ -4851,5 +4851,20 @@
   "{0}{1} episodes": "{0}{1} ਐਪੀਸੋਡ",
   "álbum": "álbum",
   "Čeština": "Čeština",
-  "…and {0} more": "…ਅਤੇ {0} ਹੋਰ"
+  "…and {0} more": "…ਅਤੇ {0} ਹੋਰ",
+  "All songs": "ਸਾਰੇ ਗੀਤ",
+  "Allow NepTune to install apps, then try again.": "NepTune ਨੂੰ ਐਪਾਂ ਇੰਸਟਾਲ ਕਰਨ ਦੀ ਇਜਾਜ਼ਤ ਦਿਓ, ਫਿਰ ਦੁਬਾਰਾ ਕੋਸ਼ਿਸ਼ ਕਰੋ।",
+  "Confirm the install when the watch asks.": "ਘੜੀ ਦੇ ਪੁੱਛਣ 'ਤੇ ਇੰਸਟਾਲ ਦੀ ਪੁਸ਼ਟੀ ਕਰੋ।",
+  "Couldn't check. Check the watch's connection.": "ਜਾਂਚ ਨਹੀਂ ਹੋ ਸਕੀ। ਘੜੀ ਦਾ ਕਨੈਕਸ਼ਨ ਜਾਂਚੋ।",
+  "Installing": "ਇੰਸਟਾਲ ਹੋ ਰਿਹਾ ਹੈ",
+  "NepTune is up to date.": "NepTune ਅੱਪ ਟੂ ਡੇਟ ਹੈ।",
+  "Smart": "ਸਮਾਰਟ",
+  "The newest release has no watch app yet.": "ਨਵੀਨਤਮ ਰਿਲੀਜ਼ ਵਿੱਚ ਅਜੇ ਘੜੀ ਦੀ ਐਪ ਨਹੀਂ ਹੈ।",
+  "The update couldn't be installed. Try again.": "ਅੱਪਡੇਟ ਇੰਸਟਾਲ ਨਹੀਂ ਹੋ ਸਕਿਆ। ਦੁਬਾਰਾ ਕੋਸ਼ਿਸ਼ ਕਰੋ।",
+  "The update didn't download. Try again.": "ਅੱਪਡੇਟ ਡਾਊਨਲੋਡ ਨਹੀਂ ਹੋਇਆ। ਦੁਬਾਰਾ ਕੋਸ਼ਿਸ਼ ਕਰੋ।",
+  "This song": "ਇਹ ਗੀਤ",
+  "Up to date": "ਅੱਪ ਟੂ ਡੇਟ",
+  "Update available": "ਅੱਪਡੇਟ ਉਪਲਬਧ ਹੈ",
+  "Update now": "ਹੁਣੇ ਅੱਪਡੇਟ ਕਰੋ",
+  "The watch isn't on Wi-Fi. Connect it and try again.": "ਘੜੀ Wi-Fi ’ਤੇ ਨਹੀਂ ਹੈ। ਇਸਨੂੰ ਕਨੈਕਟ ਕਰੋ ਅਤੇ ਦੁਬਾਰਾ ਕੋਸ਼ਿਸ਼ ਕਰੋ।"
 }

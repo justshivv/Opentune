@@ -4851,5 +4851,20 @@
   "{0}{1} episodes": "{0}{1} ตอน",
   "álbum": "álbum",
   "Čeština": "Čeština",
-  "…and {0} more": "…และอีก {0}"
+  "…and {0} more": "…และอีก {0}",
+  "All songs": "เพลงทั้งหมด",
+  "Allow NepTune to install apps, then try again.": "อนุญาตให้ NepTune ติดตั้งแอป แล้วลองอีกครั้ง",
+  "Confirm the install when the watch asks.": "ยืนยันการติดตั้งเมื่อนาฬิกาถาม",
+  "Couldn't check. Check the watch's connection.": "ตรวจสอบไม่ได้ ตรวจสอบการเชื่อมต่อของนาฬิกา",
+  "Installing": "กำลังติดตั้ง",
+  "NepTune is up to date.": "NepTune เป็นเวอร์ชันล่าสุดแล้ว",
+  "Smart": "อัจฉริยะ",
+  "The newest release has no watch app yet.": "รุ่นล่าสุดยังไม่มีแอปสำหรับนาฬิกา",
+  "The update couldn't be installed. Try again.": "ติดตั้งอัปเดตไม่สำเร็จ ลองอีกครั้ง",
+  "The update didn't download. Try again.": "ดาวน์โหลดอัปเดตไม่สำเร็จ ลองอีกครั้ง",
+  "This song": "เพลงนี้",
+  "Up to date": "เป็นเวอร์ชันล่าสุด",
+  "Update available": "มีการอัปเดต",
+  "Update now": "อัปเดตเลย",
+  "The watch isn't on Wi-Fi. Connect it and try again.": "นาฬิกาไม่ได้เชื่อมต่อ Wi-Fi เชื่อมต่อแล้วลองอีกครั้ง"
 }

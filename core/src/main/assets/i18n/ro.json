@@ -4851,5 +4851,20 @@
   "{0}{1} episodes": "{0}{1} episoade",
   "álbum": "álbum",
   "Čeština": "Čeština",
-  "…and {0} more": "…și încă {0}"
+  "…and {0} more": "…și încă {0}",
+  "All songs": "Toate melodiile",
+  "Allow NepTune to install apps, then try again.": "Permite NepTune să instaleze aplicații, apoi încearcă din nou.",
+  "Confirm the install when the watch asks.": "Confirmă instalarea când ceasul o cere.",
+  "Couldn't check. Check the watch's connection.": "Nu s-a putut verifica. Verifică conexiunea ceasului.",
+  "Installing": "Se instalează",
+  "NepTune is up to date.": "NepTune este la zi.",
+  "Smart": "Inteligent",
+  "The newest release has no watch app yet.": "Cea mai nouă versiune nu are încă aplicația pentru ceas.",
+  "The update couldn't be installed. Try again.": "Actualizarea nu a putut fi instalată. Încearcă din nou.",
+  "The update didn't download. Try again.": "Actualizarea nu s-a descărcat. Încearcă din nou.",
+  "This song": "Această melodie",
+  "Up to date": "La zi",
+  "Update available": "Actualizare disponibilă",
+  "Update now": "Actualizează acum",
+  "The watch isn't on Wi-Fi. Connect it and try again.": "Ceasul nu este conectat la Wi-Fi. Conectează-l și încearcă din nou."
 }
