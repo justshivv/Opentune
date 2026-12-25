@@ -969,6 +969,7 @@ class PlaybackService : MediaLibraryService() {
             am.registerAudioPlaybackCallback(otherAudioCallback, null)
         }
         com.opentune.playback.nativeout.NativeOutputProvider.onBitPerfectDsp = bitPerfectDspHook
+        com.opentune.playback.nativeout.NativeOutputProvider.onUsbDirectReopenFailed = usbDirectReopenFailedHook
         scope.launch {
             AppSettings.playback.map { it.preferUsbDac }.distinctUntilChanged().collect { applyPreferredDevice() }
         }
@@ -1461,6 +1462,9 @@ class PlaybackService : MediaLibraryService() {
     override fun onDestroy() {
         if (com.opentune.playback.nativeout.NativeOutputProvider.onBitPerfectDsp === bitPerfectDspHook) {
             com.opentune.playback.nativeout.NativeOutputProvider.onBitPerfectDsp = null
+        }
+        if (com.opentune.playback.nativeout.NativeOutputProvider.onUsbDirectReopenFailed === usbDirectReopenFailedHook) {
+            com.opentune.playback.nativeout.NativeOutputProvider.onUsbDirectReopenFailed = null
         }
         handBack(resume = false)
         // The card comes down with the service, and the session closes with it,
@@ -3989,7 +3993,15 @@ class PlaybackService : MediaLibraryService() {
                 return
             }
             outputsChanged(addedDevices)
-            if (addedDevices.orEmpty().any { it.isSink && it.type in LISTENING_DEVICES }) resumeOnConnect()
+            // Direct USB hands the DAC back to Android while paused, so its reappearing must not
+            // count as a new listening device and resume a paused queue.
+            val listening = addedDevices.orEmpty().filter { it.isSink && it.type in LISTENING_DEVICES }
+            if (UsbRoutePolicy.resumesOnConnect(
+                    listeningAdded = listening.isNotEmpty(),
+                    listeningUsbAdded = listening.any { it.type in USB_OUTPUTS },
+                    directMode = directMode,
+                )
+            ) resumeOnConnect()
         }
 
         override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
@@ -4118,6 +4130,20 @@ class PlaybackService : MediaLibraryService() {
     private val bitPerfectDspHook: (Boolean) -> Unit = { active ->
         bitPerfectDsp = active
         applyDspParams()
+    }
+
+    /**
+     * The direct USB DAC couldn't be reclaimed after a pause (unplugged, or it
+     * refused its format): rebuild the output so playback falls back to Android
+     * instead of staying silent.
+     */
+    private val usbDirectReopenFailedHook: () -> Unit = {
+        scope.launch {
+            Log.w(TAG, "USB DAC couldn't be reclaimed after pause; falling back to Android's output")
+            if (com.opentune.playback.nativeout.NativeOutputProvider.mode == com.opentune.data.settings.BitPerfectOutput.USB_DIRECT) {
+                rebuildOutput(force = true)
+            }
+        }
     }
 
     /** Pending resume after handing the USB DAC from the direct driver back to Android's audio stack. */

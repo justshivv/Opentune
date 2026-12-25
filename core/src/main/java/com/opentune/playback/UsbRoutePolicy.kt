@@ -37,4 +37,15 @@ internal object UsbRoutePolicy {
     ): Boolean = mode == BitPerfectOutput.USB_DIRECT &&
         (before is UsbDirect.Status.NeedsPermission || before is UsbDirect.Status.NoDac) &&
         now is UsbDirect.Status.Ready
+
+    /**
+     * Whether a newly added output should resume a paused queue. In direct USB
+     * mode the DAC reappears whenever playback pauses and hands it back to
+     * Android; that is not a newly connected listening device.
+     */
+    fun resumesOnConnect(
+        listeningAdded: Boolean,
+        listeningUsbAdded: Boolean,
+        directMode: Boolean,
+    ): Boolean = listeningAdded && !(directMode && listeningUsbAdded)
 }
