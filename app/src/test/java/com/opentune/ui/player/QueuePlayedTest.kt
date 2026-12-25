@@ -1,9 +1,11 @@
 package com.opentune.ui.player
 
 import android.app.Application
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.media3.common.Player
 import androidx.test.core.app.ApplicationProvider
 import com.opentune.data.model.Song
 import com.opentune.data.settings.AppSettings
@@ -21,6 +23,29 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35], application = Application::class)
 class QueuePlayedTest {
     @get:Rule val compose = createAndroidComposeRule<androidx.activity.ComponentActivity>()
+
+    @Test fun queueHintFollowsRepeatChangesAndRestoresAutoplay() {
+        AppSettings.init(ApplicationProvider.getApplicationContext<Application>())
+        val mode = mutableIntStateOf(Player.REPEAT_MODE_OFF)
+        val queue = listOf(Song("id", "Song", "Artist", null))
+        compose.setContent {
+            OpenTuneTheme(ThemeSettings()) {
+                QueuePane(
+                    queue = queue, currentIndex = 0, upNext = emptyList(), isPlaying = true, shuffle = false,
+                    onPlayIndex = {}, onRemoveIndex = {}, onMove = { _, _ -> },
+                    appleWords = true, repeatMode = mode.intValue,
+                )
+            }
+        }
+        compose.onNodeWithText("AutoPlay").assertExists()
+        compose.runOnIdle { mode.intValue = Player.REPEAT_MODE_ALL }
+        compose.onNodeWithText("AutoPlay").assertDoesNotExist()
+        compose.onNodeWithText("The queue will repeat").assertExists()
+        compose.runOnIdle { mode.intValue = Player.REPEAT_MODE_ONE }
+        compose.onNodeWithText("This song will repeat").assertExists()
+        compose.runOnIdle { mode.intValue = Player.REPEAT_MODE_OFF }
+        compose.onNodeWithText("Similar music will keep playing").assertExists()
+    }
 
     @Test fun playedSongsFoldAwayAndPlayAgain() {
         AppSettings.init(ApplicationProvider.getApplicationContext<Application>())

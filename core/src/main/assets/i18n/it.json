@@ -1,4 +1,8 @@
 {
+  "Like + Shuffle": "Mi piace + Casuale",
+  "Like + Repeat": "Mi piace + Ripeti",
+  "Shuffle + Repeat": "Casuale + Ripeti",
+  "Media notification buttons": "Pulsanti della notifica multimediale",
   "\n\nShared from NepTune": "\n\nCondiviso da NepTune",
   "\n\n…and ": "\n\n…e altri ",
   "\nCouldn't switch": "\nImpossibile cambiare",
@@ -2779,6 +2783,8 @@
   "Reorder songs": "Riordina brani",
   "Reorder {0}": "Riordina {0}",
   "Repeat": "Ripeti",
+  "The queue will repeat": "La coda verrà ripetuta",
+  "This song will repeat": "Il brano verrà ripetuto",
   "Repeat all": "Ripeti tutti",
   "Repeat off": "Ripetizione disattivata",
   "Repeat one": "Ripeti uno",
