@@ -44,18 +44,19 @@ object Together {
      * second from nearly all of them, and no antivirus flags them; offchain.pub took them from all
      * but one (it turns away keys it doesn't trust now and then); nos.lol is up nearly always and
      * flagged by none, but shares its address with nostr.mom, so antivirus software that blocks that
-     * one blocks it too; relay.nostr.net takes them, in two to three seconds from many places outside
-     * Europe; relay.damus.io is flagged as malicious by several antivirus vendors and bans an address
+     * one blocks it too; relay.damus.io is flagged as malicious by several antivirus vendors and bans an address
      * that sends a lot; nostr.mom is flagged by a few; nostr-pub.wellorder.net answered from nowhere.
-     * The same eight as in every version: a device still connects to all of them, so older ones are
-     * heard and hear it.
+     * A device connects to all of them, so older versions, which have the same ones, are heard and
+     * hear it.
+     *
+     * relay.nostr.net was the eighth until its operator asked for it to go and blocked Connect's
+     * events (issue 318). Don't add it back.
      */
     val RELAYS = listOf(
         "wss://relay.primal.net",
         "wss://relay.snort.social",
         "wss://offchain.pub",
         "wss://nos.lol",
-        "wss://relay.nostr.net",
         "wss://relay.damus.io",
         "wss://nostr.mom",
         "wss://nostr-pub.wellorder.net",

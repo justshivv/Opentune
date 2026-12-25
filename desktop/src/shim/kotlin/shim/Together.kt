@@ -29,7 +29,6 @@ object Together {
         "wss://relay.damus.io",
         "wss://nos.lol",
         "wss://nostr.mom",
-        "wss://relay.nostr.net",
         "wss://nostr-pub.wellorder.net",
         "wss://offchain.pub",
     )
