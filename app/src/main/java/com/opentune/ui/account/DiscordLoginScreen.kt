@@ -173,25 +173,30 @@ private fun DiscordWebPageView(
                         }
                     }
                 }
+                val trackers = com.opentune.data.web.WebTrackerGuard(context, "discord")
                 webViewClient = object : WebViewClient() {
+                    override fun shouldInterceptRequest(view: WebView, request: android.webkit.WebResourceRequest) = trackers.intercept(request)
                     override fun shouldOverrideUrlLoading(view: WebView, request: android.webkit.WebResourceRequest): Boolean {
                         val scheme = request.url.scheme?.lowercase()
                         return scheme != "https" && scheme != "http"
                     }
                     override fun onReceivedError(view: WebView, request: android.webkit.WebResourceRequest, error: android.webkit.WebResourceError) {
+                        if (request.isForMainFrame && trackers.failed(view, "load error ${error.errorCode}")) return
                         if (request.isForMainFrame && !gone.get()) {
                             onLoading(false)
                             onProblem("Discord's page couldn't load. Check your connection and tap Retry page.")
                         }
                     }
                     override fun onReceivedHttpError(view: WebView, request: android.webkit.WebResourceRequest, response: android.webkit.WebResourceResponse) {
+                        if (request.isForMainFrame && response.statusCode >= 400 && trackers.failed(view, "HTTP ${response.statusCode}")) return
                         if (request.isForMainFrame && !gone.get()) {
                             onLoading(false)
                             onProblem("Discord's page returned HTTP ${response.statusCode}. Try Retry page shortly.")
                         }
                     }
-                    override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) { if (!gone.get()) { onLoading(true); onAddress(addressLabel(url)); view.visibility = android.view.View.VISIBLE } }
+                    override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) { trackers.started(view); if (!gone.get()) { onLoading(true); onAddress(addressLabel(url)); view.visibility = android.view.View.VISIBLE } }
                     override fun onPageFinished(view: WebView, url: String?) {
+                        trackers.finished(view)
                         if (gone.get()) return
                         onLoading(false)
                         view.visibility = android.view.View.VISIBLE
