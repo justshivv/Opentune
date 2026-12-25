@@ -6,6 +6,40 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class UpgradeHandoffTest {
+    /** A silent player [behind] the song by that much, whose seeks take [startupMs] to sound. */
+    private class Follower(var off: Long, private val startupMs: Long) {
+        val seeks = mutableListOf<Long>()
+        fun seek(lead: Long) { seeks += lead; off = lead - startupMs }
+    }
+
+    private suspend fun Follower.align(tries: Int = 4, sought: Boolean = false) =
+        alignFollower(tries, firstLeadMs = 120, sought = sought, drift = { off }, seek = ::seek)
+
+    @Test fun aStreamThatTookLongToLoadIsLinedUpInOneSeek() = runBlocking {
+        // Loaded for five seconds: that is where it stands, not how long a seek takes.
+        val late = Follower(off = -5_000, startupMs = 200)
+        assertEquals(UpgradeAlignment.SHORT_FADE, late.align())
+        assertEquals(listOf(120L), late.seeks)
+        // One already ahead of the song comes back to it the same way.
+        val early = Follower(off = 1_300, startupMs = 100)
+        assertEquals(UpgradeAlignment.BLEND, early.align())
+        assertEquals(listOf(120L), early.seeks)
+    }
+
+    @Test fun aSlowPhonesSeeksAreMeasuredAndAllowedFor() = runBlocking {
+        val slow = Follower(off = -3_000, startupMs = 900)
+        assertEquals(UpgradeAlignment.BLEND, slow.align())
+        assertEquals(listOf(120L, 900L), slow.seeks)
+        // Sought already (the main player, on the way back): what's measured is the seek's time from the start.
+        val back = Follower(off = 120 - 900, startupMs = 900)
+        assertEquals(UpgradeAlignment.BLEND, back.align(sought = true))
+        assertEquals(listOf(900L), back.seeks)
+    }
+
+    @Test fun onePausedMeanwhileIsLeft() = runBlocking {
+        assertEquals(UpgradeAlignment.SEEK, alignFollower(4, 120, false, drift = { null }, seek = { fail("Nothing to seek") }))
+    }
+
     @Test fun slowAlignmentUsesBufferedReplacementWithinOneOverallBudget() = runBlocking {
         val alignment = boundedUpgradeAlignment(timeoutMs = 20) {
             kotlinx.coroutines.delay(10_000)
