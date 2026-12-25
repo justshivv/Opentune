@@ -38,4 +38,15 @@ contextBridge.exposeInMainWorld('neptuneDesktop', {
   /** Opt-in Local API requests forwarded from the main process to the player. */
   onLocalApiRequest: (listener: (request: unknown) => void) => listen('local-api:request', listener),
   respondLocalApi: (response: unknown) => ipcRenderer.send('local-api:response', response),
+  /** The tray's mini player (src/main/trayPopup.ts): its setting, and the player's state for it while it's open. */
+  trayPopup: {
+    prefs: () => ipcRenderer.invoke('tray:prefs'),
+    onPrefs: (listener: (prefs: unknown) => void) => listen('tray:prefs', listener),
+    setEnabled: (on: boolean) => ipcRenderer.send('tray:setPopup', on === true),
+    /** Whether the mini player is open, so the page sends its state only then. */
+    onOpen: (listener: (open: unknown) => void) => listen('popup:open', listener),
+    sendState: (state: unknown) => ipcRenderer.send('popup:state', state),
+    /** The mini player's buttons. */
+    onCommand: (listener: (command: unknown) => void) => listen('popup:command', listener),
+  },
 });

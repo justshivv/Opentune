@@ -13,6 +13,24 @@ interface DesktopHost {
   onWindowState?: (listener: (state: unknown) => void) => () => void;
   onLocalApiRequest?: (listener: (request: unknown) => void) => () => void;
   respondLocalApi?: (response: unknown) => void;
+  /** The tray's mini player; absent in an app too old to have one (see trayPopup.ts). */
+  trayPopup?: TrayPopupHost;
+}
+
+/** What the desktop app's preload hands the page for the tray's mini player. */
+export interface TrayPopupHost {
+  prefs(): Promise<unknown>;
+  onPrefs(listener: (prefs: unknown) => void): () => void;
+  setEnabled(on: boolean): void;
+  onOpen(listener: (open: unknown) => void): () => void;
+  sendState(state: unknown): void;
+  onCommand(listener: (command: unknown) => void): () => void;
+}
+
+/** The tray mini player's side of the desktop app, or null in a browser or an older app. */
+export function trayPopupHost(): TrayPopupHost | null {
+  const found = host()?.trayPopup;
+  return found && typeof found.sendState === 'function' ? found : null;
 }
 
 export type WindowAction = 'close' | 'minimize' | 'zoom';
