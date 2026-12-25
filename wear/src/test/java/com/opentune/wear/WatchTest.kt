@@ -195,7 +195,7 @@ class WatchTest {
         WatchSpeaker.init(app)
         val speaker = AudioDeviceInfoBuilder.newBuilder().setType(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER).build()
         shadowOf(app.getSystemService(AudioManager::class.java)).setOutputDevices(listOf(speaker))
-        compose.setContent { MaterialTheme { Settings(onPair = {}) } }
+        compose.setContent { MaterialTheme { Settings(onPair = {}, onUpdate = {}) } }
         compose.onNodeWithText("Off, needs headphones").assertExists()
         save("wear-settings-speaker")
         compose.onNodeWithText("Play on speaker").performClick()
@@ -208,7 +208,7 @@ class WatchTest {
     @Test fun settingsLeavesTheSpeakerOutOnAWatchWithNone() {
         val app = ApplicationProvider.getApplicationContext<android.app.Application>()
         shadowOf(app.getSystemService(AudioManager::class.java)).setOutputDevices(emptyList())
-        compose.setContent { MaterialTheme { Settings(onPair = {}) } }
+        compose.setContent { MaterialTheme { Settings(onPair = {}, onUpdate = {}) } }
         compose.onNodeWithText("Name").assertExists()
         compose.onNodeWithText("Play on speaker").assertDoesNotExist()
     }
