@@ -36,7 +36,7 @@ object Together {
     /**
      * The relays every pool connects to, the ones least likely to be out of reach first. It's only
      * where a device starts: each one then ranks them by what it meets itself, wherever in the world
-     * it is (see RelayHealth), and where only some of them are needed (Connect's state, see
+     * it is (see RelayHealth), Connect's groups each in an order of their own so the traffic is spread, and where only some of them are needed (Connect's state, see
      * ConnectSession.route) the devices pick the ones that suit them all.
      *
      * The order, as of December 2026, measured from 31 places in Europe, the Americas, Africa, Asia
@@ -44,8 +44,8 @@ object Together {
      * second from nearly all of them, and no antivirus flags them; offchain.pub took them from all
      * but one (it turns away keys it doesn't trust now and then); nos.lol is up nearly always and
      * flagged by none, but shares its address with nostr.mom, so antivirus software that blocks that
-     * one blocks it too; relay.damus.io is flagged as malicious by several antivirus vendors and bans an address
-     * that sends a lot; nostr.mom is flagged by a few; nostr-pub.wellorder.net answered from nowhere.
+     * one blocks it too; relay.damus.io is flagged as malicious by several antivirus vendors and bans
+     * an address that sends a lot; nostr.mom is flagged by a few; nostr-pub.wellorder.net answered from nowhere.
      * A device connects to all of them, so older versions, which have the same ones, are heard and
      * hear it.
      *

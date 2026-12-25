@@ -979,7 +979,7 @@ internal class ConnectSession(
             }
             refresh()
         }
-        if (now - lastPresenceSent >= timings.presenceMs) sayPresence()
+        if (now - lastPresenceSent >= timings.presenceMs) sayPresence(routine = true)
         // Only while another device is there to hear it: alone, the place in the song every few
         // seconds went to the relays (and came back from each) for nobody. A device that comes
         // is told at once (see the Presence above).
@@ -1007,10 +1007,26 @@ internal class ConnectSession(
         }
     }
 
-    private fun sayPresence() {
+    /** [routine]: only "still here", with nothing new in it. Anything else goes to every relay. */
+    private fun sayPresence(routine: Boolean = false) {
         lastPresenceSent = clock()
         hearsSaid = transport.hearing()
-        send(Presence(myId, ++seq, clock(), name = myName, form = form, active = view.value.activeId == myId, lite = true, hears = hearsSaid.ifEmpty { null }, inbox = inbox, doors = DOORS, seen = secretSeen(), left = left().toList().takeLast(MAX_LEFT).ifEmpty { null }))
+        send(Presence(myId, ++seq, clock(), name = myName, form = form, active = view.value.activeId == myId, lite = true, hears = hearsSaid.ifEmpty { null }, inbox = inbox, doors = DOORS, seen = secretSeen(), left = left().toList().takeLast(MAX_LEFT).ifEmpty { null }), relays = if (routine) routineRelays() else null)
+    }
+
+    /** How many routine presences went out. */
+    private var routines = 0
+
+    /**
+     * Where a routine presence goes: the relays the others hear on (see [route]), or with nobody else
+     * here a few of this group's. Null, every relay, each [EVERYWHERE_EVERY]th time, so devices that
+     * only share another relay still find each other; one that has just come says so everywhere.
+     */
+    private fun routineRelays(): List<String>? {
+        if (++routines % EVERYWHERE_EVERY == 0) return null
+        val reach = transport.reachable()
+        if (devices.isNotEmpty()) return route(reach, devices.keys.map { hearsOf[it] })
+        return reach.take(ALONE_COPIES).ifEmpty { null }
     }
 
     /** [periodic]: only the place in the song, said again every few seconds; anything else is a change. */
@@ -1153,6 +1169,10 @@ internal class ConnectSession(
         const val FORWARD_MS = 60_000L
         /** How many relays each device should hear a state on, where there are that many. */
         const val ROUTE_COPIES = 2
+        /** How many relays a routine presence goes to with no other device here. */
+        const val ALONE_COPIES = 3
+        /** Every which routine presence goes to all of the relays. */
+        const val EVERYWHERE_EVERY = 4
         /**
          * The relays a state goes to: as few as give every device [copies] it hears on and this one can
          * reach (all such, where there are fewer). [reach] is this device's, best for it first; [hears]

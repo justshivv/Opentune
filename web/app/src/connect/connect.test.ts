@@ -926,6 +926,23 @@ describe('where a state goes, as ConnectSession.route', () => {
     await eventually('b says where it hears now', () => presences() > n);
     a.stop(); b.stop();
   });
+  it('says it is still here on a few relays, and on all of them now and then', async () => {
+    const group = await ConnectGroup.generate();
+    const sent: (string[] | null)[] = [];
+    const alone: TransportFactory = (_f, _onEvent, onConnected) => ({
+      start: () => void setTimeout(() => onConnected(1), 0),
+      publish: () => { sent.push(null); return true; },
+      publishTo: (_e, to) => { sent.push(to); return true; },
+      hearing: () => r, reachable: () => r, close: () => {},
+    });
+    const session = new ConnectSession(group, 'a', 'Phone', 'web', fakePlayer().player, () => {}, () => {}, { ...fast, presenceMs: 30, goneMs: 180_000 }, alone);
+    session.start();
+    await eventually('routine presences', () => sent.filter((t) => t).length >= 6);
+    session.stop();
+    expect(sent[0]).toBeNull();
+    for (const to of sent.filter((t) => t)) expect(to).toEqual(r.slice(0, 3));
+    expect(sent.slice(sent.findIndex((t) => t))).toContain(null);
+  });
   it('takes a new inbox for a new device, so a paused one is heard after a restart without a goodbye', async () => {
     const group = await ConnectGroup.generate();
     const listeners = new Map<(e: NostrEvent) => void, string[]>();

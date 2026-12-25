@@ -1,5 +1,19 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { accepted, connectAfter, GIVE_UP_AFTER, delivered, isDeadRelay, mayPublish, missed, noteRefusal, passedOn, ranked, RelayPool, refusalOf, resetRelayHealth, retryAfter } from './nostr';
+import { accepted, connectAfter, GIVE_UP_AFTER, delivered, isDeadRelay, mayPublish, missed, noteRefusal, passedOn, ranked, RelayPool, refusalOf, resetRelayHealth, retryAfter, spot } from './nostr';
+
+const GROUP = '00112233445566778899aabbccddeeff';
+it('orders the relays by group, as the app does', () => {
+  const urls = ['wss://relay.primal.net', 'wss://nos.lol', 'wss://offchain.pub', 'wss://relay.snort.social'];
+  // The same numbers as RelayHealthTest's.
+  expect(spot(GROUP, urls[0]!)).toBe(3096042331);
+  expect(spot('ffeeddccbbaa99887766554433221100', urls[0]!)).toBe(3650240193);
+  const now = Date.now();
+  expect(ranked(urls, now)).toEqual(urls);
+  const mine = ranked(urls, now, GROUP);
+  expect(ranked([...urls].reverse(), now, GROUP)).toEqual(mine);
+  noteRefusal(mine[0]!, 'rateLimited', null, now);
+  expect(ranked(urls, now, GROUP).at(-1)).toBe(mine[0]);
+});
 
 /** A socket to a relay that is down: it closes as soon as it's made. */
 class DeadSocket {

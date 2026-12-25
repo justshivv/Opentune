@@ -293,8 +293,12 @@ class ConnectSessionTest {
         assertTrue("kept, but a change", (pause.second as ConnectMsg.State).kept)
         assertEquals(null, pause.third)
         onLoop { a.player.playing = true; a.session.localChanged() }
-        // Commands and presence still go everywhere.
-        assertTrue(hub.routes.filter { it.second is ConnectMsg.Presence }.all { it.third == null })
+        // A presence with something to tell goes everywhere, one that only says "still here" where the
+        // others hear, and everywhere again now and then.
+        fun presences() = hub.routes.filter { it.first == "a" && it.second is ConnectMsg.Presence }.map { it.third }
+        assertEquals(null, presences().first())
+        eventually("a routine presence goes where b hears") { listOf(r[3], r[4]) in presences() }
+        eventually("and everywhere again") { presences().let { null in it.drop(it.indexOf(listOf(r[3], r[4]))) } }
         eventually("b follows a") { b.view.value.controlling?.state?.track == track('x') }
         oldDevice("old")
         eventually("a hears the old device") { a.others() == setOf("b", "old") }
