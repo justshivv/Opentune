@@ -103,6 +103,7 @@ class DownloadCopiesTest {
         assertFalse(matches(single, top.copy(albumName = "The Album (Instrumental)")))
         assertFalse(matches(single.copy(albumName = "The Album"), top.copy(albumName = "Live at Home")))
         assertTrue(matches(single.copy(albumName = "Lajawab 2 (Remix)"), top.copy(albumName = "Lajawab 2 (Remixes)")))
+        assertTrue(matches(single.copy(albumName = "Nine Lives"), top.copy(albumName = "Greatest Hits")))
         val intro = single.copy(title = "Intro")
         assertFalse(matches(intro.copy(albumName = "One"), top.copy(title = "Intro", albumName = "Two")))
         assertFalse(matches(intro, top.copy(title = "Intro")))

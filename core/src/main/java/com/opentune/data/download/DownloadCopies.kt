@@ -61,11 +61,11 @@ internal class DownloadCopies(rows: Collection<DownloadEntry> = emptyList()) {
         return clean(a.title) !in COMMON && versions(one) == versions(other)
     }
 
-    private fun versions(album: String) = version.findAll(album).map { it.groupValues[1].replace("a cap", "acap").replace("pp", "p") }.toSet()
+    private fun versions(album: String) = version.findAll(album).map { it.groupValues.drop(1).joinToString("").replace("a cap", "acap").replace("pp", "p") }.toSet()
 
     companion object {
         private val COMMON = setOf("intro", "outro", "interlude", "skit", "untitled", "prelude", "introduction", "bonus track")
-        private val version = Regex("\\b(live|acoustic|instrumental|karaoke|remix|sped up|slowed|nightcore|unplugged|demo|clean|a ?cap+ella)(?:e?s|ed)?\\b")
+        private val version = Regex("\\b(?:(live|acoustic|karaoke|sped up|slowed|nightcore|unplugged|clean|a ?cap+ella)|(instrumental|demo)s?|(remix)(?:es|ed)?)\\b")
         private val whitespace = Regex("\\s+")
         private val credit = Regex(",\\s+| (?:feat\\.?|ft\\.?|featuring|&|x) ")
         private val clock = Regex("(?:[0-9]{1,3}:)?[0-9]{1,3}:[0-5][0-9]")
