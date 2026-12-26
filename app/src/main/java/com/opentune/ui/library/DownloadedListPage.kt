@@ -132,8 +132,9 @@ fun DownloadedListScreen(
     val missing = remember(known) { known.values.toList() }
     val matched by remember(missing) { Downloads.selections(missing) }
         .collectAsState(remember(missing) { Downloads.currentSelection(missing) })
-    val resolved = remember(entries, matched) {
-        if (matched.owners.isEmpty()) entries else entries + matched.owners.mapNotNull { (id, owner) ->
+    val resolved = remember(entries, matched, saved) {
+        val owners = saved?.copies.orEmpty() + matched.owners
+        if (owners.isEmpty()) entries else entries + owners.mapNotNull { (id, owner) ->
             if (id in entries) null else entries[owner]?.let { id to it }
         }
     }

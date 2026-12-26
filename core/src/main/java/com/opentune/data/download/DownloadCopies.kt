@@ -19,7 +19,14 @@ internal class DownloadCopies(rows: Collection<DownloadEntry> = emptyList()) {
     }
 
     fun find(song: SongRef, entries: Map<String, DownloadEntry>): DownloadEntry? {
-        entries[song.videoId]?.let { return it }
+        val exact = entries[song.videoId]
+        if (exact?.state == DownloadState.DONE) return exact
+        // One not finished, or failed, doesn't hide a finished copy under the other ID.
+        val copy = match(song, entries)
+        return if (exact == null || copy?.state == DownloadState.DONE) copy else exact
+    }
+
+    private fun match(song: SongRef, entries: Map<String, DownloadEntry>): DownloadEntry? {
         val length = duration(song.durationText) ?: return null
         val candidates = copies[recording(song) ?: return null] ?: return null
         return candidates.asSequence()

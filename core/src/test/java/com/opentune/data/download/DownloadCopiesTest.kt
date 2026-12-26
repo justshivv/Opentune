@@ -78,7 +78,7 @@ class DownloadCopiesTest {
         assertEquals(art.path, item.mediaMetadata.artworkUri!!.path)
         assertEquals(Downloads.lyricsFileFor(top.videoId), Downloads.lyricsFileFor(single.videoId))
         Downloads.enqueue(context, single)
-        assertEquals(listOf(top.videoId), Downloads.ownerIds(listOf(single)))
+        assertEquals(mapOf(single.videoId to top.videoId), Downloads.copiesOf(listOf(single)))
         assertNull(Downloads.entryNow(single.videoId))
         Downloads.remove(context, single)
         assertNull(Downloads.entryNow(top.videoId))
@@ -89,10 +89,49 @@ class DownloadCopiesTest {
         Downloads.put(top.videoId) { saved(top) }
         Downloads.put(single.videoId) { saved(single) }
         Downloads.enqueueAll(context, listOf(top, single))
-        assertEquals(listOf(top.videoId, single.videoId), Downloads.ownerIds(listOf(top, single)))
+        assertEquals(emptyMap<String, String>(), Downloads.copiesOf(listOf(top, single)))
         Downloads.removeAll(context, listOf(single))
         assertNull(Downloads.entryNow(single.videoId))
         assertNotNull(Downloads.entryNow(top.videoId))
+    }
+
+    @Test fun aDownloadNotFinishedDoesNotHideAFinishedCopy() {
+        for (state in listOf(DownloadState.FAILED, DownloadState.QUEUED)) {
+            val entries = mapOf(single.videoId to saved(single).copy(state = state), top.videoId to saved(top))
+            assertEquals(mapOf(single.videoId to top.videoId), downloadSelection(listOf(single), entries).owners)
+            // With no finished copy, its own row is the one shown.
+            assertEquals(setOf(single.videoId), downloadSelection(listOf(single), entries - top.videoId).owners.values.toSet())
+        }
+    }
+
+    // The song the copy was made for has left the mixes; the same recording is still wanted.
+    @Test fun aSmartCopyStillWantedUnderItsOtherIdIsKept() {
+        val smart = saved(top).copy(smartDownload = true)
+        assertEquals(listOf(top.videoId), smartDownloadSelection(listOf(single), mapOf(top.videoId to smart), 10).map { it.videoId })
+        // Saved by hand under the other ID, it needs no place among the smart ones.
+        assertTrue(smartDownloadSelection(listOf(single), mapOf(top.videoId to saved(top)), 10).isEmpty())
+    }
+
+    @Test fun aFailedLosslessSearchIsNotedOnTheCopyThatPlays() = runBlocking {
+        val file = File(context.filesDir, "lossy.opus").apply { writeText("audio") }
+        Downloads.put(top.videoId) { saved(top).copy(path = file.path) }
+        withTimeout(5000) { Downloads.entry(single).first { it != null } }
+        single.toMediaItem()
+        Downloads.noteLosslessLookup(single.videoId, found = false)
+        assertNotNull(Downloads.entryNow(top.videoId)!!.losslessMiss)
+    }
+
+    @Test fun aListKeepsItsOwnSongsAndFindsTheirCopies() {
+        DownloadedLists.init(context)
+        DownloadedLists.save("list", "List", "", null, listOf(single.videoId, "other-song1"), mapOf(single.videoId to top.videoId))
+        DownloadedLists.noteSongs("list", "List", "", null, listOf("third-song1"))
+        DownloadedLists.init(context)
+        val list = DownloadedLists.get("list")!!
+        assertEquals(listOf(single.videoId, "other-song1", "third-song1"), list.songIds)
+        val copy = saved(top)
+        assertEquals(copy, list.entryOf(single.videoId, mapOf(top.videoId to copy)))
+        // Its copy removed, the song is still in the list, to download again.
+        assertNull(list.entryOf(single.videoId, emptyMap()))
     }
 
     @Test fun manualSavePromotesACompletedSmartCopyWithoutSwitchingItsId() {

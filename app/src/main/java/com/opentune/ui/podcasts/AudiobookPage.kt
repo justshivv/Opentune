@@ -129,7 +129,8 @@ private fun BookList(
     band: com.opentune.ui.components.RubberBandOverscroll,
 ) {
     val songs = remember(page) { page?.let { p -> p.chapters.map { it.toSong(p.book) } }.orEmpty() }
-    val resumeIndex = page?.let { p -> at?.let { a -> p.chapters.indexOfFirst { it.id == a.chapterId } } }?.takeIf { it >= 0 }
+    val saved = at?.takeUnless { it.finished }
+    val resumeIndex = page?.let { saved?.resumeIndex(it.chapters.map(Audiobooks.Chapter::id)) }
     val play: (Int) -> Unit = { i -> if (page != null && songs.isNotEmpty()) actions.playAll(songs, i, false, page.book.title) }
     ListPageList(
         state = listState,
@@ -149,7 +150,7 @@ private fun BookList(
                 val resume = resumeIndex?.let { i ->
                     val chapter = page.chapters[i]
                     // The player picks a chapter up where it was left only past its first seconds (see Audiobooks.resumeAt).
-                    val from = at?.positionMs?.takeIf { it > RESUME_FROM_MS } ?: 0L
+                    val from = saved?.positionFor(chapter.id, minMs = RESUME_FROM_MS) ?: 0L
                     Resume(i + 1, (chapter.durationMs - from).takeIf { chapter.durationMs > 0 && it > 0 })
                 }
                 CollectionHero(
@@ -191,7 +192,7 @@ private fun BookList(
                 chapter = c,
                 numbered = numbered,
                 current = actions.currentVideoId == c.id,
-                leftAt = at?.takeIf { it.chapterId == c.id && it.positionMs > 0 }?.positionMs,
+                leftAt = saved?.positionFor(c.id),
                 onClick = { play(i) },
             )
         }

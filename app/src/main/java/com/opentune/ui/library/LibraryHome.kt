@@ -229,7 +229,7 @@ private val ARTIST_TILE_WIDTH = 104.dp
 private fun rememberPlaylistRows(nav: LibraryNav): List<LibraryPlaylistRow> {
     val records by History.records.collectAsState()
     val playlists by LibraryStore.playlists.collectAsState()
-    val downloadedCounts by remember(playlists) { Downloads.playlistCounts(playlists) }.collectAsState(emptyMap())
+    val downloadedCounts by remember(playlists) { Downloads.playlistCounts(playlists) }.collectAsState(Downloads.lastPlaylistCounts)
     val hearted by LibraryStore.savedLists.collectAsState()
     val signedIn by AccountStore.signedIn.collectAsState()
     val pinned = AppSettings.ui.collectAsState().value.pinnedPlaylists
@@ -1385,8 +1385,8 @@ fun DownloadsScreen(contentPadding: PaddingValues, actions: SongActions, onBack:
     // of whose songs were downloaded one by one; with how many are on the phone.
     val lists = remember(downloadedLists, entries) {
         downloadedLists.mapNotNull { l ->
-            val have = l.songIds.count { entries[it]?.state == DownloadState.DONE }
-            val kept = l.songIds.count { it in entries }
+            val have = l.songIds.count { l.entryOf(it, entries)?.state == DownloadState.DONE }
+            val kept = l.songIds.count { l.entryOf(it, entries) != null }
             if (com.opentune.data.download.DownloadedLists.shows(l, if (l.whole) kept else have)) l to have else null
         }
     }
