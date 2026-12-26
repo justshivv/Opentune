@@ -36,6 +36,7 @@ import { TdlTelegramClient } from '@opentune/shared/telegram/client';
 import { tdlibHost, tdlibProblem } from './telegram/native.ts';
 import { STREAM_SCHEME } from './telegram/stream.ts';
 import { Telegram } from './telegram/telegram.ts';
+import { TrayPopup } from './trayPopup.ts';
 import { builtInKey, Updater, type InstallKind } from './updates.ts';
 import { Vault } from './vault.ts';
 import { YouTubeSession } from './youtube.ts';
@@ -63,6 +64,13 @@ if (process.platform === 'linux') {
 
 const RENDERER = join(__dirname, '..', 'renderer');
 const PRELOAD = join(__dirname, '..', 'preload', 'index.cjs');
+const POPUP_PRELOAD = join(__dirname, '..', 'preload-popup', 'index.cjs');
+
+/** The tray's mini player, off unless turned on in Settings; pinned keeps it open when it loses the focus. */
+interface TrayPrefs {
+  popup: boolean;
+  pinned: boolean;
+}
 const ICON = iconPath(__dirname, 'window');
 
 if (!app.requestSingleInstanceLock()) {
@@ -70,6 +78,8 @@ if (!app.requestSingleInstanceLock()) {
 } else {
   let window: BrowserWindow | null = null;
   let tray: Tray | null = null;
+  let popup: TrayPopup | null = null;
+  let trayPrefs: JsonStore<TrayPrefs> | null = null;
   let quitting = false;
 
   const showWindow = () => {
@@ -253,10 +263,20 @@ if (!app.requestSingleInstanceLock()) {
     });
 
     window = createWindow(session, data);
+    trayPrefs = new JsonStore<TrayPrefs>(join(data, 'tray.json'), { popup: false, pinned: false });
+    popup = new TrayPopup({
+      session,
+      preload: POPUP_PRELOAD,
+      url: `${APP_ORIGIN}/popup.html`,
+      pinned: () => trayPrefs?.get().pinned === true,
+      changed: (open) => window?.webContents.send('popup:open', open),
+    });
+    wireTrayPopup();
     tray = createTray();
 
     app.on('before-quit', () => {
       quitting = true;
+      popup?.destroy();
       updater.stop();
       void localApi.stop();
       void discord.shutdown();
@@ -412,6 +432,73 @@ if (!app.requestSingleInstanceLock()) {
     return win;
   }
 
+  /**
+   * The mini player's messages: its setting (from the main window's Settings), the player's state
+   * (from the main window, while the popup is open) and the popup's buttons (back to the main
+   * window). Each is taken only from the window it belongs to, and only from the app's own page.
+   */
+  function wireTrayPopup(): void {
+    const fromMain = (event: Electron.IpcMainEvent | IpcMainInvokeEvent) =>
+      !!window && event.sender === window.webContents && event.senderFrame === window.webContents.mainFrame && isAppUrl(event.senderFrame?.url ?? '');
+    const fromPopup = (event: Electron.IpcMainEvent | IpcMainInvokeEvent) =>
+      !!popup?.contents && event.sender === popup.contents && event.senderFrame === popup.contents.mainFrame && isAppUrl(event.senderFrame?.url ?? '');
+    const sendPrefs = () => {
+      const prefs = trayPrefs!.get();
+      window?.webContents.send('tray:prefs', prefs);
+      popup?.contents?.send('tray:prefs', prefs);
+    };
+    ipcMain.handle('tray:prefs', (event) => (fromMain(event) || fromPopup(event) ? trayPrefs!.get() : null));
+    ipcMain.on('tray:setPopup', (event, on: unknown) => {
+      if (!fromMain(event)) return;
+      trayPrefs!.set({ ...trayPrefs!.get(), popup: on === true });
+      if (on !== true) popup?.close();
+      sendPrefs();
+      refreshTrayMenu();
+    });
+    ipcMain.on('popup:pin', (event, on: unknown) => {
+      if (!fromPopup(event)) return;
+      trayPrefs!.set({ ...trayPrefs!.get(), pinned: on === true });
+      sendPrefs();
+    });
+    ipcMain.on('popup:state', (event, state: unknown) => {
+      if (fromMain(event) && popup?.isOpen) popup.contents?.send('popup:state', state);
+    });
+    ipcMain.on('popup:command', (event, command: unknown) => {
+      if (fromPopup(event)) window?.webContents.send('popup:command', command);
+    });
+    ipcMain.on('popup:close', (event) => {
+      if (fromPopup(event)) popup?.close();
+    });
+    ipcMain.on('popup:quit', (event) => {
+      if (fromPopup(event)) app.quit();
+    });
+    ipcMain.on('popup:openApp', (event) => {
+      if (!fromPopup(event)) return;
+      popup?.close();
+      showWindow();
+    });
+  }
+
+  /** The tray menu, with Open mini player while the mini player is turned on. */
+  function trayMenu(): Menu {
+    const command = (name: 'play-pause' | 'next' | 'previous') => () => window?.webContents.send('desktop:command', name);
+    const withPopup = trayPrefs?.get().popup === true;
+    return Menu.buildFromTemplate([
+      { label: 'Show NepTune', click: showWindow },
+      ...(withPopup ? [{ label: 'Open mini player', click: () => popup?.show(tray) }] : []),
+      { type: 'separator' },
+      { label: 'Play/Pause', click: command('play-pause') },
+      { label: 'Next', click: command('next') },
+      { label: 'Previous', click: command('previous') },
+      { type: 'separator' },
+      { label: 'Quit NepTune', click: () => app.quit() },
+    ]);
+  }
+
+  function refreshTrayMenu(): void {
+    if (tray && !tray.isDestroyed()) tray.setContextMenu(trayMenu());
+  }
+
   function createTray(): Tray | null {
     try {
       const path = iconPath(__dirname, 'tray');
@@ -426,19 +513,13 @@ if (!app.requestSingleInstanceLock()) {
       const icon = process.platform === 'darwin' ? image.resize({ width: 18, height: 18 }) : image;
       const t = new Tray(icon);
       t.setToolTip('NepTune');
-      const command = (name: 'play-pause' | 'next' | 'previous') => () => window?.webContents.send('desktop:command', name);
-      t.setContextMenu(
-        Menu.buildFromTemplate([
-          { label: 'Show NepTune', click: showWindow },
-          { type: 'separator' },
-          { label: 'Play/Pause', click: command('play-pause') },
-          { label: 'Next', click: command('next') },
-          { label: 'Previous', click: command('previous') },
-          { type: 'separator' },
-          { label: 'Quit NepTune', click: () => app.quit() },
-        ]),
-      );
-      t.on('click', showWindow);
+      t.setContextMenu(trayMenu());
+      // A left click opens the mini player when it's turned on (not on a Mac, where a click on a
+      // menu bar icon opens its menu); otherwise it shows the window, as before.
+      t.on('click', () => {
+        if (trayPrefs?.get().popup === true && process.platform !== 'darwin') popup?.toggle(t);
+        else showWindow();
+      });
       return t;
     } catch {
       // No tray on this desktop (some Linux ones): closing the window quits instead.

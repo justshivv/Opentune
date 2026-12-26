@@ -1,6 +1,7 @@
 import { Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { isDesktop, onDesktopCommand } from '@/desktop/desktop';
+import { isDesktop, onDesktopCommand, trayPopupHost } from '@/desktop/desktop';
 import { useLocalApiBridgeHandler } from '@/desktop/localApi';
+import { TrayPopupFeed } from '@/desktop/popup/useTrayPopupFeed';
 import { PhoneSignInDialog } from '@/desktop/PhoneSignIn';
 import { usePlayer } from '@/state/player';
 import { lazyRecovering } from '@/lib/staleBuild';
@@ -246,6 +247,8 @@ export function AppShell() {
       {/* The side panel slides in from beyond the right edge; never let it scroll the page. */}
       <div className="relative min-h-0 overflow-hidden">
         <Appearance />
+        {/* The desktop app's tray mini player: the player's state for it while it's open. */}
+        {trayPopupHost() && <TrayPopupFeed />}
         <Sidebar />
         <MobileTopBar />
         {/* The page scrolls under the fixed sidebar and the floating player. */}

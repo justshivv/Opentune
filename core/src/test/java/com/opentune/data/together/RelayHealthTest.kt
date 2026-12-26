@@ -49,6 +49,24 @@ class RelayHealthTest {
         assertEquals(urls, RelayHealth.ranked(urls, t + 18 * 60_000L))
     }
 
+    @Test fun eachGroupHasRelaysOfItsOwn() {
+        val urls = Together.RELAYS
+        val a = "00112233445566778899aabbccddeeff"
+        // The same number as the web player's (relayHealth.test.ts), or the devices of a group would not agree.
+        assertEquals(3096042331L, RelayHealth.spot(a, "wss://relay.primal.net"))
+        assertEquals(3650240193L, RelayHealth.spot("ffeeddccbbaa99887766554433221100", "wss://relay.primal.net"))
+        assertEquals(RelayHealth.ranked(urls, spread = a), RelayHealth.ranked(urls.reversed(), spread = a))
+        assertEquals(urls, RelayHealth.ranked(urls))
+        // Every relay is among the first two about as often.
+        val random = java.util.Random(1)
+        val firsts = (1..3_500).flatMap { RelayHealth.ranked(urls, spread = java.math.BigInteger(128, random).toString(16)).take(2) }.groupingBy { it }.eachCount()
+        for (u in urls) assertTrue("$u: ${firsts[u]}", firsts.getValue(u) in 850..1_150)
+        // One that refused something still comes last, whatever its place.
+        val first = RelayHealth.ranked(urls, spread = a).first()
+        RelayHealth.refused(first, Refusal.RateLimited)
+        assertEquals(first, RelayHealth.ranked(urls, spread = a).last())
+    }
+
     @Test fun aWaitAskedForIsRead() {
         assertEquals(30_000L, Refusal.retryAfter("rate-limited: try again in 30 seconds"))
         assertEquals(5 * 60_000L, Refusal.retryAfter("slow down, retry after 5 min"))

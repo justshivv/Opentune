@@ -181,10 +181,15 @@ const DEFAULT_TIMINGS: Timings = { presenceMs: 30_000, goneMs: 75_000, stateMs: 
 const wants = (s: Snapshot | null | undefined): boolean => !!(s?.wants ?? s?.playing);
 const has = (s: Snapshot | null | undefined): boolean => !!s && (!!s.track || s.private);
 
-const relays: TransportFactory =(filter, onEvent, onConnected) => new RelayPool(RELAYS, filter, onEvent, onConnected);
+/** The group's tag comes first in the filter (see start); the relays are ordered by it, so each group uses its own few. */
+const relays: TransportFactory = (filter, onEvent, onConnected) =>
+  new RelayPool(RELAYS, filter, onEvent, onConnected, undefined, (filter['#t'] as string[] | undefined)?.[0] ?? null);
 const METERED_STATE_MS = 30_000;
 /** How many relays each device should hear a state on, where there are that many. */
 export const ROUTE_COPIES = 2;
+/** How many relays a routine presence goes to with no other device here, and every which one goes to all of them. */
+export const ALONE_COPIES = 3;
+export const EVERYWHERE_EVERY = 4;
 /** A presence goes out this soon after the last when the relays this browser hears on changed. */
 const HEARS_MS = 5_000;
 /** On mobile data or with data saver on, as far as the browser says. */
@@ -1015,7 +1020,7 @@ export class ConnectSession {
       gone = true;
     }
     if (gone) this.refresh();
-    if (now - this.lastPresenceSent >= this.timings.presenceMs) this.sayPresence();
+    if (now - this.lastPresenceSent >= this.timings.presenceMs) this.sayPresence(true);
     // Only while another device is there to hear it: alone, the place in the song every few seconds
     // went to the relays (and came back from each) for nobody. A device that comes is told at once.
     if (this.mine?.playing && this.devices.size > 0) {
@@ -1042,11 +1047,25 @@ export class ConnectSession {
     }
   }
 
-  private sayPresence(): void {
+  private routines = 0;
+
+  /**
+   * Where a presence that only says "still here" goes: the relays the others hear on, or a few of this group's
+   * with nobody else here; null, every relay, each EVERYWHERE_EVERYth time. As ConnectSession.routineRelays in the app.
+   */
+  private routineRelays(): string[] | null {
+    if (++this.routines % EVERYWHERE_EVERY === 0) return null;
+    const reach = this.pool?.reachable?.() ?? [];
+    if (this.devices.size) return route(reach, [...this.devices.keys()].map((id) => this.hearsOf.get(id)));
+    return reach.length ? reach.slice(0, ALONE_COPIES) : null;
+  }
+
+  /** [routine]: only "still here", with nothing new in it. Anything else goes to every relay. */
+  private sayPresence(routine = false): void {
     this.lastPresenceSent = this.clock();
     const hears = this.pool?.hearing?.() ?? [];
     this.hearsSaid = [...hears].sort().join(' ');
-    this.send({ type: 'presence', from: this.myId, seq: ++this.seq, at: this.clock(), name: this.myName, form: this.form, active: this.view.activeId === this.myId, lite: true, ...(hears.length ? { hears } : {}), inbox: this.inbox, doors: DOORS, ...(this.secretSeen() ? { seen: true } : {}), ...(this.left().length ? { left: this.left().slice(-MAX_LEFT) } : {}) });
+    this.send({ type: 'presence', from: this.myId, seq: ++this.seq, at: this.clock(), name: this.myName, form: this.form, active: this.view.activeId === this.myId, lite: true, ...(hears.length ? { hears } : {}), inbox: this.inbox, doors: DOORS, ...(this.secretSeen() ? { seen: true } : {}), ...(this.left().length ? { left: this.left().slice(-MAX_LEFT) } : {}) }, this.group, routine ? this.routineRelays() : null);
   }
 
   /** [periodic]: only the place in the song, said again every few seconds; anything else is a change. */
