@@ -1911,8 +1911,10 @@ class PlaybackService : MediaLibraryService() {
         val local = localPlayer
         val playing = speaker.playWhenReady
         val current = speaker.currentMediaItem
-        val position = speaker.currentPosition
         val returned = speaker.queueForPhone()
+        // Set when the speaker isn't on one of the phone's songs: the phone waits, paused, at its own place.
+        val waits = returned?.placeMs
+        val position = waits ?: speaker.currentPosition
         val at = speaker.currentMediaItemIndex
         val songs = returned?.items ?: (0 until speaker.mediaItemCount).map(speaker::getMediaItemAt)
         mediaSession?.player = phoneShown ?: local ?: speaker
@@ -1920,7 +1922,7 @@ class PlaybackService : MediaLibraryService() {
         speaker.release()
         refreshButtons()
         // Only a song the phone can play itself; one from another of the speaker's services can't.
-        if (local == null || current?.localConfiguration == null) return
+        if (local == null || (waits == null && current?.localConfiguration == null)) return
         val phone = (0 until local.mediaItemCount).map(local::getMediaItemAt)
         if (returned != null) {
             // Items count as equal whatever their extras hold: the part of the queue they're in is there.
@@ -1931,7 +1933,7 @@ class PlaybackService : MediaLibraryService() {
             else local.setMediaItems(returned.items, returned.index, position)
         } else {
             // Joining an existing speaker should keep a matching local file and its queue.
-            val here = phone.indices.filter { phone[it].mediaId == current.mediaId }
+            val here = phone.indices.filter { phone[it].mediaId == current?.mediaId }
                 .minByOrNull { kotlin.math.abs(it - local.currentMediaItemIndex) }
             if (here != null) local.seekTo(here, position)
             else local.setMediaItems(songs.filter { it.localConfiguration != null }, songs.take(at).count { it.localConfiguration != null }, position)
@@ -1943,7 +1945,7 @@ class PlaybackService : MediaLibraryService() {
             if (item.queueTier == QueueTier.USER) skippedOnSpeaker.add(item)
         }
         if (local.playbackState == Player.STATE_IDLE) local.prepare()
-        if (resume && playing) local.play()
+        if (resume && playing && waits == null) local.play()
     }
 
     /**

@@ -911,18 +911,19 @@ class MusicAssistant(
         if (wanted != null && item != null) cued = item to wanted.first + SystemClock.elapsedRealtime() - wanted.second
     }
 
-    suspend fun next() = command {
+    /** [next], [previous] and [playItem] are false only if the speaker turned them down: one that hasn't answered may yet do it. */
+    suspend fun next(): Boolean = asked {
         forgetPlace()
         queue("player_queues/next")
     }
 
-    suspend fun previous() = command {
+    suspend fun previous(): Boolean = asked {
         forgetPlace()
         queue("player_queues/previous")
     }
 
     /** Plays the queue's song [itemId], from [positionMs]. */
-    suspend fun playItem(itemId: String, positionMs: Long = 0) = command {
+    suspend fun playItem(itemId: String, positionMs: Long = 0): Boolean = asked {
         forgetPlace()
         queue("player_queues/play_index", JSONObject().put("index", itemId).put("seek_position", positionMs / 1000))
     }
@@ -1023,6 +1024,20 @@ class MusicAssistant(
 
     private suspend fun command(block: suspend () -> Unit) {
         tryCommand(block)
+    }
+
+    private suspend fun asked(block: suspend () -> Unit): Boolean {
+        var unanswered = false
+        val done = tryCommand {
+            try {
+                block()
+            } catch (e: MaException) {
+                // Its own codes are above zero; the rest are this side's, for no answer or a connection lost.
+                unanswered = e.code <= 0
+                throw e
+            }
+        }
+        return done || unanswered
     }
 
     private suspend fun tryCommand(block: suspend () -> Unit): Boolean = withContext(Dispatchers.IO) {
