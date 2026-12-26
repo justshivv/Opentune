@@ -95,6 +95,28 @@ class DownloadCopiesTest {
         assertNotNull(Downloads.entryNow(top.videoId))
     }
 
+    @Test fun albumsTellCommonTitlesAndVersionsApart() {
+        fun matches(a: Song, b: Song) = downloadSelection(listOf(a), mapOf(b.videoId to saved(b))).stored.isNotEmpty()
+        // The same song on a single and on its album, or with the album not known.
+        assertTrue(matches(single.copy(albumName = "Lajawab 2"), top.copy(albumName = "The Album")))
+        assertTrue(matches(single, top.copy(albumName = "The Album")))
+        assertFalse(matches(single, top.copy(albumName = "The Album (Instrumental)")))
+        assertFalse(matches(single.copy(albumName = "The Album"), top.copy(albumName = "Live at Home")))
+        val intro = single.copy(title = "Intro")
+        assertFalse(matches(intro.copy(albumName = "One"), top.copy(title = "Intro", albumName = "Two")))
+        assertFalse(matches(intro, top.copy(title = "Intro")))
+        assertTrue(matches(intro.copy(albumName = "One"), top.copy(title = "Intro", albumName = "One")))
+    }
+
+    // Both were asked for before they were known to be one recording.
+    @Test fun removingAListTakesItsOwnUnfinishedDownloadToo() {
+        Downloads.put(top.videoId) { saved(top) }
+        Downloads.put(single.videoId) { saved(single).copy(state = DownloadState.QUEUED) }
+        Downloads.cancelAll(context, listOf(single))
+        assertNull(Downloads.entryNow(single.videoId))
+        assertNotNull(Downloads.entryNow(top.videoId))
+    }
+
     @Test fun aDownloadNotFinishedDoesNotHideAFinishedCopy() {
         for (state in listOf(DownloadState.FAILED, DownloadState.QUEUED)) {
             val entries = mapOf(single.videoId to saved(single).copy(state = state), top.videoId to saved(top))

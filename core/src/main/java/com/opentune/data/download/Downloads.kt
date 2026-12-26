@@ -203,7 +203,8 @@ object Downloads {
         val rows = _entries.value
         val exact = rows[id]
         if (exact?.state == DownloadState.DONE) return exact
-        return requested[id]?.let { copies.value.find(it, rows) }?.takeIf { it.state == DownloadState.DONE } ?: exact
+        return requested[id]?.let { copies.value.find(it, rows) }?.takeIf { it.state == DownloadState.DONE }
+            ?: DownloadedLists.copyOf(id)?.let(rows::get)?.takeIf { it.state == DownloadState.DONE } ?: exact
     }
 
     fun playlistCounts(playlists: List<com.opentune.data.library.LocalPlaylist>): Flow<Map<String, Int>> =
@@ -336,6 +337,9 @@ object Downloads {
             if (changed) next else entries
         }
     }
+
+    /** The finished file for [song], under its other ID too. */
+    fun fileFor(song: Song): File? = fileFor(song.videoId) ?: copyOf(song)?.let { fileFor(it.song.videoId) }
 
     /** The finished file for [videoId], if it's been downloaded and is still there. */
     fun fileFor(videoId: String): File? {
@@ -695,7 +699,7 @@ object Downloads {
     internal fun enqueueSmart(context: Context, song: Song) {
         if (!com.opentune.data.isYouTubeId(song.videoId)) return
         val rows = _entries.value
-        val existing = DownloadCopies(rows.values).find(SongRef.of(song), rows)
+        val existing = copies.value.find(SongRef.of(song), rows)
         if (existing != null && (!existing.smartDownload || existing.state != DownloadState.FAILED)) return
         if (!AppSettings.library.value.smartDownloads) return
         if (existing == null && _entries.value.values.count { it.smartDownload } >= AppSettings.library.value.smartDownloadLimit.coerceIn(10, 500)) return
@@ -1022,7 +1026,7 @@ object Downloads {
     /** Cancel only queued/in-flight songs, preserving completed offline copies. */
     fun cancelAll(context: Context, songs: List<Song>) {
         val selected = selection(songs)
-        val active = selected.active.mapNotNull { selected.owners[it] }.toSet()
+        val active = selected.active.mapNotNull { selected.owners[it] }.toSet() + own(selected)
         if (active.isEmpty()) return
         synchronized(this) {
             active.forEach { remove(context, it, onlyActive = true, refill = false) }
@@ -1032,13 +1036,16 @@ object Downloads {
 
     /** Remove these offline copies, leaving playlist membership and likes intact. */
     fun removeAll(context: Context, songs: List<Song>) {
-        val stored = selection(songs).owners.values.toSet()
+        val stored = selection(songs).let { it.owners.values.toSet() + own(it) }
         if (stored.isEmpty()) return
         synchronized(this) {
             stored.forEach { remove(context, it, onlyActive = false, refill = false) }
             pumpQueue(context.applicationContext)
         }
     }
+
+    /** The songs' own downloads, also those a finished copy under another ID stands before. */
+    private fun own(selected: DownloadSelection) = selected.wanted.map { it.videoId }.filter { it in _entries.value }
 
     /** The downloads that stand for [songs] under another ID, by the song's own (see [DownloadedLists.Saved.copies]). */
     fun copiesOf(songs: List<Song>): Map<String, String> =

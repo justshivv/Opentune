@@ -29,7 +29,12 @@ object DownloadedLists {
         val copies: Map<String, String> = emptyMap(),
     ) {
         /** The download of [songId], one of [songIds]. */
-        fun entryOf(songId: String, entries: Map<String, DownloadEntry>): DownloadEntry? = entries[songId] ?: copies[songId]?.let(entries::get)
+        fun entryOf(songId: String, entries: Map<String, DownloadEntry>): DownloadEntry? {
+            val own = entries[songId]
+            if (own?.state == DownloadState.DONE) return own
+            val copy = copies[songId]?.let(entries::get)
+            return if (own == null || copy?.state == DownloadState.DONE) copy else own
+        }
     }
 
     private val json = Json { ignoreUnknownKeys = true }
@@ -80,6 +85,9 @@ object DownloadedLists {
     }
 
     fun remove(id: String) = publish(_lists.value.filterNot { it.id == id })
+
+    /** The ID the download of [songId] is under, where a list noted another. */
+    internal fun copyOf(songId: String): String? = _lists.value.firstNotNullOfOrNull { it.copies[songId] }
 
     fun get(id: String): Saved? = _lists.value.firstOrNull { it.id == id }
 

@@ -114,7 +114,7 @@ internal fun FormatDetailsDialog(song: Song?, format: AudioFormatInfo?, onDismis
             .firstOrNull { entry ->
                 entry.song.videoId != song?.videoId &&
                         com.opentune.data.library.Duplicates.normalize(entry.song.title) == title
-            }?.let { com.opentune.data.download.Downloads.fileFor(it.song.videoId) }
+            }?.let { com.opentune.data.download.Downloads.fileFor(it.song.videoId) }?.takeIf { it != downloaded }
     }
     var compareVerdict by remember(song?.videoId) { mutableStateOf<String?>(null) }
     var comparing by remember(song?.videoId) { mutableStateOf(false) }
