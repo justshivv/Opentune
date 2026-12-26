@@ -166,6 +166,8 @@ class PlaybackService : MediaLibraryService() {
     private var localPlayer: ExoPlayer? = null
     /** The session's player while a Music Assistant speaker has the queue. */
     private var maPlayer: MusicAssistantPlayer? = null
+    // Repeat-all normally discards hand-queued rows behind the cursor. These never played.
+    private val skippedOnSpeaker = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<MediaItem, Boolean>())
     /** What the session had before the speaker took the queue (the phone's player, as the session wraps it), to give back. */
     private var phoneShown: Player? = null
     /** Ends the cast if the Music Assistant speaker goes away, or can't be used any more. */
@@ -1148,7 +1150,9 @@ class PlaybackService : MediaLibraryService() {
         val player = mediaSession?.player ?: return
         if (player.repeatMode != Player.REPEAT_MODE_ALL || player.shuffleModeEnabled) return
         val tiers = (0 until player.mediaItemCount).map { player.getMediaItemAt(it).queueTier }
-        QueueTimeline.playedUser(tiers, player.currentMediaItemIndex).asReversed().forEach(player::removeMediaItem)
+        QueueTimeline.playedUser(tiers, player.currentMediaItemIndex).asReversed().forEach { index ->
+            if (player.getMediaItemAt(index) !in skippedOnSpeaker) player.removeMediaItem(index)
+        }
     }
 
     /**
@@ -1896,7 +1900,7 @@ class PlaybackService : MediaLibraryService() {
 
     /**
      * Takes the queue back from the Music Assistant speaker: the phone goes to the speaker's song
-     * and place, in its own queue if the song is there, or else in the speaker's, and plays on if
+     * and place, keeping edits to the songs handed over, and plays on if
      * the speaker was playing and [resume].
      */
     private fun handBack(resume: Boolean = true) {
@@ -1908,21 +1912,35 @@ class PlaybackService : MediaLibraryService() {
         val playing = speaker.playWhenReady
         val current = speaker.currentMediaItem
         val position = speaker.currentPosition
-        val songs = (0 until speaker.mediaItemCount).map(speaker::getMediaItemAt)
+        val returned = speaker.queueForPhone()
+        val at = speaker.currentMediaItemIndex
+        val songs = returned?.items ?: (0 until speaker.mediaItemCount).map(speaker::getMediaItemAt)
         mediaSession?.player = phoneShown ?: local ?: speaker
         phoneShown = null
         speaker.release()
         refreshButtons()
         // Only a song the phone can play itself; one from another of the speaker's services can't.
         if (local == null || current?.localConfiguration == null) return
-        val here = (0 until local.mediaItemCount)
-            .filter { local.getMediaItemAt(it).mediaId == current.mediaId }
-            .minByOrNull { kotlin.math.abs(it - local.currentMediaItemIndex) }
-        if (here != null) {
-            local.seekTo(here, position)
+        val phone = (0 until local.mediaItemCount).map(local::getMediaItemAt)
+        if (returned != null) {
+            // Items count as equal whatever their extras hold: the part of the queue they're in is there.
+            val unchanged = phone == returned.items && phone.indices.all {
+                phone[it].queueTier == returned.items[it].queueTier && phone[it].toSong().queueSource == returned.items[it].toSong().queueSource
+            }
+            if (unchanged) local.seekTo(returned.index, position)
+            else local.setMediaItems(returned.items, returned.index, position)
         } else {
-            val playable = songs.filter { it.localConfiguration != null }
-            local.setMediaItems(playable, playable.indexOf(current).coerceAtLeast(0), position)
+            // Joining an existing speaker should keep a matching local file and its queue.
+            val here = phone.indices.filter { phone[it].mediaId == current.mediaId }
+                .minByOrNull { kotlin.math.abs(it - local.currentMediaItemIndex) }
+            if (here != null) local.seekTo(here, position)
+            else local.setMediaItems(songs.filter { it.localConfiguration != null }, songs.take(at).count { it.localConfiguration != null }, position)
+        }
+        // A second handoff may start after a previously skipped user song.
+        skippedOnSpeaker.removeAll { saved -> (0 until local.mediaItemCount).none { local.getMediaItemAt(it) === saved } }
+        returned?.skipped?.forEach { index ->
+            val item = local.getMediaItemAt(index)
+            if (item.queueTier == QueueTier.USER) skippedOnSpeaker.add(item)
         }
         if (local.playbackState == Player.STATE_IDLE) local.prepare()
         if (resume && playing) local.play()
@@ -2066,6 +2084,7 @@ class PlaybackService : MediaLibraryService() {
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            if (mediaItem == null) skippedOnSpeaker.clear() else skippedOnSpeaker.remove(mediaItem)
             publishSongPlaying()
             nowPlayingId = mediaItem?.mediaId
             if (mediaItem?.mediaId != videoModeSongId) videoModeSongId = null
