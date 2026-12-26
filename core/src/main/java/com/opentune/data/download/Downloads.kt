@@ -180,11 +180,19 @@ object Downloads {
         }
     }
 
-    fun copyOf(song: Song): DownloadEntry? = copies.value.find(SongRef.of(song), _entries.value)
+    fun copyOf(song: Song): DownloadEntry? = find(SongRef.of(song), _entries.value, copies.value)
+
+    /** By what the songs say of themselves, or else as a downloaded list noted it. */
+    private fun find(song: SongRef, rows: Map<String, DownloadEntry>, index: DownloadCopies): DownloadEntry? =
+        index.find(song, rows).let { found -> if (found?.state == DownloadState.DONE) found else noted(song.videoId, rows) ?: found }
+
+    /** A finished download some list noted as [id]'s, under the recording's other ID. */
+    private fun noted(id: String, rows: Map<String, DownloadEntry>): DownloadEntry? =
+        DownloadedLists.lists.value.firstNotNullOfOrNull { list -> list.copies[id]?.let(rows::get)?.takeIf { it.state == DownloadState.DONE } }
 
     fun entry(song: Song): Flow<DownloadEntry?> {
         val ref = SongRef.of(song)
-        return kotlinx.coroutines.flow.combine(_entries, copies) { rows, index -> index.find(ref, rows) }
+        return kotlinx.coroutines.flow.combine(_entries, copies, DownloadedLists.lists) { rows, index, _ -> find(ref, rows, index) }
             .distinctUntilChanged()
     }
 
@@ -204,7 +212,7 @@ object Downloads {
         val exact = rows[id]
         if (exact?.state == DownloadState.DONE) return exact
         return requested[id]?.let { copies.value.find(it, rows) }?.takeIf { it.state == DownloadState.DONE }
-            ?: DownloadedLists.copyOf(id)?.let(rows::get)?.takeIf { it.state == DownloadState.DONE } ?: exact
+            ?: noted(id, rows) ?: exact
     }
 
     fun playlistCounts(playlists: List<com.opentune.data.library.LocalPlaylist>): Flow<Map<String, Int>> =
@@ -699,7 +707,8 @@ object Downloads {
     internal fun enqueueSmart(context: Context, song: Song) {
         if (!com.opentune.data.isYouTubeId(song.videoId)) return
         val rows = _entries.value
-        val existing = copies.value.find(SongRef.of(song), rows)
+        // Not the index kept in the background: the song queued just before this one may not be in it yet.
+        val existing = DownloadCopies(rows.values).find(SongRef.of(song), rows)
         if (existing != null && (!existing.smartDownload || existing.state != DownloadState.FAILED)) return
         if (!AppSettings.library.value.smartDownloads) return
         if (existing == null && _entries.value.values.count { it.smartDownload } >= AppSettings.library.value.smartDownloadLimit.coerceIn(10, 500)) return
@@ -1026,22 +1035,23 @@ object Downloads {
     /** Cancel only queued/in-flight songs, preserving completed offline copies. */
     fun cancelAll(context: Context, songs: List<Song>) {
         val selected = selection(songs)
-        val active = selected.active.mapNotNull { selected.owners[it] }.toSet() + own(selected)
-        if (active.isEmpty()) return
+        removeIds(context, selected.active.mapNotNull { selected.owners[it] }.toSet() + own(selected), onlyActive = true)
+    }
+
+    /** Removes the downloads of [ids] together; with [onlyActive], those not finished. */
+    fun removeIds(context: Context, ids: Set<String>, onlyActive: Boolean = false) {
+        val here = ids.filter { it in _entries.value }
+        if (here.isEmpty()) return
         synchronized(this) {
-            active.forEach { remove(context, it, onlyActive = true, refill = false) }
+            // The queue moves up once they're all gone, not onto the next of them.
+            here.forEach { remove(context, it, onlyActive = onlyActive, refill = false) }
             pumpQueue(context.applicationContext)
         }
     }
 
     /** Remove these offline copies, leaving playlist membership and likes intact. */
     fun removeAll(context: Context, songs: List<Song>) {
-        val stored = selection(songs).let { it.owners.values.toSet() + own(it) }
-        if (stored.isEmpty()) return
-        synchronized(this) {
-            stored.forEach { remove(context, it, onlyActive = false, refill = false) }
-            pumpQueue(context.applicationContext)
-        }
+        removeIds(context, selection(songs).let { it.owners.values.toSet() + own(it) })
     }
 
     /** The songs' own downloads, also those a finished copy under another ID stands before. */

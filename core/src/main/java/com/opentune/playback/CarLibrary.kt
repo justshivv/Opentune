@@ -608,7 +608,7 @@ class CarLibrary(
 
     // Scanning every saved album on each tab switch is costly. Cache track IDs briefly,
     // scoped to the library owner, and check file availability against current downloads.
-    private val offlineAlbums = ConcurrentHashMap<Pair<String, String>, Pair<Long, List<String>>>()
+    private val offlineAlbums = ConcurrentHashMap<Pair<String, String>, Pair<Long, List<Song>>>()
 
     private fun availableCollection(id: String): Boolean {
         if (online() || DownloadedLists.get(id)?.let { list -> list.songIds.any { playable(it) || playable(list.copies[it] ?: it) } } == true) return true
@@ -617,7 +617,7 @@ class CarLibrary(
         val key = owner to id
         val now = elapsedMs()
         val tracks = offlineAlbums[key]?.takeIf { now - it.first < 30_000L }?.second
-            ?: LibraryCache.inspect(id, owner)?.songs.orEmpty().map { it.videoId }.also {
+            ?: LibraryCache.inspect(id, owner)?.songs.orEmpty().also {
                 if (offlineAlbums.size >= 4 * MAX_SONGS) offlineAlbums.clear()
                 offlineAlbums[key] = now to it
             }
@@ -915,7 +915,7 @@ class CarLibrary(
     }
 
     private fun downloadedSongs(list: DownloadedLists.Saved?): List<Song> = filtered(list?.songIds.orEmpty().mapNotNull { id ->
-        list?.entryOf(id, Downloads.entries.value)?.takeIf { Downloads.fileFor(it.song.videoId) != null }?.song?.toSong()
+        list?.entryOf(id, Downloads.entries.value)?.takeIf { Downloads.fileFor(it.song.videoId) != null }?.song?.toSong()?.copy(videoId = id)
     })
 
     private fun downloadedAlbums(): List<MediaItem> {

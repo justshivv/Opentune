@@ -195,7 +195,7 @@ fun DownloadedListScreen(
         if (missing.isNotEmpty()) { Downloads.enqueueAll(context, missing); asked += missing.size }
         failed.forEach { Downloads.retry(context, it); asked++ }
         // Not even named on the phone any more: read from the list's page, when there's a connection.
-        val unknown = saved?.songIds.orEmpty().filter { it !in entries && it !in known }
+        val unknown = saved?.songIds.orEmpty().filter { it !in resolved && it !in known }
         if (unknown.isNotEmpty() && source == DownloadSource.ONLINE && AppSettings.isOnline()) {
             asked += unknown.size
             scope.launch {
@@ -211,7 +211,7 @@ fun DownloadedListScreen(
         title = { Text("Remove this download?") },
         text = { Text(com.opentune.i18n.Tr.f("Deletes the downloaded songs of {0} from this phone and takes it out of your library's downloads.", saved.title)) },
         confirmButton = { SheetButton("Remove", tone = SheetTone.Danger, onClick = {
-            rows.mapNotNull { it.entry?.song?.videoId }.distinct().forEach { Downloads.remove(context, it) }
+            Downloads.removeIds(context, rows.mapNotNull { it.entry?.song?.videoId }.toSet() + saved.songIds)
             DownloadedLists.remove(saved.id)
             confirmRemove = false
             onBack()
@@ -235,7 +235,7 @@ fun DownloadedListScreen(
             source = source,
             actions = actions,
             onDownloadMissing = downloadMissing,
-            onCancel = { Downloads.cancelAll(context, rows.mapNotNull { it.entry?.song?.toSong() }) },
+            onCancel = { Downloads.removeIds(context, rows.mapNotNull { it.entry?.song?.videoId }.toSet() + saved.songIds, onlyActive = true) },
             onOpenSource = {
                 when (source) {
                     DownloadSource.ONLINE -> onOpenOnline(id)
@@ -281,7 +281,7 @@ fun DownloadedListScreen(
                     onAddToQueue = { picked -> picked.forEach(actions.addToQueue) },
                     modifier = Modifier.align(Alignment.TopCenter),
                     onRemove = { ids ->
-                        ids.mapNotNull { resolved[it]?.song?.videoId }.distinct().forEach { Downloads.remove(context, it) }
+                        Downloads.removeIds(context, ids.mapNotNull { resolved[it]?.song?.videoId }.toSet() + ids)
                         com.opentune.data.Pills.done(
                             if (ids.size == 1) com.opentune.i18n.Tr.t("Removed 1 download") else com.opentune.i18n.Tr.f("Removed {0} downloads", ids.size),
                             context,

@@ -102,6 +102,7 @@ class DownloadCopiesTest {
         assertTrue(matches(single, top.copy(albumName = "The Album")))
         assertFalse(matches(single, top.copy(albumName = "The Album (Instrumental)")))
         assertFalse(matches(single.copy(albumName = "The Album"), top.copy(albumName = "Live at Home")))
+        assertTrue(matches(single.copy(albumName = "Lajawab 2 (Remix)"), top.copy(albumName = "Lajawab 2 (Remixes)")))
         val intro = single.copy(title = "Intro")
         assertFalse(matches(intro.copy(albumName = "One"), top.copy(title = "Intro", albumName = "Two")))
         assertFalse(matches(intro, top.copy(title = "Intro")))
@@ -152,6 +153,10 @@ class DownloadCopiesTest {
         assertEquals(listOf(single.videoId, "other-song1", "third-song1"), list.songIds)
         val copy = saved(top)
         assertEquals(copy, list.entryOf(single.videoId, mapOf(top.videoId to copy)))
+        // Found from the song too, where what it says of itself doesn't match.
+        Downloads.put(top.videoId) { copy }
+        assertEquals(top.videoId, Downloads.copyOf(single.copy(title = "Another title"))?.song?.videoId)
+        Downloads.put(top.videoId) { copy.copy(state = DownloadState.FAILED) }
         // Its copy removed, the song is still in the list, to download again.
         assertNull(list.entryOf(single.videoId, emptyMap()))
     }

@@ -86,9 +86,6 @@ object DownloadedLists {
 
     fun remove(id: String) = publish(_lists.value.filterNot { it.id == id })
 
-    /** The ID the download of [songId] is under, where a list noted another. */
-    internal fun copyOf(songId: String): String? = _lists.value.firstNotNullOfOrNull { it.copies[songId] }
-
     fun get(id: String): Saved? = _lists.value.firstOrNull { it.id == id }
 
     private fun publish(lists: List<Saved>) {
