@@ -3,6 +3,7 @@ package com.opentune.playback
 import android.os.SystemClock
 import androidx.annotation.OptIn
 import androidx.media3.common.FlagSet
+import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
@@ -209,6 +210,14 @@ internal class FadingSessionPlayer(
     }
 
     override fun setPlayWhenReady(playWhenReady: Boolean) = if (playWhenReady) play() else pause()
+
+    override fun setMediaItems(mediaItems: List<MediaItem>, startIndex: Int, startPositionMs: Long) {
+        if (!CarLibrary.keepsCurrentQueue(mediaItems)) exo.setMediaItems(mediaItems, startIndex, startPositionMs)
+    }
+
+    override fun setMediaItem(mediaItem: MediaItem, startPositionMs: Long) {
+        if (!CarLibrary.keepsCurrentQueue(mediaItem)) exo.setMediaItem(mediaItem, startPositionMs)
+    }
 
     override fun getPlayWhenReady(): Boolean = fades.shownPlayWhenReady()
 

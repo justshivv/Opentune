@@ -117,8 +117,19 @@ jobs:
           DISCORD_APP_ID: ${{ vars.DISCORD_APP_ID || secrets.DISCORD_APP_ID }}
           LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
           LASTFM_API_SECRET: ${{ secrets.LASTFM_API_SECRET }}
-          # Unsigned builds: no signing identity is looked for.
+          # No Apple certificate: the Mac app is signed ad hoc ("identity": "-" in package.json).
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+          CSC_FOR_PULL_REQUEST: 'true'
+      # Without a whole signature, a Mac calls the downloaded app damaged and won't open it (issue 323).
+      - name: The Mac apps are signed whole, and start
+        if: runner.os == 'macOS'
+        run: |
+          for app in release/mac*/NepTune.app; do codesign --verify --deep --strict --verbose=2 "$app"; done
+          release/mac-arm64/NepTune.app/Contents/MacOS/NepTune > start.log 2>&1 & pid=$!
+          sleep 15
+          kill -0 "$pid" || { cat start.log; exit 1; }
+          kill "$pid"
+        working-directory: web/desktop
       - uses: actions/upload-artifact@v4
         with:
           name: neptune-desktop-${{ matrix.name }}
