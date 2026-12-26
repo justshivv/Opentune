@@ -17,6 +17,7 @@ import java.security.MessageDigest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
 import okhttp3.Request
 
 /**
@@ -64,14 +65,25 @@ object Updater {
      * [onProgress]; checks it and returns the file. An APK already
      * downloaded for this release is used again without fetching it.
      */
-    suspend fun download(context: Context, release: UpdateCheck.Release, onProgress: (Float) -> Unit): File = withContext(Dispatchers.IO) {
-        val apk = release.apk ?: throw IOException("This release has no APK for this phone")
+    suspend fun download(
+        context: Context,
+        release: UpdateCheck.Release,
+        /** Which of the release's files to fetch: the phone's APK, or the watch app's. */
+        file: UpdateCheck.Asset? = release.apk,
+        /** Refuse a file the release lists no checksum for. */
+        requireSum: Boolean = false,
+        /** What fetches it: the watch hands in one tied to its Wi-Fi. */
+        client: OkHttpClient = Http.client,
+        onProgress: (Float) -> Unit,
+    ): File = withContext(Dispatchers.IO) {
+        val apk = file ?: throw IOException("This release has no APK for this phone")
         val dir = dir(context).apply { mkdirs() }
         // Only this release's APK is worth keeping.
         dir.listFiles().orEmpty().filter { it.name != apk.name }.forEach { it.delete() }
         val target = File(dir, apk.name)
+        val listed = release.sums?.let { listedSum(it, apk.name, client) }
+        if (requireSum && listed == null) throw IOException("The release lists no checksum for ${apk.name}")
         if (target.isFile && target.length() > 0 && (apk.bytes <= 0 || target.length() == apk.bytes)) {
-            val listed = release.sums?.let { listedSum(it, apk.name) }
             if (listed == null || listed.equals(sha256(target), ignoreCase = true)) {
                 onProgress(1f)
                 return@withContext target
@@ -80,7 +92,7 @@ object Updater {
         }
         val part = File(dir, apk.name + ".part")
         val digest = MessageDigest.getInstance("SHA-256")
-        Http.client.newCall(Request.Builder().url(apk.url).build()).execute().use { r ->
+        client.newCall(Request.Builder().url(apk.url).build()).execute().use { r ->
             if (!r.isSuccessful) throw IOException("GitHub answered ${r.code}")
             val body = r.body ?: throw IOException("Empty download")
             val total = body.contentLength().takeIf { it > 0 } ?: apk.bytes
@@ -106,19 +118,16 @@ object Updater {
             throw IOException("The download stopped before the end; try again")
         }
         val actual = digest.digest().hex()
-        release.sums?.let { sums ->
-            val listed = listedSum(sums, apk.name)
-            if (listed != null && !listed.equals(actual, ignoreCase = true)) {
-                part.delete()
-                throw IOException("The download is damaged (checksum mismatch)")
-            }
+        if (listed != null && !listed.equals(actual, ignoreCase = true)) {
+            part.delete()
+            throw IOException("The download is damaged (checksum mismatch)")
         }
         if (!part.renameTo(target)) throw IOException("Couldn't save the download")
         target
     }
 
-    private fun listedSum(sums: UpdateCheck.Asset, fileName: String): String? =
-        Http.client.newCall(Request.Builder().url(sums.url).build()).execute().use { r ->
+    private fun listedSum(sums: UpdateCheck.Asset, fileName: String, client: OkHttpClient): String? =
+        client.newCall(Request.Builder().url(sums.url).build()).execute().use { r ->
             if (!r.isSuccessful) throw IOException("Couldn't fetch the checksums (${r.code})")
             expectedSum(r.body?.string().orEmpty(), fileName)
         }
@@ -173,6 +182,15 @@ object Updater {
         }
     }
 
+    /** Told how an install ended (a PackageInstaller.STATUS_* other than the confirmation being asked for), by an app that shows it. */
+    @Volatile var onInstallResult: ((Int) -> Unit)? = null
+
+    /**
+     * Told the installer's confirmation and its session, so an app can offer to open it again:
+     * Android blocks opening it from here while the app isn't in front.
+     */
+    @Volatile var onConfirmNeeded: ((Int, Intent) -> Unit)? = null
+
     /** The installer's answers: the confirmation to show, or why it failed. */
     class StatusReceiver : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -180,9 +198,12 @@ object Updater {
                 PackageInstaller.STATUS_PENDING_USER_ACTION -> {
                     IntentCompat.getParcelableExtra(intent, Intent.EXTRA_INTENT, Intent::class.java)
                         ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        ?.let(context::startActivity)
+                        ?.let { confirm ->
+                            onConfirmNeeded?.invoke(intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1), confirm)
+                            context.startActivity(confirm)
+                        }
                 }
-                PackageInstaller.STATUS_SUCCESS -> Unit // the app restarts as the new version
+                PackageInstaller.STATUS_SUCCESS -> onInstallResult?.invoke(status) // the app restarts as the new version
                 else -> {
                     val message = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)
                     Log.w(TAG, "Install failed: $status $message")
@@ -194,6 +215,7 @@ object Updater {
                         else -> "Update failed${message?.let { ": $it" } ?: ""}"
                     }
                     Pills.error(text, context)
+                    onInstallResult?.invoke(status)
                 }
             }
         }

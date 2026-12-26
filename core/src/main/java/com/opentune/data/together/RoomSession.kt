@@ -90,6 +90,11 @@ internal fun interface TalkSink {
 }
 
 private const val HEARTBEAT_MS = 2_000L
+/**
+ * The same with nobody else in the room. Whoever comes in is sent the state at once. Well under the
+ * time a guest gives the host (25 s in the web player), for one that was dropped but still listens.
+ */
+private const val EMPTY_HEARTBEAT_MS = 10_000L
 /** A knock not repeated for this long is someone who gave up waiting. */
 private const val REQUEST_TIMEOUT_MS = 30_000L
 /** Talk with no new piece for this long has stopped. */
@@ -299,7 +304,7 @@ internal class RoomSession(
                 // A seek shows up as the position jumping from where it should be.
                 val jumped = sent != null && sent.track != null &&
                     kotlin.math.abs(pos - targetPosition(sent, now, 0)) > 2_000
-                if (jumped || now - lastSentLocal > HEARTBEAT_MS) sendState()
+                if (jumped || now - lastSentLocal > (if (members.isEmpty()) EMPTY_HEARTBEAT_MS else HEARTBEAT_MS)) sendState()
                 if (requests.values.removeAll { now - it.lastSeen > REQUEST_TIMEOUT_MS }) update { it.copy(requests = requestList()) }
                 val gone = members.filterValues { now - it.lastSeen > memberTimeoutMs }
                 if (gone.isNotEmpty()) {

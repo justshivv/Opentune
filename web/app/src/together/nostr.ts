@@ -125,17 +125,28 @@ export const missed = (url: string, now = Date.now()) => void missedAt.set(url, 
 export const delivered = (url: string) => void missedAt.delete(url);
 /**
  * [urls] best first, as met here: those that refused something in the last hour last, then those slow
- * to pass an event on (in broad steps only), and among the rest the order they came in. As RelayHealth.ranked.
+ * to pass an event on (in broad steps only), and among the rest the order they came in, or with [spread]
+ * (a Connect group's tag) an order of that text's own, so no relay carries every group. As RelayHealth.ranked.
  */
-export const ranked = (urls: string[], now = Date.now()) => {
+export const ranked = (urls: string[], now = Date.now(), spread: string | null = null) => {
   const trouble = (u: string) => (now - (lastRefused.get(u) ?? -Infinity) < TROUBLE_MS ? 1 : 0);
   const lost = (u: string) => (now - (missedAt.get(u) ?? -Infinity) < STALE_MS ? 1 : 0);
   const slow = (u: string) => {
     const d = now - (measuredAt.get(u) ?? -Infinity) < STALE_MS ? delays.get(u) : undefined;
     return d === undefined || d <= QUICK_MS ? 0 : d <= SLOW_MS ? 1 : 2;
   };
-  return urls.map((u, i) => ({ u, i })).sort((a, b) => trouble(a.u) - trouble(b.u) || lost(a.u) - lost(b.u) || slow(a.u) - slow(b.u) || a.i - b.i).map((x) => x.u);
+  return urls.map((u, i) => ({ u, i })).sort((a, b) => trouble(a.u) - trouble(b.u) || lost(a.u) - lost(b.u) || slow(a.u) - slow(b.u) ||
+    (spread === null ? 0 : spot(spread, a.u) - spot(spread, b.u)) || a.i - b.i).map((x) => x.u);
 };
+/** Where [url] comes for [spread], the lowest first; the same number as RelayHealth.spot in the app. */
+export function spot(spread: string, url: string): number {
+  const text = `${url}|${spread}`;
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);
+  h = Math.imul(h ^ (h >>> 16), 0x85ebca6b);
+  h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
+  return (h ^ (h >>> 16)) >>> 0;
+}
 export const mayPublish = (url: string, now = Date.now()) => now >= (marks.get(url)?.until ?? 0);
 export const connectAfter = (url: string) => { const m = marks.get(url); return m?.disconnect ? m.until : 0; };
 export const accepted = (url: string) => { marks.delete(url); };
@@ -194,6 +205,8 @@ export class RelayPool {
     private readonly onConnected: (count: number) => void,
     /** How many relays are open and how many of them have sent everything they keep (their EOSE) since. */
     private readonly onCatchUp: (open: number, done: number) => void = () => {},
+    /** What relays that serve this browser equally well are ordered by (see [ranked]). */
+    private readonly spread: string | null = null,
   ) {}
 
   start(): void {
@@ -380,12 +393,12 @@ export class RelayPool {
 
   /** The relays heard on now, the best of them (by [ranked]) first. */
   hearing(): string[] {
-    return ranked(this.urls.filter((u) => this.open.has(u) && !this.unsubscribed.has(u)));
+    return ranked(this.urls.filter((u) => this.open.has(u) && !this.unsubscribed.has(u)), Date.now(), this.spread);
   }
 
   reachable(): string[] {
     const now = Date.now();
-    return ranked(this.urls.filter((u) => this.open.has(u) && mayPublish(u, now)), now);
+    return ranked(this.urls.filter((u) => this.open.has(u) && mayPublish(u, now)), now, this.spread);
   }
 
   publishTo(event: NostrEvent, relays: string[]): boolean {
