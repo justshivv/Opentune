@@ -128,7 +128,19 @@ class SpotifyConnectActivity : ComponentActivity() {
         webChromeClient = Chrome()
     }
 
+    private val trackers by lazy { com.opentune.data.web.WebTrackerGuard(this, "spotify") }
+
     private inner class Client : WebViewClient() {
+        override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest) = trackers.intercept(request)
+
+        override fun onReceivedError(view: WebView, request: WebResourceRequest, error: android.webkit.WebResourceError) {
+            if (request.isForMainFrame) trackers.failed(view, "load error ${error.errorCode}")
+        }
+
+        override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: android.webkit.WebResourceResponse) {
+            if (request.isForMainFrame && response.statusCode >= 400) trackers.failed(view, "HTTP ${response.statusCode}")
+        }
+
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
             // Sign-in stays in here; app links (intent://, spotify:) go nowhere.
             val scheme = request.url.scheme
@@ -136,11 +148,13 @@ class SpotifyConnectActivity : ComponentActivity() {
         }
 
         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
+            trackers.started(view)
             pageAddress = com.opentune.ui.account.addressLabel(url)
             view.visibility = android.view.View.VISIBLE
         }
 
         override fun onPageFinished(view: WebView, url: String?) {
+            trackers.finished(view)
             loading = false
             view.visibility = android.view.View.VISIBLE
             pageAddress = com.opentune.ui.account.addressLabel(url)

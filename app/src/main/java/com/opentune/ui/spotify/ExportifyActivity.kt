@@ -170,7 +170,11 @@ class ExportifyActivity : ComponentActivity() {
         }
     }
 
+    private val trackers by lazy { com.opentune.data.web.WebTrackerGuard(this, "exportify") }
+
     private inner class Client : WebViewClient() {
+        override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest) = trackers.intercept(request)
+
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
             // Exportify and Spotify's login stay in here; app links (intent://, spotify:) go nowhere.
             val scheme = request.url.scheme
@@ -178,21 +182,25 @@ class ExportifyActivity : ComponentActivity() {
         }
 
         override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
+            trackers.started(view)
             progress.visibility = View.VISIBLE
             Log.i(TAG, "loading ${url?.substringBefore('?')}")
         }
 
         override fun onPageFinished(view: WebView, url: String?) {
+            trackers.finished(view)
             progress.visibility = View.GONE
             if (url?.startsWith(EXPORTIFY) == true) view.evaluateJavascript(CATCH_DOWNLOADS, null)
         }
 
         override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
             if (request.isForMainFrame) Log.w(TAG, "page error ${error.errorCode} ${error.description} at ${request.url.host}")
+            if (request.isForMainFrame) trackers.failed(view, "load error ${error.errorCode}")
         }
 
         override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
             if (request.isForMainFrame) Log.w(TAG, "page answered ${response.statusCode} at ${request.url.host}")
+            if (request.isForMainFrame && response.statusCode >= 400) trackers.failed(view, "HTTP ${response.statusCode}")
         }
     }
 

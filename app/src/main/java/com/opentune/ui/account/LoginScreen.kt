@@ -136,12 +136,27 @@ fun LoginScreen(onDone: () -> Unit) {
                         // versions that crashed the app outright, signed in or not.
                         main.post { leave() }
                     }
+                    // The page's Google tag and ad scripts are answered empty; if the sign-in then fails
+                    // to load, it is loaded again once without that (see WebTrackerGuard).
+                    val trackers = com.opentune.data.web.WebTrackerGuard(context, "google")
                     webViewClient = object : WebViewClient() {
+                        override fun shouldInterceptRequest(view: WebView, request: android.webkit.WebResourceRequest) = trackers.intercept(request)
+
+                        override fun onReceivedError(view: WebView, request: android.webkit.WebResourceRequest, error: android.webkit.WebResourceError) {
+                            if (request.isForMainFrame) trackers.failed(view, "load error ${error.errorCode}")
+                        }
+
+                        override fun onReceivedHttpError(view: WebView, request: android.webkit.WebResourceRequest, response: android.webkit.WebResourceResponse) {
+                            if (request.isForMainFrame && response.statusCode >= 400) trackers.failed(view, "HTTP ${response.statusCode}")
+                        }
+
                         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
+                            trackers.started(view)
                             if (!gone.get()) { loading = true; pageAddress = addressLabel(url); view.visibility = android.view.View.VISIBLE }
                         }
 
                         override fun onPageFinished(view: WebView, url: String?) {
+                            trackers.finished(view)
                             if (gone.get()) return
                             loading = false
                             view.visibility = android.view.View.VISIBLE
