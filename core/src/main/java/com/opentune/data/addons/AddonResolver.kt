@@ -408,16 +408,41 @@ object AddonResolver {
     internal fun failureDescription(stage: String, error: Exception): String = when (error) {
         is FirstPartyAddonAuth.VerificationFailure -> error.message.orEmpty()
         is AddonStreamException -> "$stage: ${error.reason.description}"
-        is AddonHttp.Failure -> com.opentune.i18n.Tr.f("{0}: HTTP {1}", stage, error.status) + when (error.status) {
-            429 -> com.opentune.i18n.Tr.f(" · rate limited; retry in {0}s", error.retryAfterSeconds.coerceAtLeast(1))
-            401, 403 -> " · access refused"
-            else -> ""
-        }
+        is AddonHttp.Failure -> com.opentune.i18n.Tr.f("{0}: {1}", stage, addonFailureMessage(error))
         is java.net.SocketTimeoutException -> com.opentune.i18n.Tr.f("{0}: connection timed out", stage)
         is java.net.UnknownHostException -> com.opentune.i18n.Tr.f("{0}: could not resolve server; check DNS or connection", stage)
         is javax.net.ssl.SSLException -> com.opentune.i18n.Tr.f("{0}: secure connection failed", stage)
         is org.json.JSONException -> com.opentune.i18n.Tr.f("{0}: invalid JSON response", stage)
         is java.io.IOException -> com.opentune.i18n.Tr.f("{0}: network request failed", stage)
         else -> com.opentune.i18n.Tr.f("{0}: invalid source response", stage)
+    }
+
+    /**
+     * Human words for an add-on refusal, keyed by its stable [AddonHttp.Failure.code]
+     * when it sent one; an unknown code falls back to the add-on's own sentence,
+     * and only a refusal with neither shows its status. Raw codes never reach
+     * the screen.
+     */
+    internal fun addonFailureMessage(error: AddonHttp.Failure): String = when (error.code) {
+        "link_not_active" -> com.opentune.i18n.Tr.t("This link is not active. Get your own link and add it again.")
+        "play_outdated" -> com.opentune.i18n.Tr.t("This saved track link is outdated. Play it again from search.")
+        "rate_limited" -> com.opentune.i18n.Tr.t("Too many requests in a short time. Wait a minute, then play again.")
+        "temporarily_unavailable", "unavailable" ->
+            com.opentune.i18n.Tr.t("The source is briefly unavailable. Try again in a minute.")
+        "ceiling_lossless" -> com.opentune.i18n.Tr.t("No CD-quality FLAC version of this track is available. Try Hi-Res or Auto quality.")
+        "ceiling_high" -> com.opentune.i18n.Tr.t("No compressed version of this track is available. Try Auto quality.")
+        "track_not_found" -> com.opentune.i18n.Tr.t("We could not find a verified copy of this track. Try another version from search.")
+        "source_busy" -> com.opentune.i18n.Tr.t("The music source is busy right now. Wait a moment and try again.")
+        "source_timeout" -> com.opentune.i18n.Tr.t("This track took too long to load. Try again.")
+        "source_unavailable" -> com.opentune.i18n.Tr.t("The music source is unavailable right now. Try again in a minute.")
+        "unverified_copy" -> com.opentune.i18n.Tr.t("The source sent something we could not verify, so we refused it. Try again or pick another version.")
+        "invalid_track" -> com.opentune.i18n.Tr.t("This track link is not valid anymore. Find the song again from search.")
+        "search_too_long" -> com.opentune.i18n.Tr.t("That search is too long. Shorten it and try again.")
+        "denied" -> com.opentune.i18n.Tr.t("Device check did not pass. Open the official NepTune app and play the song again.")
+        else -> error.serverMessage ?: when (error.status) {
+            429 -> com.opentune.i18n.Tr.f("rate limited; retry in {0}s", error.retryAfterSeconds.coerceAtLeast(1))
+            401, 403 -> com.opentune.i18n.Tr.t("access refused")
+            else -> com.opentune.i18n.Tr.f("HTTP {0}", error.status)
+        }
     }
 }
