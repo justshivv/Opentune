@@ -16,6 +16,7 @@ import { LastFmDetails, lastFmFooter, LastFmIntegration } from '@/desktop/LastFm
 import { LocalApiSection } from '@/desktop/LocalApiSettings';
 import { telegramText, useHasTelegram, useTelegram } from '@/desktop/telegram';
 import { DesktopUpdateSection } from '@/desktop/UpdateSettings';
+import { TrayPopupSetting } from '@/desktop/TrayPopupSetting';
 import { useRemoteConfig } from '@/config/remote';
 import { useAddons } from '@/addons/client';
 import { useDiscord } from '@/extension/useDiscord';
@@ -306,6 +307,7 @@ export default function SettingsPage() {
                 checked={normalize}
                 onChange={setNormalize}
               />
+              {isDesktop && <TrayPopupSetting />}
             </section>
           </Section>
 

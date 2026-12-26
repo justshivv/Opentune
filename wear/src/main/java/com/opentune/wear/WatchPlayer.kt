@@ -9,9 +9,11 @@ import com.opentune.data.connect.CTrack
 import com.opentune.data.connect.Connect
 import com.opentune.data.connect.Device
 import com.opentune.data.model.SearchFilter
+import com.opentune.data.settings.AppSettings
 import com.opentune.data.model.SearchResult
 import com.opentune.data.model.Song
 import com.opentune.playback.PlayerConnection
+import com.opentune.playback.ShuffleMode
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -60,6 +62,21 @@ class WatchPlayer @JvmOverloads constructor(
         if (remote != null) WatchRemote.remoteQueue(remote) else queue to index
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList<Song>() to -1)
 
+    /** Shuffle as the shuffle button shows it: the watch's, or the controlled device's. */
+    val shuffleMode: StateFlow<ShuffleMode> = combine(player.shuffleMode, controlling) { local, remote ->
+        if (remote != null) WatchRemote.shuffleOf(remote) else local
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, ShuffleMode.OFF)
+
+    /** Repeat as the repeat button shows it, off, all or one: the watch's, or the controlled device's. */
+    val repeat: StateFlow<RepeatMode> = combine(player.repeatMode, controlling) { local, remote ->
+        if (remote != null) WatchRemote.repeatOf(remote) else RepeatMode.of(local)
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, RepeatMode.OFF)
+
+    /** Autoplay as the pill shows it: the watch's setting, or the controlled device's. */
+    val autoplay: StateFlow<Boolean> = combine(AppSettings.playback, controlling) { local, remote ->
+        remote?.state?.autoplay ?: local.autoplay
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, true)
+
     sealed interface Found {
         data object Idle : Found
         data object Searching : Found
@@ -92,6 +109,21 @@ class WatchPlayer @JvmOverloads constructor(
     fun togglePlayPause() { if (!Connect.togglePlayPause()) player.togglePlayPause() }
     fun skipNext() { if (!Connect.skipNext()) player.skipNext() }
     fun skipPrevious() { if (!Connect.skipPrevious()) player.skipPrevious() }
+
+    /** The shuffle button: off, shuffle, then smart shuffle for a queue from a list, then off. */
+    fun cycleShuffle() { if (Connect.cycleShuffle() == null) player.cycleShuffle() }
+
+    /** The repeat button: off, the whole queue, the song, then off. */
+    fun cycleRepeat() { if (!Connect.cycleRepeat()) player.cycleRepeatMode() }
+
+    /** Autoplay on or off: on the controlled device, or here. */
+    fun toggleAutoplay() { if (!Connect.toggleAutoplay()) AppSettings.setAutoplay(!autoplay.value) }
+
+    /** Plays [songs] in a shuffled order, here or on the controlled device. */
+    fun shuffleAll(songs: List<Song>) {
+        if (songs.isEmpty()) return
+        if (!Connect.playOnRemote(songs.shuffled(), 0)) player.playAll(songs, 0, shuffle = true)
+    }
     /** Moves the shown song to [positionMs]: on the controlled device, or here. */
     fun seekTo(positionMs: Long) { if (!Connect.seekTo(positionMs)) player.seekTo(positionMs) }
 
@@ -202,6 +234,20 @@ object WatchRemote {
         else -> current
     }.coerceIn(0f, 1f)
 
+    /** The shuffle button's state on [remote]. */
+    fun shuffleOf(remote: Device): ShuffleMode = when {
+        remote.state?.smart == true -> ShuffleMode.SMART
+        remote.state?.shuffle == true -> ShuffleMode.ON
+        else -> ShuffleMode.OFF
+    }
+
+    /** The repeat button's state on [remote]. */
+    fun repeatOf(remote: Device): RepeatMode = when (remote.state?.repeat) {
+        "all" -> RepeatMode.ALL
+        "one" -> RepeatMode.ONE
+        else -> RepeatMode.OFF
+    }
+
     /** The remote device's song and Up Next as one list, its song (if any) the playing row. */
     fun remoteQueue(remote: Device): Pair<List<Song>, Int> {
         val st = remote.state ?: return emptyList<Song>() to -1
@@ -214,5 +260,19 @@ object WatchRemote {
         val st = remote.state ?: return null
         val at = index - (if (st.track != null) 1 else 0)
         return st.queue.getOrNull(at)?.let { at to it }
+    }
+}
+
+/** Repeat as the player shows it. */
+enum class RepeatMode {
+    OFF, ALL, ONE;
+
+    companion object {
+        /** From a Media3 `Player.REPEAT_MODE_*` value (0 off, 1 one, 2 all). */
+        fun of(media3: Int): RepeatMode = when (media3) {
+            1 -> ONE
+            2 -> ALL
+            else -> OFF
+        }
     }
 }

@@ -6,9 +6,12 @@ internal enum class UpgradeBridgeResult { COMPLETED, READY_FOR_REPLACEMENT, UNAV
 /** Only overlap audio when very close. A small offset still upgrades, with separate fades. */
 internal enum class UpgradeAlignment { BLEND, SHORT_FADE, SEEK }
 
-/** Bound the entire alignment attempt, not each seek; a buffered stream can still replace. */
+/**
+ * Bound the entire alignment attempt, not each seek. Nothing is heard of it (the one being lined up is
+ * silent), so it has time for a few seeks on a slow phone or Bluetooth.
+ */
 internal suspend fun boundedUpgradeAlignment(
-    timeoutMs: Long = 1_200L,
+    timeoutMs: Long = 5_000L,
     align: suspend () -> UpgradeAlignment,
 ): UpgradeAlignment = kotlinx.coroutines.withTimeoutOrNull(timeoutMs) { align() } ?: UpgradeAlignment.SEEK
 
@@ -16,6 +19,33 @@ internal fun upgradeAlignment(driftMs: Long): UpgradeAlignment = when (driftMs) 
     in -20L..20L -> UpgradeAlignment.BLEND
     in -250L..250L -> UpgradeAlignment.SHORT_FADE
     else -> UpgradeAlignment.SEEK
+}
+
+/**
+ * Moves the silent follower into step with the leader, in at most [tries] seeks. [drift] waits for the
+ * follower to be sounding and says how far ahead it is, null when it isn't playing; [seek] moves it to
+ * the leader's place plus a lead. The lead covers the time a seek takes to sound, so what's measured
+ * after a seek corrects it. What's measured before the first one ([sought] false) is only how far the
+ * song went on while the follower loaded: taken for the seek's time, it put the follower seconds ahead.
+ */
+internal suspend fun alignFollower(
+    tries: Int,
+    firstLeadMs: Long,
+    sought: Boolean,
+    drift: suspend () -> Long?,
+    seek: (leadMs: Long) -> Unit,
+): UpgradeAlignment {
+    var lead = firstLeadMs
+    var landed = sought
+    repeat(tries) {
+        val off = drift() ?: return UpgradeAlignment.SEEK
+        val alignment = upgradeAlignment(off)
+        if (alignment != UpgradeAlignment.SEEK) return alignment
+        if (landed) lead = (lead - off).coerceIn(0L, 2_000L)
+        seek(lead)
+        landed = true
+    }
+    return drift()?.let(::upgradeAlignment) ?: UpgradeAlignment.SEEK
 }
 
 internal suspend fun performUpgradeHandoff(
