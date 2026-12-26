@@ -848,6 +848,30 @@ class MusicAssistantTest {
         }
     }
 
+    @Test fun aRejectedReplacementDoesNotAppendAnAnchoredEditToTheOldQueue() {
+        val ma = FakeMa()
+        val kitchen = kitchen(ma)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        val first = CompletableDeferred<Unit>()
+        try {
+            val player = MusicAssistantPlayer(kitchen, scope) { item, lookUpNow ->
+                if (lookUpNow) first.await()
+                CastMedia(item.mediaId, MusicAssistant.youTubeUri(item.mediaId), "audio/mp4", "T", "A", null, null, 0)
+            }
+            ma.refuse = { if ("\"replace\"" in it) MaException(2, "Rejected") else null }
+            player.handOff(listOf("aaaaaaaaaa1", "bbbbbbbbbb2", "cccccccccc3").map(::phoneSong), 0, 0)
+            player.addMediaItem(2, phoneSong("dddddddddd4"))
+            val reads = ma.sent("player_queues/items").size
+            first.complete(Unit)
+            waitUntil { ma.sent("player_queues/items").size > reads }
+            assertTrue(ma.sent("player_queues/items").size > reads)
+            assertTrue(ma.sent("player_queues/play_media").single().contains("\"replace\""))
+            player.release()
+        } finally {
+            scope.cancel()
+        }
+    }
+
     /** Pause and seek pressed while the songs go over aren't lost: they're applied once the speaker has them. */
     @Test fun pressesWhileHandingOverAreKept() {
         val ma = FakeMa()

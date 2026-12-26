@@ -24,6 +24,7 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
@@ -91,6 +92,8 @@ class MusicAssistantPlayer(
             }
         }
     private var pendingSeek: PendingSeek? = null
+    /** The row of the speaker's queue the last skip goes to. */
+    private var skipTo: String? = null
     private var pendingPlay: Boolean? = null
     private var pendingPlayUntil = 0L
     private var volumeWanted: Int? = null
@@ -102,11 +105,131 @@ class MusicAssistantPlayer(
     /** A change to the speaker's queue on its way there. */
     private class Edit(val job: Job, val removal: Boolean)
     private val edits = ArrayList<Edit>()
+    /** A press on its way to the speaker (see [press]). [sending]: past its wait. [dropped]: not to be made after all. */
+    private class Press(val kind: Kind) {
+        enum class Kind { SKIP, SEEK, PLAY_PAUSE }
+        lateinit var job: Job
+        var sending = false
+        var dropped = false
+    }
+    private val pressed = ArrayList<Press>()
+    /** Whether the presses made so far left the speaker playing; null if none under way says. */
+    private var leftPlaying: Boolean? = null
+    /** The last play or pause: one before it, still waiting, no longer counts. */
+    private var lastPlayPause: Press? = null
+    /** A pause sent ahead of its turn, and whether it passed a press already on its way: which came first can't be said. */
+    private var pausing: Job? = null
+    private var unsure = false
+    /** The songs last taken out, as the phone had them. */
+    private var lastOut: List<MediaItem> = emptyList()
 
     /** The songs handed over, as sent and as the phone had them, to show them as themselves. */
     private val handed = ArrayList<Pair<CastMedia, MediaItem>>()
     private val itemsById = HashMap<String, MediaItem>()
     private val handler = Handler(Looper.getMainLooper())
+
+    internal data class PhoneQueue(
+        val items: List<MediaItem>,
+        val index: Int,
+        val skipped: List<Int> = emptyList(),
+    )
+    /** The phone's queue as handed over, with every change made since: the order to go back to. */
+    private var phoneItems: List<MediaItem>? = null
+    /** Whether the speaker has played any of [phoneItems]: until it has, it holds a queue of its own. */
+    private var taken = false
+    private var editRevision: Int? = null
+    /** The rows of [phoneItems] that weren't sent: those played before the hand-off, and those past the ones sent. */
+    private val history = identitySet()
+    private val tail = identitySet()
+    /** The songs taken out of the speaker's queue from here. */
+    private val removed = identitySet()
+    private val replacements = java.util.IdentityHashMap<MediaItem, MediaItem>()
+    private fun identitySet() = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<MediaItem, Boolean>())
+    private var revisionAtTransfer: Int? = null
+    /** What the speaker was on as the hand-off began. */
+    private var beforeHandOff: String? = null
+
+    /** Whether the speaker is on one of the songs handed over. It may have moved on from the first already. */
+    private fun oursPlaying(): Boolean {
+        val id = ma.queue.value.itemId ?: return false
+        if (id == beforeHandOff) return false
+        val playing = ma.items.value.firstOrNull { it.id == id } ?: return false
+        return mediaItemOf(playing).let { shown -> synchronized(handed) { handed.any { it.second === shown } } }
+    }
+
+    // Keep the phone order up to date even when the speaker rejects an edit or its
+    // acknowledgement has not arrived. Equal songs are separate occurrences.
+    private fun editPhone(remove: List<MediaItem>, insert: List<MediaItem>, before: MediaItem?, next: Boolean = false) {
+        val sent = phoneItems ?: return
+        val removed = identitySet().apply { addAll(remove) }
+        val items = sent.filterNotTo(mutableListOf()) { it in removed }
+        val current = if (next) currentMediaItem else null
+        val at = items.indexOfFirst { it === current }.takeIf { it >= 0 }?.plus(1)
+            ?: items.indexOfFirst { it === before || it in tail }.takeIf { it >= 0 } ?: items.size
+        items.addAll(at, insert)
+        phoneItems = items
+    }
+
+    internal fun queueForPhone(): PhoneQueue? {
+        local?.let { return PhoneQueue(it.items, it.index) }
+        val sent = phoneItems?.takeIf { taken } ?: return null
+        val queue = ma.queue.value
+        val shown = ma.items.value.map { Row(it.id, mediaItemOf(it)) }
+        val current = currentMediaItem ?: return null
+        val received = java.util.IdentityHashMap<MediaItem, String>()
+        synchronized(handed) { itemsById.forEach { (id, item) -> received[item] = id } }
+        val present = shown.mapNotNullTo(hashSetOf()) { it.id }
+        val pending = revisionAtTransfer == null || revisionAtTransfer == ma.itemsRevision ||
+            editRevision == ma.itemsRevision || handing?.isActive == true || edits.any { it.job.isActive }
+        val partial = queue.count > shown.size
+        val items = mutableListOf<MediaItem>()
+        val skipped = mutableListOf<Int>()
+        fun keep(item: MediaItem) {
+            if (received[item] == null && item !in history && item !in tail) skipped += items.size
+            items.add(item)
+        }
+        // What the speaker plays after its last song comes before the songs it was never sent.
+        val rest = sent.takeLastWhile { it in tail }
+        val rows = sent.dropLast(rest.size)
+        if (pending || partial || queue.shuffle) {
+            // A page isn't evidence of deletion. MA also publishes the shuffled
+            // order, not the sort indices needed to recover the phone order.
+            for (item in rows) {
+                val id = received[item]
+                if (id == null || pending || partial || id in present) keep(item)
+            }
+            if (!pending) {
+                val known = identitySet().apply { addAll(sent) }
+                for (row in shown) if (row.item.localConfiguration != null && known.add(row.item)) items.add(row.item)
+            }
+        } else {
+            // Follow speaker-side moves, keeping each row it doesn't have after its
+            // nearest surviving predecessor.
+            val after = mutableMapOf<String?, MutableList<MediaItem>>()
+            var anchor: String? = null
+            for (item in rows) {
+                val id = received[item]
+                if (id == null) after.getOrPut(anchor) { mutableListOf() }.add(item)
+                else if (id in present) anchor = id
+            }
+            after.remove(null)?.forEach(::keep)
+            for (row in shown) {
+                if (row.item.localConfiguration != null) items.add(row.item)
+                after.remove(row.id)?.forEach(::keep)
+            }
+        }
+        val end = items.size
+        items.addAll(rest)
+        val index = items.indexOfFirst { it === current }.takeIf { it >= 0 }
+            ?: items.indexOfFirst { received[it] != null && received[it] == queue.itemId }.takeIf { it >= 0 }
+            ?: items.indexOfFirst { it.mediaId == current.mediaId }.takeIf { it >= 0 }
+            ?: if (current.localConfiguration != null) {
+                // A speaker-side addition may start while a phone edit is still pending.
+                items.add(end, current)
+                end
+            } else 0
+        return PhoneQueue(items, index, skipped)
+    }
 
     init {
         scope.launch {
@@ -137,6 +260,8 @@ class MusicAssistantPlayer(
     }
 
     private fun cancelPendingEdits() {
+        // First: a press waiting for these goes on as they end, and was meant for the queue that's going.
+        drop { true }
         edits.forEach { it.job.cancel() }
         edits.clear()
     }
@@ -165,11 +290,26 @@ class MusicAssistantPlayer(
     }
 
     // Kept apart from the public calls: a command's handler mustn't refresh the state itself.
-    private fun startHandOff(items: List<MediaItem>, index: Int, positionMs: Long) {
-        if (items.isEmpty()) return
+    private fun startHandOff(queue: List<MediaItem>, index: Int, positionMs: Long) {
+        if (queue.isEmpty()) return
+        // A caller may enqueue the very same instance twice. Receipts identify occurrences.
+        val seen = java.util.IdentityHashMap<MediaItem, Boolean>()
+        val items = queue.map { if (seen.put(it, true) == null) it else it.buildUpon().build() }
         ma.clearHandOffPrompt()
         val at = index.coerceIn(0, items.lastIndex)
-        local = Local(items, at, positionMs, play = true, sending = true, before = ma.queue.value.itemId)
+        revisionAtTransfer = null
+        editRevision = null
+        taken = false
+        removed.clear()
+        history.clear()
+        history.addAll(items.take(at))
+        tail.clear()
+        tail.addAll(items.drop(at + HAND_OFF_MAX))
+        synchronized(handed) { replacements.clear() }
+        phoneItems = items
+        val before = ma.queue.value.itemId
+        local = Local(items, at, positionMs, play = true, sending = true, before = before)
+        beforeHandOff = before
         pendingSeek = null
         pendingPlay = true
         pendingPlayUntil = SystemClock.elapsedRealtime() + CONFIRM_MS
@@ -206,11 +346,17 @@ class MusicAssistantPlayer(
                         return@forEachIndexed
                     }
                     val media = if (i == 0) first else prepared(item, false) ?: return@forEachIndexed
-                    synchronized(handed) { handed += media to item }
+                    synchronized(handed) { handed += media to (replacements[item] ?: item) }
                     emit(media)
                 }
             }
-            ma.handOff(ready, positionMs)
+            val all = ma.handOff(ready, positionMs)
+            // A later batch the speaker was too slow for: the songs before it did go.
+            if (all || (readAgain() && oursPlaying())) {
+                // A failed refresh can recover on the next queue event or deferred edit.
+                revisionAtTransfer = ma.itemsRevision
+                ma.reload()
+            } else if (!taken && local == null) phoneItems = null
         }
         refreshLater()
     }
@@ -220,18 +366,20 @@ class MusicAssistantPlayer(
      * them up), and applies what was pressed while they went over.
      */
     private fun settle() {
+        if (!taken && phoneItems != null && local?.sending != false && oursPlaying()) taken = true
         val l = local?.takeIf { it.sending } ?: return
         val since = l.since ?: return
         val q = ma.queue.value
         val now = SystemClock.elapsedRealtime()
         val item = q.itemId
-        val playing = ma.items.value.firstOrNull { it.id == item }
-        // The speaker may already have advanced to another song from this hand-off.
-        val arrived = item != null && item != l.before && playing != null &&
-            mediaItemOf(playing).let { shown -> synchronized(handed) { handed.any { it.second === shown } } }
+        val arrived = item != null && oursPlaying()
         if (!arrived && now - since <= HAND_OFF_GIVE_UP_MS) return
         local = null
-        if (!arrived || item == null) return
+        if (!arrived) {
+            // Still trying: it may yet start, and the queue is needed then.
+            if (handing?.isActive != true) phoneItems = null
+            return
+        }
         val moved = abs(l.positionMs - l.sentMs) > SEEK_TOLERANCE_MS
         if (moved) pendingSeek = PendingSeek(item, l.positionMs, item, now + CONFIRM_MS)
         if (!l.play) {
@@ -240,10 +388,8 @@ class MusicAssistantPlayer(
         }
         if (!moved && l.play) return
         refreshLater()
-        scope.launch {
-            if (!l.play) ma.pause()
-            if (moved) if (l.play) ma.seek(l.positionMs) else ma.cue(l.positionMs)
-        }
+        if (!l.play) press(Press.Kind.PLAY_PAUSE) { ma.pause(); leftPlaying = false }
+        if (moved) press(Press.Kind.SEEK) { if (l.play) ma.seek(l.positionMs) else ma.cue(l.positionMs) }
     }
 
     override fun getState(): State {
@@ -318,13 +464,30 @@ class MusicAssistantPlayer(
         return volumeWanted ?: known
     }
 
+    private fun CastMedia.matches(uri: String?): Boolean = uri != null &&
+        (MusicAssistant.sameMedia(uri, url) || fallbackUrl?.let { MusicAssistant.sameMedia(uri, it) } == true)
+
+    /**
+     * The song handed over that a new row at [uri] is: one no row has yet, or whose row has left the
+     * queue (taken out and added again from Music Assistant's own app). A second row of the same
+     * song is a copy, as each stands for itself. Called holding [handed].
+     */
+    private fun handedFor(uri: String?): MediaItem? {
+        val same = handed.filter { it.first.matches(uri) }.map { it.second }
+        same.firstOrNull { song -> itemsById.values.none { it === song } }?.let { return it }
+        val here = ma.items.value.mapTo(hashSetOf()) { it.id }
+        same.firstOrNull { song -> itemsById.none { (id, item) -> item === song && id in here } }?.let { song ->
+            itemsById.values.removeAll { it === song }
+            return song
+        }
+        return same.firstOrNull()?.buildUpon()?.build()
+    }
+
     /** [item] as the phone shows it: as handed over, or a YouTube song, or as MA describes it. */
     private fun mediaItemOf(item: MaItem): MediaItem = synchronized(handed) {
         itemsById.getOrPut(item.id) {
             val uri = item.uri
-            uri?.let {
-                handed.firstOrNull { (sent, _) -> MusicAssistant.sameMedia(uri, sent.url) || sent.fallbackUrl?.let { f -> MusicAssistant.sameMedia(uri, f) } == true }?.second
-            } ?: item.youTubeId?.let { id ->
+            handedFor(uri) ?: item.youTubeId?.let { id ->
                 Song(
                     videoId = id,
                     title = item.title,
@@ -370,7 +533,8 @@ class MusicAssistantPlayer(
         val timeline = currentTimeline
         if (index !in 0 until timeline.windowCount) return null
         val window = timeline.getWindow(index, Timeline.Window())
-        val id = window.uid as? String ?: synchronized(handed) { itemsById.entries.firstOrNull { it.value === window.mediaItem }?.key }
+        val id = (window.uid as? String)?.takeIf { uid -> ma.items.value.any { it.id == uid } }
+            ?: synchronized(handed) { itemsById.entries.firstOrNull { it.value === window.mediaItem }?.key }
         return Row(id, window.mediaItem)
     }
 
@@ -378,30 +542,53 @@ class MusicAssistantPlayer(
     private suspend fun idOf(row: Row): String? {
         if (row.id != null) return row.id
         ma.reload()
-        return idsOf(listOf(row.item)).lastOrNull()
+        return ma.items.value.singleOrNull { mediaItemOf(it) === row.item }?.id
     }
 
-    /** The speaker's queue items for [songs], as the phone had them when it handed them over. */
-    private fun idsOf(songs: List<MediaItem>): List<String> =
-        ma.items.value.filter { item -> mediaItemOf(item).let { shown -> songs.any { it === shown } } }.map { it.id }
+    /**
+     * The speaker's row for each song handed over that it holds. Of a song sent twice, one row
+     * short, it can't be said which is missing: neither is given.
+     */
+    private fun rowIds(): Map<MediaItem, String> {
+        val rows = ma.items.value
+        val ids = java.util.IdentityHashMap<MediaItem, String>()
+        for (row in rows) ids[mediaItemOf(row)] = row.id
+        synchronized(handed) {
+            for ((media, item) in handed) {
+                val sent = handed.count { (other, song) -> other.url == media.url && song !in removed }
+                if (sent > 1 && rows.count { media.matches(it.uri) } != sent) ids.remove(item)
+            }
+        }
+        return ids
+    }
 
-    /** Waits for the hand-off going on to finish, then reads the speaker's songs as they are. */
-    private suspend fun afterHandOff() {
-        handing?.join()
-        ma.reload()
+    /** [items] as they are now: their details may have been replaced since they were noted. */
+    private fun latest(items: List<MediaItem>) = synchronized(handed) { items.map { replacements[it] ?: it } }
+
+    /** Reads the speaker's queue, trying again if it can't be read. */
+    private suspend fun readAgain(): Boolean {
+        repeat(READ_TRIES) { i ->
+            if (ma.reload()) return true
+            if (i < READ_TRIES - 1) kotlinx.coroutines.delay(READ_GAP_MS)
+        }
+        return false
     }
 
     private fun run(block: suspend () -> Unit): ListenableFuture<*> = scope.future { block() }
 
     /**
      * Runs [block], a change to the speaker's queue, once those before it are done: they go by
-     * places in it. Removals go by id, so any number of them go together.
+     * places in it. Removals go by id, so any number of them go together, also while songs are
+     * still being handed over; what goes by place waits for those.
      */
     private fun edit(removal: Boolean = false, block: suspend () -> Unit): ListenableFuture<*> {
         edits.removeAll { !it.job.isActive }
-        val before = edits.filterNot { removal && it.removal }.map { it.job }
+        // A skip pressed before it comes first: "next" is then after another song.
+        val before = edits.filterNot { removal && it.removal }.map { it.job } +
+            underWay().filter { it.kind == Press.Kind.SKIP }.map { it.job }
         val job = scope.async {
             before.joinAll()
+            if (!removal) handing?.join()
             block()
         }
         edits += Edit(job, removal)
@@ -409,16 +596,77 @@ class MusicAssistantPlayer(
         // one read before, the next command's place in the queue could be another song's.
         return run {
             job.join()
-            if (edits.none { it.job.isActive }) ma.reload()
+            if (edits.none { it.job.isActive }) {
+                editRevision = ma.itemsRevision
+                ma.reload()
+            }
         }
     }
 
-    /** Runs [block] once the changes on their way to the speaker's queue are done. */
-    private fun afterEdits(block: suspend () -> Unit): ListenableFuture<*> {
-        val before = edits.map { it.job }
-        return run {
-            before.joinAll()
-            block()
+    /**
+     * Runs [block], a press on the player, once those before it are done: they reach the speaker
+     * one at a time, in the order made. A [skip] waits for the changes on their way to the
+     * speaker's queue as well; while songs are still being handed over, which those wait for, only
+     * for a moment, unless it [needs] them: a press isn't held up by a slow hand-off.
+     */
+    private fun press(kind: Press.Kind, needs: Boolean = false, block: suspend (Press) -> Unit): ListenableFuture<*> {
+        val earlier = underWay()
+        if (earlier.isEmpty()) {
+            leftPlaying = null
+            unsure = false
+        }
+        val pause = pausing
+        val mine = Press(kind)
+        if (kind == Press.Kind.PLAY_PAUSE) lastPlayPause = mine
+        val changes = if (kind == Press.Kind.SKIP) edits.map { it.job } else emptyList()
+        val patient = needs || handing?.isActive != true
+        val until = SystemClock.elapsedRealtime() + EDITS_WAIT_MS
+        mine.job = scope.async(start = CoroutineStart.LAZY) {
+            earlier.forEach { it.job.join() }
+            pause?.join()
+            if (patient) changes.joinAll()
+            else withTimeoutOrNull((until - SystemClock.elapsedRealtime()).coerceAtLeast(0)) { changes.joinAll() }
+            if (mine.dropped) return@async
+            mine.sending = true
+            block(mine)
+        }
+        pressed += mine
+        mine.job.start()
+        return run { mine.job.join() }
+    }
+
+    private fun underWay(): List<Press> {
+        pressed.removeAll { !it.job.isActive }
+        return pressed.toList()
+    }
+
+    /** Forgets the presses still waiting that are [which]. */
+    private fun drop(which: (Press) -> Boolean) {
+        val out = underWay().filter { !it.sending && which(it) }
+        // All marked first: one waiting for another goes on as that ends.
+        out.forEach { it.dropped = true }
+        out.forEach { it.job.cancel() }
+    }
+
+    /**
+     * A skip made by [block], pressed on the song [from] (null: not known). Once the speaker has
+     * moved on from that by itself, [moved] is done instead.
+     */
+    private fun skip(from: String?, moved: suspend () -> Unit = {}, block: suspend () -> Unit): ListenableFuture<*> {
+        val shown = pendingSeek
+        val playing = pendingPlayUntil
+        return press(Press.Kind.SKIP) {
+            if (from == null || from == ma.queue.value.itemId) {
+                block()
+                leftPlaying = true
+            } else {
+                // Not shown there any longer: the speaker says where it is.
+                if (pendingSeek === shown) pendingSeek = null
+                moved()
+                // Nothing was started after all: Play is a press to act on.
+                if (leftPlaying != true && pendingPlayUntil == playing) pendingPlay = null
+                invalidateState()
+            }
         }
     }
 
@@ -441,7 +689,21 @@ class MusicAssistantPlayer(
         pendingPlay = playWhenReady
         pendingPlayUntil = SystemClock.elapsedRealtime() + CONFIRM_MS
         refreshLater()
-        return run { if (playWhenReady) ma.play() else ma.pause() }
+        // At once, whatever is under way; again in its turn, after a skip that started the speaker.
+        if (!playWhenReady && underWay().isNotEmpty()) {
+            pausing = scope.launch {
+                if (underWay().any { it.sending }) unsure = true
+                ma.pause()
+            }
+        }
+        return press(Press.Kind.PLAY_PAUSE) {
+            if (it !== lastPlayPause || (leftPlaying == playWhenReady && !unsure)) return@press
+            // Before it's sent: a pause may pass it on its way.
+            unsure = false
+            // Told to play when a skip has started it, Music Assistant would start the song over.
+            if (playWhenReady) ma.play() else ma.pause()
+            leftPlaying = playWhenReady
+        }
     }
 
     override fun handleSeek(mediaItemIndex: Int, positionMs: Long, seekCommand: Int): ListenableFuture<*> {
@@ -464,18 +726,39 @@ class MusicAssistantPlayer(
         val current = currentMediaItemIndex
         val playing = willPlay()
         val now = SystemClock.elapsedRealtime()
+        // Where a skip goes on from; not known while an earlier one is on its way.
+        val from = ma.queue.value.itemId.takeIf { underWay().none { it.kind == Press.Kind.SKIP } && pendingSeek == null }
+        val skipping = underWay().any { it.kind == Press.Kind.SKIP }
+        // The song a skip goes to, and the speaker hasn't said it's there: it may say any song on the way.
+        val arriving = row.id == skipTo && (skipping || pendingSeek?.let { it.itemId == row.id && it.from != row.id } == true)
         pendingSeek = row.id?.let { PendingSeek(it, position, ma.queue.value.itemId, now + CONFIRM_MS) }
+        // Another song starts, paused or not.
+        if (mediaItemIndex != current) {
+            skipTo = row.id
+            pendingPlay = true
+            pendingPlayUntil = now + CONFIRM_MS
+        }
         refreshLater()
         return when {
             // Paused: moved without starting it, as Music Assistant's seek would.
-            mediaItemIndex == current -> run { if (playing) ma.seek(position) else ma.cue(position) }
-            seekCommand == Player.COMMAND_SEEK_TO_NEXT || seekCommand == Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM -> afterEdits { ma.next() }
-            seekCommand == Player.COMMAND_SEEK_TO_PREVIOUS || seekCommand == Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM -> afterEdits { ma.previous() }
+            mediaItemIndex == current -> {
+                // Dragged on before the last place was asked for: only the new one counts.
+                underWay().lastOrNull()?.takeIf { it.kind == Press.Kind.SEEK }?.let { last -> drop { it === last } }
+                press(Press.Kind.SEEK) {
+                    // On another song by now, or a skip is taking it to one, that one stays where it is.
+                    if (row.id != null && !(arriving && skipTo == row.id) && (skipping || ma.queue.value.itemId !in setOf(row.id, from))) return@press
+                    if (leftPlaying ?: playing) ma.seek(position) else ma.cue(position)
+                }
+            }
+            seekCommand == Player.COMMAND_SEEK_TO_NEXT || seekCommand == Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM -> skip(from, moved = { if (skipTo == row.id) skipTo = null }) { ma.next() }
+            seekCommand == Player.COMMAND_SEEK_TO_PREVIOUS || seekCommand == Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM -> skip(from, moved = { row.id?.let { ma.playItem(it, position); leftPlaying = true } }) { ma.previous() }
             else -> {
-                // Picked from the queue: it starts there, paused or not.
-                pendingPlay = true
-                pendingPlayUntil = now + CONFIRM_MS
-                afterEdits { idOf(row)?.let { ma.playItem(it, position) } ?: Log.w(TAG, "the song picked isn't in the speaker's queue") }
+                // Picked from the queue. It takes the place of a skip or another song still waiting.
+                drop { it.kind != Press.Kind.PLAY_PAUSE }
+                lastPlayPause = null
+                press(Press.Kind.SKIP, needs = row.id == null) {
+                    idOf(row)?.let { ma.playItem(it, position); leftPlaying = true } ?: Log.w(TAG, "the song picked isn't in the speaker's queue")
+                }
             }
         }
     }
@@ -489,14 +772,22 @@ class MusicAssistantPlayer(
         if (old.map { it.mediaId } != mediaItems.map { it.mediaId }) return super.handleReplaceMediaItems(fromIndex, toIndex, mediaItems)
         fun now(item: MediaItem) = old.indexOfFirst { it === item }.takeIf { it >= 0 }?.let(mediaItems::get) ?: item
         synchronized(handed) {
+            replacements.entries.forEach { it.setValue(now(it.value)) }
+            old.forEachIndexed { i, item ->
+                replacements[item] = mediaItems[i]
+                if (history.remove(item)) history.add(mediaItems[i])
+                if (tail.remove(item)) tail.add(mediaItems[i])
+            }
             handed.replaceAll { (sent, item) -> sent to now(item) }
             itemsById.entries.forEach { it.setValue(now(it.value)) }
         }
+        phoneItems = phoneItems?.map(::now)
         local?.let { l -> local = l.copy(items = l.items.map(::now)) }
         return Futures.immediateVoidFuture()
     }
 
     override fun handleSetMediaItems(mediaItems: List<MediaItem>, startIndex: Int, startPositionMs: Long): ListenableFuture<*> {
+        if (CarLibrary.keepsCurrentQueue(mediaItems)) return Futures.immediateVoidFuture()
         val index = if (startIndex == C.INDEX_UNSET) 0 else startIndex.coerceIn(0, (mediaItems.size - 1).coerceAtLeast(0))
         val position = if (startPositionMs == C.TIME_UNSET) 0 else startPositionMs
         // Something new picked while casting: it goes to the speaker, unless nothing's been sent yet.
@@ -511,48 +802,129 @@ class MusicAssistantPlayer(
 
     override fun handleAddMediaItems(index: Int, mediaItems: List<MediaItem>): ListenableFuture<*> {
         if (local?.sending != false && mediaItems.any(Cast::phoneOnly)) notifySkipped()
+        val seen = identitySet().apply { addAll(phoneItems.orEmpty()) }
+        val additions = mediaItems.map { if (seen.add(it)) it else it.buildUpon().build() }
         local?.let { l ->
             val at = index.coerceIn(0, l.items.size)
+            val updated = l.items.toMutableList().apply { addAll(at, additions) }
             local = l.copy(
-                items = l.items.toMutableList().apply { addAll(at, mediaItems) },
+                items = updated,
                 index = if (at <= l.index) l.index + mediaItems.size else l.index,
             )
-            // Added once all the songs going over are there, so they land after them.
-            return if (l.sending) editHandedOver { add(mediaItems, next = index <= l.index + 1) } else Futures.immediateVoidFuture()
+            if (!l.sending) return Futures.immediateVoidFuture()
+            phoneItems = updated
+            // Among the songs already played, or past the ones sent: the phone's alone, as those are.
+            val aside = if (at <= l.index) history else tail.takeIf { at > 0 && l.items[at - 1] in tail }
+            if (aside != null) {
+                aside.addAll(additions)
+                return Futures.immediateVoidFuture()
+            }
+            return editHandedOver { insert(additions, l.items.drop(at), next = at == l.index + 1) }
+        }
+        // Songs already played put back in front (Up next laid out again): the speaker never let them
+        // go, and would play them again as the next ones. On the phone they go back where they were.
+        if (index <= currentMediaItemIndex) {
+            val played = (0 until currentMediaItemIndex).mapTo(hashSetOf()) { getMediaItemAt(it).mediaId } +
+                ma.items.value.takeWhile { it.id != (pendingSeek?.itemId ?: ma.queue.value.itemId) }.map { mediaItemOf(it).mediaId }
+            if (additions.all { it.mediaId in played }) {
+                val out = lastOut.filterTo(mutableListOf()) { item -> phoneItems.orEmpty().none { it === item } }
+                val back = additions.mapNotNull { added -> out.firstOrNull { it.mediaId == added.mediaId }?.also { item -> out.removeAll { it === item } } }
+                editPhone(emptyList(), back, currentMediaItem)
+                return Futures.immediateVoidFuture()
+            }
         }
         val next = index <= currentMediaItemIndex + 1
-        return edit { add(mediaItems, next) }
+        val anchor = if (next) null else rowAt(index)
+        editPhone(emptyList(), additions, anchor?.item, next)
+        return edit { add(additions, next, anchor) }
     }
 
     /** A change to the songs going over, made here at once and there when they've all arrived. */
     private fun editHandedOver(block: suspend () -> Unit): ListenableFuture<*> = edit {
-        afterHandOff()
-        block()
+        if (revisionAtTransfer != null && readAgain()) block()
     }
 
-    private suspend fun add(mediaItems: List<MediaItem>, next: Boolean) =
-        ma.add(mediaItems.mapNotNull { item -> prepared(item, false)?.also { m -> synchronized(handed) { handed += m to item } } }, next)
+    /** Adds [songs] to the speaker's queue: straight after the current one, or before the first of [following] it holds. */
+    private suspend fun insert(songs: List<MediaItem>, following: List<MediaItem>, next: Boolean) {
+        val ids = rowIds()
+        // An ambiguous duplicate is unsafe to go by.
+        val anchor = if (next) null else latest(following).firstNotNullOfOrNull { item -> ids[item]?.let { Row(it, item) } }
+        add(latest(songs), next, anchor)
+    }
+
+    private suspend fun add(mediaItems: List<MediaItem>, next: Boolean, anchor: Row?) {
+        val ready = mediaItems.mapNotNull { item ->
+            prepared(item, false)?.also { sent -> synchronized(handed) { handed += sent to (replacements[item] ?: item) } }
+        }
+        if (ready.isEmpty()) return
+        if (anchor == null) {
+            ma.add(ready, next)
+            return
+        }
+
+        // MA can only append or play next. The appended songs may be beyond the visible page.
+        // Read first: a change just before this one moved the places last read.
+        if (!readAgain()) Log.w(TAG, "couldn't read the queue before adding to it")
+        val target = idOf(anchor)
+        val before = ma.items.value
+        val at = before.firstOrNull { it.id == target }?.index
+        val end = maxOf(ma.queue.value.count, (before.lastOrNull()?.index ?: -1) + 1)
+        if (!ma.add(ready, next = false)) return
+        if (at == null || at >= end) return
+
+        // Check the original anchor and read one extra row to detect concurrent appends.
+        // For a distant tail, avoid downloading every intervening song.
+        val added = if (end - at <= before.size) {
+            val rows = ma.readItems(at, end - at + ready.size + 1) ?: return
+            if (rows.firstOrNull()?.id != target) return
+            rows.drop(end - at)
+        } else {
+            if (ma.readItems(at, 1)?.singleOrNull()?.id != target) return
+            ma.readItems(end, ready.size + 1) ?: return
+        }
+        if (added.size != ready.size) return
+        val seen = before.mapTo(mutableSetOf()) { it.id }
+        for ((i, item) in added.withIndex()) {
+            if (item.index != end + i || !seen.add(item.id) || !ready[i].matches(item.uri)) return
+        }
+        moveAll(added.map { it.id }, at - end)
+    }
 
     override fun handleRemoveMediaItems(fromIndex: Int, toIndex: Int): ListenableFuture<*> {
         local?.let { l ->
-            val removed = l.items.subList(fromIndex, toIndex).toList()
             val left = l.items.filterIndexed { i, _ -> i !in fromIndex until toIndex }
+            if (l.sending) phoneItems = left
             local = if (left.isEmpty()) {
                 null
             } else {
                 l.copy(
                     items = left,
                     index = when {
-                        l.index >= toIndex -> l.index - removed.size
+                        l.index >= toIndex -> l.index - (toIndex - fromIndex)
                         l.index >= fromIndex -> fromIndex.coerceAtMost(left.lastIndex)
                         else -> l.index
                     },
                 )
             }
-            return if (l.sending) editHandedOver { idsOf(removed).forEach { ma.remove(it) } } else Futures.immediateVoidFuture()
+            if (!l.sending) return Futures.immediateVoidFuture()
+            val out = l.items.subList(fromIndex, toIndex).toList()
+            return editHandedOver {
+                val ids = rowIds()
+                latest(out).forEach { item -> ids[item]?.let { takeOut(it, item) } }
+            }
         }
         val rows = (fromIndex until toIndex).mapNotNull(::rowAt)
-        return edit(removal = rows.all { it.id != null }) { rows.mapNotNull { idOf(it) }.forEach { ma.remove(it) } }
+        // The speaker keeps the ones it has played, so the phone does too.
+        val held = ma.items.value.map { it.id }
+        val played = held.take(held.indexOf(ma.queue.value.itemId) + 1)
+        lastOut = rows.filter { it.id !in played }.map { it.item }
+        editPhone(lastOut, emptyList(), null)
+        return edit(removal = rows.all { it.id != null }) { rows.forEach { row -> idOf(row)?.let { takeOut(it, row.item) } } }
+    }
+
+    private suspend fun takeOut(id: String, item: MediaItem) {
+        synchronized(handed) { removed.add(item) }
+        ma.remove(id)
     }
 
     override fun handleMoveMediaItems(fromIndex: Int, toIndex: Int, newIndex: Int): ListenableFuture<*> {
@@ -564,14 +936,39 @@ class MusicAssistantPlayer(
             items.addAll(newIndex.coerceIn(0, items.size), moved)
             val current = l.items[l.index]
             local = l.copy(items = items, index = items.indexOfFirst { it === current }.coerceAtLeast(0))
-            return if (l.sending) editHandedOver { moveAll(idsOf(moved), shift) } else Futures.immediateVoidFuture()
+            if (!l.sending) return Futures.immediateVoidFuture()
+            phoneItems = items
+            val at = items.indexOfFirst { it === moved.first() }
+            val now = items.indexOfFirst { it === current }
+            // Out of the songs played, or up from past the ones sent: the speaker doesn't have these yet.
+            val unsent = moved.filter { it in history || it in tail }
+            if (unsent.size == moved.size) {
+                if (at <= now || items[at - 1] in tail) {
+                    // Still not among the ones sent, though maybe on the other side of them.
+                    moved.forEach { history.remove(it); tail.remove(it) }
+                    (if (at <= now) history else tail).addAll(moved)
+                    return Futures.immediateVoidFuture()
+                }
+                moved.forEach { history.remove(it); tail.remove(it) }
+                return editHandedOver { insert(moved, items.drop(at + moved.size), next = at == now + 1) }
+            }
+            val crossed = (if (shift < 0) l.items.subList(newIndex, fromIndex) else l.items.subList(toIndex, toIndex + shift)).toList()
+            return editHandedOver {
+                val ids = rowIds()
+                val distance = latest(crossed).count { it in ids }
+                moveAll(latest(moved).mapNotNull(ids::get), if (shift < 0) -distance else distance)
+            }
         }
         val rows = (fromIndex until toIndex).mapNotNull(::rowAt)
+        val moved = rows.map { it.item }
+        editPhone(moved, moved, rowAt(if (shift < 0) newIndex else toIndex + shift)?.item)
         return edit { moveAll(rows.mapNotNull { idOf(it) }, shift) }
     }
 
     /** Moves [ids] [shift] places, one at a time keeping their order: the last first when moving later, the first first when earlier. */
     private suspend fun moveAll(ids: List<String>, shift: Int) {
+        // To Music Assistant, none is "play it next", not "leave it".
+        if (shift == 0) return
         (if (shift > 0) ids.reversed() else ids).forEach { ma.move(it, shift) }
     }
 
@@ -638,6 +1035,11 @@ class MusicAssistantPlayer(
         /** How near the speaker's place must be to a seek's to take the seek as done. */
         const val SEEK_TOLERANCE_MS = 2_000L
         const val VOLUME_STEP = 5
+        /** How often, and how far apart, the speaker's queue is read again when it can't be. */
+        const val READ_TRIES = 3
+        const val READ_GAP_MS = 500L
+        /** How long a press waits for changes to the queue that wait for a hand-off. */
+        const val EDITS_WAIT_MS = 3_000L
 
         val DEVICE: DeviceInfo = DeviceInfo.Builder(DeviceInfo.PLAYBACK_TYPE_REMOTE).setMinVolume(0).setMaxVolume(100).build()
 

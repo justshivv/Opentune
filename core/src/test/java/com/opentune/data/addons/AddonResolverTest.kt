@@ -19,7 +19,11 @@ class AddonResolverTest {
         assertEquals("OpenTune device verification failed", AddonResolver.failureDescription("searching catalogue",
             FirstPartyAddonAuth.VerificationFailure("OpenTune device verification failed")))
         assertEquals("checking audio header: connection timed out", AddonResolver.failureDescription("checking audio header", java.net.SocketTimeoutException("https://private.example/token")))
-        assertEquals("searching catalogue: HTTP 429 · rate limited; retry in 12s", AddonResolver.failureDescription("searching catalogue", AddonHttp.Failure(429, 12)))
+        assertEquals("searching catalogue: rate limited; retry in 12s", AddonResolver.failureDescription("searching catalogue", AddonHttp.Failure(429, 12)))
+        assertEquals("resolving audio: No CD-quality FLAC version of this track is available. Try Hi-Res or Auto quality.",
+            AddonResolver.failureDescription("resolving audio", AddonHttp.Failure(404, code = "ceiling_lossless", serverMessage = "raw server words")))
+        assertEquals("resolving audio: the add-on's own sentence",
+            AddonResolver.failureDescription("resolving audio", AddonHttp.Failure(500, code = "some_future_code", serverMessage = "the add-on's own sentence")))
         assertEquals("resolving audio: invalid JSON response", AddonResolver.failureDescription("resolving audio", org.json.JSONException("private query token")))
         val badUrl = assertThrows(AddonStreamException::class.java) {
             AddonProtocol.stream("""{"url":"https://user:secret@private.example/file?token=secret","quality":"LOSSLESS"}""")

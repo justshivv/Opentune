@@ -25,6 +25,14 @@ object DailyMixes {
         val covers: List<String?> get() = songs.mapNotNull { it.thumbnailUrl }.distinct().take(4)
     }
 
+    /** The phone publishes its existing Home result for other media browsers in this process. */
+    @Volatile var latest: List<Mix> = emptyList()
+        private set
+
+    fun publish(mixes: List<Mix>) {
+        latest = mixes
+    }
+
     private const val MIN_SONGS = 6
     private const val MAX_SONGS = 30
     private const val DAY = 24 * 60 * 60 * 1000L
