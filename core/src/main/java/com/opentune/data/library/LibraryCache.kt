@@ -135,6 +135,14 @@ object LibraryCache {
         return kept
     }
 
+    /** Inspect offline availability without promoting a page or extending its freshness. */
+    internal fun inspect(id: String, owner: String = owner()): Collection? {
+        if (!cachingPages() || owner == "unidentified") return null
+        peek(id, owner)?.let { return it.collection }
+        val file = pageFile(owner, id) ?: return null
+        return runCatching { decode(file.readText())?.collection }.getOrNull()
+    }
+
     fun collection(id: String, owner: String = owner()): Collection? = snapshot(id, owner)?.collection
 
     /** The in-memory copy of a collection, if this session has one; never reads the file. */

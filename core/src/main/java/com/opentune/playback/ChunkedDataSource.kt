@@ -29,7 +29,6 @@ internal class ChunkedDataSource(
     /** Bytes still to read from the piece that's open. */
     private var left = 0L
     private var straight = false
-    private var opened = false
     /** The file's length, from the first piece's Content-Range. Later pieces have to agree. */
     private var fileLength: Long? = null
 
@@ -39,7 +38,6 @@ internal class ChunkedDataSource(
         val unset = C.LENGTH_UNSET.toLong()
         if (!chunked(dataSpec) || (dataSpec.length != unset && dataSpec.length <= chunkBytes)) {
             straight = true
-            opened = true
             return upstream.open(dataSpec)
         }
         straight = false
@@ -64,7 +62,6 @@ internal class ChunkedDataSource(
         val s = checkNotNull(spec)
         val want = minOf(chunkBytes, end - next)
         val got = upstream.open(s.subrange(next - s.position, want))
-        opened = true
         left = if (got == C.LENGTH_UNSET.toLong()) want else minOf(got, want)
         return got
     }
@@ -96,7 +93,6 @@ internal class ChunkedDataSource(
      */
     private fun nextPiece(): Unit? {
         upstream.close()
-        opened = false
         val got = openPiece()
         val total = totalLength(upstream.responseHeaders)
         val expected = fileLength
@@ -113,10 +109,8 @@ internal class ChunkedDataSource(
     override fun close() {
         spec = null
         straight = false
-        if (opened) {
-            opened = false
-            upstream.close()
-        }
+        // Also after a failed open: left unclosed, the next try at the stream was refused outright.
+        upstream.close()
     }
 
     companion object {

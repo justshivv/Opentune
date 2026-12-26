@@ -1169,11 +1169,11 @@ private fun MixesCollector(holder: MutableState<List<com.opentune.data.history.D
     val records by History.records.collectAsState()
     val hidden by com.opentune.data.library.LibraryStore.hidden.collectAsState()
     val seeds = rememberHomeSeeds()
-    holder.setIfChanged(
-        rememberHomeDerived("mixes", records, seeds, hidden, initial = emptyList()) {
-            com.opentune.data.reco.HomeSeed.mixes(com.opentune.data.history.DailyMixes.build(records, hidden = hidden), seeds, records.size)
-        },
-    )
+    val mixes = rememberHomeDerived("mixes", records, seeds, hidden, initial = emptyList()) {
+        com.opentune.data.reco.HomeSeed.mixes(com.opentune.data.history.DailyMixes.build(records, hidden = hidden), seeds, records.size)
+    }
+    androidx.compose.runtime.SideEffect { com.opentune.data.history.DailyMixes.publish(mixes) }
+    holder.setIfChanged(mixes)
 }
 
 /** One mix for each genre played most, as kept; a song or artist hidden since stays out straight away. */
