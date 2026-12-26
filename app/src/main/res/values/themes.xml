@@ -1,4 +1,8 @@
 <resources>
+    <style name="Theme.OpenTune.Car" parent="android:Theme.Material">
+        <!-- Match the app's default red seed. The car host applies this accent. -->
+        <item name="android:colorAccent">#E53935</item>
+    </style>
     <!-- The framework has no DayNight Material theme; values-night swaps the parent. -->
     <style name="Theme.OpenTune" parent="android:Theme.Material.Light.NoActionBar">
         <!-- The opening field, so no frame before Compose is ever a white flash. -->

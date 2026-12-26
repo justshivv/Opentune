@@ -19,7 +19,9 @@ import android.media.audiofx.LoudnessEnhancer
 import android.net.Uri
 import android.os.SystemClock
 import androidx.annotation.OptIn
+import androidx.car.app.connection.CarConnection
 import androidx.core.net.toUri
+import androidx.lifecycle.Observer
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -34,6 +36,7 @@ import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.session.MediaSession
+import androidx.media3.session.SessionCommands
 import androidx.media3.session.LibraryResult
 import com.opentune.data.radio.Radio
 import com.opentune.data.podcasts.Podcasts
@@ -143,7 +146,19 @@ class PlaybackService : MediaLibraryService() {
     private var mediaSession: MediaLibrarySession? = null
 
     /** What Android Auto and other media browsers can browse; see [CarLibrary]. */
-    private val car by lazy { CarLibrary(this) }
+    private val car by lazy {
+        CarLibrary(this, background = scope, onRowsChanged = { parent, count ->
+            mediaSession?.notifyChildrenChanged(parent, count, null)
+        })
+    }
+    private var carConnection: CarConnection? = null
+    private var carConnectionType = CarConnection.CONNECTION_TYPE_NOT_CONNECTED
+    private val carConnectionObserver = Observer<Int> { type ->
+        if (carConnectionType != type) {
+            carConnectionType = type
+            refreshButtons()
+        }
+    }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private var castMirror: CastMirror? = null
@@ -151,6 +166,8 @@ class PlaybackService : MediaLibraryService() {
     private var localPlayer: ExoPlayer? = null
     /** The session's player while a Music Assistant speaker has the queue. */
     private var maPlayer: MusicAssistantPlayer? = null
+    // Repeat-all normally discards hand-queued rows behind the cursor. These never played.
+    private val skippedOnSpeaker = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<MediaItem, Boolean>())
     /** What the session had before the speaker took the queue (the phone's player, as the session wraps it), to give back. */
     private var phoneShown: Player? = null
     /** Ends the cast if the Music Assistant speaker goes away, or can't be used any more. */
@@ -935,6 +952,7 @@ class PlaybackService : MediaLibraryService() {
                 val uri = player.currentMediaItem?.localConfiguration?.uri ?: return@collect
                 if (externalStreamKeyOf(selectedUri(uri)) == rendition.key) return@collect
                 upgradeJob?.cancel()
+                shortStalls.clear()
                 swapToUpgrade(player, id, externalStreamUri(id, rendition.key))
             }
         }
@@ -1006,8 +1024,14 @@ class PlaybackService : MediaLibraryService() {
             .setSessionActivity(sessionActivity)
             .apply { PlaybackHooks.sessionArtwork?.let { setBitmapLoader(it(this@PlaybackService)) } }
             .build()
+        carConnection = CarConnection(this).also { it.type.observeForever(carConnectionObserver) }
         // Another of the person's devices playing (Connect): the notification shows and controls that one.
-        scope.launch { com.opentune.data.connect.Connect.controlling.collect { showRemote(it, sessionActivity) } }
+        scope.launch {
+            com.opentune.data.connect.Connect.controlling.collect {
+                showRemote(it, sessionActivity)
+                refreshButtons()
+            }
+        }
         // On the watch, controlling another device keeps Connect going with the app closed, so its
         // media controls (tile, wrist raise, headphone buttons) still reach that device.
         if (PlaybackHooks.keepRemote) scope.launch {
@@ -1031,6 +1055,24 @@ class PlaybackService : MediaLibraryService() {
         }
         // Likes changed anywhere (the app, the widget) show on the heart at once.
         scope.launch { LibraryStore.liked.collect { refreshButtons() } }
+        scope.launch {
+            combine(
+                History.records,
+                com.opentune.data.history.ListenedCollections.plays,
+                Podcasts.progress,
+                com.opentune.data.audiobooks.Audiobooks.progress,
+            ) { _, _, _, _ -> Unit }.collectLatest {
+                // Stores restore separately on startup and often change together during a transition.
+                delay(350)
+                val session = mediaSession ?: return@collectLatest
+                if (session.getSubscribedControllers(CarLibrary.RECENT).isEmpty()) return@collectLatest
+                car.notifyRecents { count ->
+                    if (mediaSession !== session || session.getSubscribedControllers(CarLibrary.RECENT).isEmpty()) return@notifyRecents false
+                    session.notifyChildrenChanged(CarLibrary.RECENT, count, null)
+                    true
+                }
+            }
+        }
         scope.launch { skipDisliked(player) }
 
         restoreQueue(player)
@@ -1109,7 +1151,9 @@ class PlaybackService : MediaLibraryService() {
         val player = mediaSession?.player ?: return
         if (player.repeatMode != Player.REPEAT_MODE_ALL || player.shuffleModeEnabled) return
         val tiers = (0 until player.mediaItemCount).map { player.getMediaItemAt(it).queueTier }
-        QueueTimeline.playedUser(tiers, player.currentMediaItemIndex).asReversed().forEach(player::removeMediaItem)
+        QueueTimeline.playedUser(tiers, player.currentMediaItemIndex).asReversed().forEach { index ->
+            if (player.getMediaItemAt(index) !in skippedOnSpeaker) player.removeMediaItem(index)
+        }
     }
 
     /**
@@ -1282,16 +1326,20 @@ class PlaybackService : MediaLibraryService() {
         player.device = device
         val session = remoteSession
         if (session == null) {
+            val buttons = remoteButtons(device)
             remoteSession = MediaSession.Builder(this, player)
                 .setId("connect")
                 .apply { PlaybackHooks.sessionArtwork?.let { setBitmapLoader(it(this@PlaybackService)) } }
                 .setSessionActivity(sessionActivity)
                 .setCallback(remoteCallback)
-                .setMediaButtonPreferences(remoteButtons(device))
+                .setMediaButtonPreferences(buttons)
                 .build()
-                .also { addSession(it) }
+                .also {
+                    lastRemoteButtons = it to buttons
+                    addSession(it)
+                }
         } else {
-            session.setMediaButtonPreferences(remoteButtons(device))
+            refreshRemoteButtons(session)
         }
     }
 
@@ -1334,7 +1382,7 @@ class PlaybackService : MediaLibraryService() {
                 ACTION_REPEAT -> com.opentune.data.connect.Connect.cycleRepeat()
                 else -> return Futures.immediateFuture(SessionResult(SessionError.ERROR_NOT_SUPPORTED))
             }
-            session.setMediaButtonPreferences(remoteButtons(device))
+            refreshRemoteButtons(session)
             return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
         }
     }
@@ -1344,6 +1392,7 @@ class PlaybackService : MediaLibraryService() {
         val session = remoteSession ?: return
         val local = mediaSession
         remoteSession = null
+        lastRemoteButtons = null
         // Into the foreground on the phone's own song while the other session still holds it there.
         if (handOver && local != null) super.onUpdateNotification(local, true)
         removeSession(session)
@@ -1460,6 +1509,8 @@ class PlaybackService : MediaLibraryService() {
     }
 
     override fun onDestroy() {
+        carConnection?.type?.removeObserver(carConnectionObserver)
+        carConnection = null
         if (com.opentune.playback.nativeout.NativeOutputProvider.onBitPerfectDsp === bitPerfectDspHook) {
             com.opentune.playback.nativeout.NativeOutputProvider.onBitPerfectDsp = null
         }
@@ -1500,6 +1551,7 @@ class PlaybackService : MediaLibraryService() {
         soundEffects = null
         remoteSession?.release()
         remoteSession = null
+        lastRemoteButtons = null
         remotePlayer?.release()
         remotePlayer = null
         PlaybackRequests.heardPosition = null
@@ -1562,17 +1614,20 @@ class PlaybackService : MediaLibraryService() {
             return SessionError.INFO_CANCELLED
         }
 
-        /** Every controller (notification, Android Auto, Bluetooth) also gets Like and Shuffle. */
         override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
-            val commands = MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS.buildUpon()
-                .add(LIKE_COMMAND)
-                .add(SHUFFLE_COMMAND)
-                .add(REPEAT_COMMAND)
-                .build()
+            val carControls = hasCarControls(session, controller)
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
-                .setAvailableSessionCommands(commands)
-                .setMediaButtonPreferences(mediaButtons())
+                .setAvailableSessionCommands(sessionCommands(carControls))
+                .setMediaButtonPreferences(mediaButtons(carControls))
                 .build()
+        }
+
+        override fun onPostConnect(session: MediaSession, controller: MediaSession.ControllerInfo) {
+            if (isCarController(session, controller)) refreshButtons()
+        }
+
+        override fun onDisconnected(session: MediaSession, controller: MediaSession.ControllerInfo) {
+            if (isCarController(session, controller)) refreshButtons(excluding = controller)
         }
 
         override fun onCustomCommand(
@@ -1587,6 +1642,31 @@ class PlaybackService : MediaLibraryService() {
                     LibraryStore.setLiked(song, !LibraryStore.isLiked(song.videoId))
                 }
                 ACTION_SHUFFLE -> player.shuffleModeEnabled = !player.shuffleModeEnabled
+                CarSeekControls.REPEAT, CarSeekControls.RADIO -> {
+                    if (!hasCarControls(session, controller) || player !is ExoPlayer ||
+                        com.opentune.data.connect.Connect.controlling.value != null
+                    ) return Futures.immediateFuture(SessionResult(SessionError.ERROR_NOT_SUPPORTED))
+                    if (customCommand.customAction == CarSeekControls.REPEAT) {
+                        player.repeatMode = nextRepeatMode(player.repeatMode)
+                    } else {
+                        val current = player.currentMediaItem
+                        if (current == null || !CarSeekControls.canStartRadio(current)) {
+                            return Futures.immediateFuture(SessionResult(SessionError.ERROR_NOT_SUPPORTED))
+                        }
+                        val song = current.toSong()
+                        player.startSingleSong(song, com.opentune.i18n.Tr.f("{0} radio", song.title))
+                    }
+                }
+                CarSeekControls.BACK, CarSeekControls.FORWARD -> {
+                    if (!hasCarControls(session, controller) || !canSeekSpokenAudio(player)) {
+                        return Futures.immediateFuture(SessionResult(SessionError.ERROR_NOT_SUPPORTED))
+                    }
+                    player.seekTo(CarSeekControls.position(
+                        player.currentPosition,
+                        player.duration,
+                        forward = customCommand.customAction == CarSeekControls.FORWARD,
+                    ))
+                }
                 ACTION_REPEAT -> player.repeatMode = nextRepeatMode(player.repeatMode)
                 else -> return Futures.immediateFuture(SessionResult(SessionError.ERROR_NOT_SUPPORTED))
             }
@@ -1602,23 +1682,17 @@ class PlaybackService : MediaLibraryService() {
             mediaSession: MediaSession,
             controller: MediaSession.ControllerInfo,
             isForPlayback: Boolean,
-        ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
-            val saved = QueueStore.load()
-                ?: return Futures.immediateFailedFuture(UnsupportedOperationException("Nothing to resume"))
-            val items = saved.songs.map { it.toSong().toMediaItem() }
-            if (items.isEmpty()) return Futures.immediateFailedFuture(UnsupportedOperationException("Nothing to resume"))
-            return Futures.immediateFuture(
-                MediaSession.MediaItemsWithStartPosition(items, saved.index.coerceIn(items.indices), saved.positionMs.coerceAtLeast(0)),
-            )
+        ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> = scope.future {
+            car.resumeQueue() ?: throw UnsupportedOperationException("Nothing to resume")
         }
 
         override fun onAddMediaItems(
             mediaSession: MediaSession,
             controller: MediaSession.ControllerInfo,
             mediaItems: MutableList<MediaItem>,
-        ): ListenableFuture<MutableList<MediaItem>> = Futures.immediateFuture(
-            mediaItems.map(car::toQueueItem).toMutableList(),
-        )
+        ): ListenableFuture<MutableList<MediaItem>> = scope.future {
+            withContext(Dispatchers.IO) { mediaItems.map { car.toQueueItem(it) }.toMutableList() }
+        }
 
         override fun onSetMediaItems(
             mediaSession: MediaSession,
@@ -1627,7 +1701,11 @@ class PlaybackService : MediaLibraryService() {
             startIndex: Int,
             startPositionMs: Long,
         ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> = scope.future {
-            car.resolve(mediaItems, startIndex, startPositionMs)
+            val player = mediaSession.player
+            val current = if (player is FadingSessionPlayer || player is MusicAssistantPlayer) player.currentMediaItem else null
+            withContext(Dispatchers.IO) {
+                car.resolve(mediaItems, startIndex, startPositionMs, currentItem = current)
+            }
         }
 
         override fun onGetLibraryRoot(
@@ -1637,6 +1715,10 @@ class PlaybackService : MediaLibraryService() {
         ): ListenableFuture<LibraryResult<MediaItem>> {
             // A car system that shows fewer than four tabs says so here; the root's children are trimmed to it.
             car.rootRequested(browser, params?.extras)
+            // Media3's legacy browser registers before this callback and skips onPostConnect.
+            if (browser.controllerVersion == MediaSession.ControllerInfo.LEGACY_CONTROLLER_VERSION &&
+                isCarController(session, browser)
+            ) refreshButtons()
             return Futures.immediateFuture(
                 LibraryResult.ofItem(car.root(), LibraryParams.Builder().setExtras(car.rootExtras()).build()),
             )
@@ -1659,7 +1741,8 @@ class PlaybackService : MediaLibraryService() {
             params: LibraryParams?,
         ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> = scope.future {
             try {
-                LibraryResult.ofItemList(car.children(parentId, browser).page(page, pageSize), params)
+                val rows = withContext(Dispatchers.IO) { car.children(parentId, browser) }
+                LibraryResult.ofItemList(rows.page(page, pageSize), params)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -1694,10 +1777,60 @@ class PlaybackService : MediaLibraryService() {
         }
     }
 
-    private fun mediaButtons(): List<CommandButton> {
+    private fun isCarController(session: MediaSession, controller: MediaSession.ControllerInfo): Boolean =
+        session.isAutoCompanionController(controller) || session.isAutomotiveController(controller)
+
+    private fun isConnectedCar(session: MediaSession, controller: MediaSession.ControllerInfo): Boolean =
+        when (carConnectionType) {
+            CarConnection.CONNECTION_TYPE_PROJECTION -> session.isAutoCompanionController(controller)
+            CarConnection.CONNECTION_TYPE_NATIVE -> session.isAutomotiveController(controller)
+            else -> false
+        }
+
+    // Legacy browser entries can outlive the head-unit connection in Media3 1.11.
+    private fun hasLegacyCar(session: MediaSession, excluding: MediaSession.ControllerInfo? = null): Boolean =
+        carConnectionType != CarConnection.CONNECTION_TYPE_NOT_CONNECTED && session.connectedControllers.any {
+            it != excluding && it.controllerVersion == MediaSession.ControllerInfo.LEGACY_CONTROLLER_VERSION &&
+                isConnectedCar(session, it)
+        }
+
+    // Legacy Android Auto reads the shared platform session through Media3's notification
+    // controller. Modern controllers can have their own buttons.
+    private fun hasCarControls(
+        session: MediaSession,
+        controller: MediaSession.ControllerInfo,
+        legacyCar: Boolean = hasLegacyCar(session),
+    ): Boolean = isConnectedCar(session, controller) || (legacyCar &&
+        (session.isMediaNotificationController(controller) ||
+            controller.controllerVersion == MediaSession.ControllerInfo.LEGACY_CONTROLLER_VERSION))
+
+    private fun canSeekSpokenAudio(player: Player): Boolean = player is ExoPlayer &&
+        com.opentune.data.connect.Connect.controlling.value == null &&
+        player.isCommandAvailable(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM) &&
+        CarSeekControls.isSpokenAudio(player.currentMediaItem)
+
+    private fun sessionCommands(carControls: Boolean): SessionCommands =
+        MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS.buildUpon()
+            .add(LIKE_COMMAND)
+            .add(SHUFFLE_COMMAND)
+            .add(REPEAT_COMMAND)
+            .apply {
+                if (carControls) add(CarSeekControls.back).add(CarSeekControls.forward)
+                    .add(CarSeekControls.repeat).add(CarSeekControls.radio)
+            }
+            .build()
+
+    private fun mediaButtons(carControls: Boolean): List<CommandButton> {
         val player = mediaSession?.player
         val liked = player?.currentMediaItem?.mediaId?.let(LibraryStore::isLiked) == true
-        return mediaButtons(liked, player?.shuffleModeEnabled == true, player?.repeatMode ?: Player.REPEAT_MODE_OFF)
+        val shuffle = player?.shuffleModeEnabled == true
+        if (!carControls || player !is ExoPlayer || com.opentune.data.connect.Connect.controlling.value != null) {
+            return mediaButtons(liked, shuffle, player?.repeatMode ?: Player.REPEAT_MODE_OFF)
+        }
+        // The car has its own place for repeat, whatever the notification shows.
+        val (likeButton, shuffleButton) = mediaButtons(liked, shuffle, player.repeatMode, NotificationControls.LIKE_SHUFFLE)
+        return CarSeekControls.layout(player.currentMediaItem, canSeekSpokenAudio(player), player.repeatMode,
+            likeButton, shuffleButton)
     }
 
     internal fun mediaButtons(
@@ -1768,7 +1901,7 @@ class PlaybackService : MediaLibraryService() {
 
     /**
      * Takes the queue back from the Music Assistant speaker: the phone goes to the speaker's song
-     * and place, in its own queue if the song is there, or else in the speaker's, and plays on if
+     * and place, keeping edits to the songs handed over, and plays on if
      * the speaker was playing and [resume].
      */
     private fun handBack(resume: Boolean = true) {
@@ -1780,22 +1913,38 @@ class PlaybackService : MediaLibraryService() {
         val playing = speaker.playWhenReady
         val current = speaker.currentMediaItem
         val position = speaker.currentPosition
-        val songs = (0 until speaker.mediaItemCount).map(speaker::getMediaItemAt)
+        val returned = speaker.queueForPhone()
+        val at = speaker.currentMediaItemIndex
+        val songs = returned?.items ?: (0 until speaker.mediaItemCount).map(speaker::getMediaItemAt)
         mediaSession?.player = phoneShown ?: local ?: speaker
         phoneShown = null
         speaker.release()
         refreshButtons()
         // Only a song the phone can play itself; one from another of the speaker's services can't.
         if (local == null || current?.localConfiguration == null) return
-        val here = (0 until local.mediaItemCount)
-            .filter { local.getMediaItemAt(it).mediaId == current.mediaId }
-            .minByOrNull { kotlin.math.abs(it - local.currentMediaItemIndex) }
-        if (here != null) {
-            // A speaker that never got going has no place to give: the phone's own stands.
-            if (position > 0 || here != local.currentMediaItemIndex) local.seekTo(here, position)
+        val phone = (0 until local.mediaItemCount).map(local::getMediaItemAt)
+        if (returned != null) {
+            // Items count as equal whatever their extras hold: the part of the queue they're in is there.
+            val unchanged = phone == returned.items && phone.indices.all {
+                phone[it].queueTier == returned.items[it].queueTier && phone[it].toSong().queueSource == returned.items[it].toSong().queueSource
+            }
+            if (unchanged) {
+                // A speaker that never got going has no place to give: the phone's own stands.
+                if (position > 0 || returned.index != local.currentMediaItemIndex) local.seekTo(returned.index, position)
+            } else local.setMediaItems(returned.items, returned.index, position)
         } else {
-            val playable = songs.filter { it.localConfiguration != null }
-            local.setMediaItems(playable, playable.indexOf(current).coerceAtLeast(0), position)
+            // Joining an existing speaker should keep a matching local file and its queue.
+            val here = phone.indices.filter { phone[it].mediaId == current.mediaId }
+                .minByOrNull { kotlin.math.abs(it - local.currentMediaItemIndex) }
+            if (here != null) {
+                if (position > 0 || here != local.currentMediaItemIndex) local.seekTo(here, position)
+            } else local.setMediaItems(songs.filter { it.localConfiguration != null }, songs.take(at).count { it.localConfiguration != null }, position)
+        }
+        // A second handoff may start after a previously skipped user song.
+        skippedOnSpeaker.removeAll { saved -> (0 until local.mediaItemCount).none { local.getMediaItemAt(it) === saved } }
+        returned?.skipped?.forEach { index ->
+            val item = local.getMediaItemAt(index)
+            if (item.queueTier == QueueTier.USER) skippedOnSpeaker.add(item)
         }
         if (local.playbackState == Player.STATE_IDLE) local.prepare()
         if (resume && playing) local.play()
@@ -1833,9 +1982,49 @@ class PlaybackService : MediaLibraryService() {
         return handled
     }
 
-    private fun refreshButtons() {
-        mediaSession?.setMediaButtonPreferences(mediaButtons())
-        remoteSession?.setMediaButtonPreferences(remoteButtons(remotePlayer?.device))
+    private var buttonSession: MediaSession? = null
+    private var sharedButtons: List<CommandButton>? = null
+    private val controllerButtons = mutableMapOf<MediaSession.ControllerInfo, Pair<Boolean, List<CommandButton>>>()
+    private var lastRemoteButtons: Pair<MediaSession, List<CommandButton>>? = null
+
+    private fun refreshRemoteButtons(session: MediaSession) {
+        val buttons = remoteButtons(remotePlayer?.device)
+        if (lastRemoteButtons == (session to buttons)) return
+        lastRemoteButtons = session to buttons
+        session.setMediaButtonPreferences(buttons)
+    }
+
+    private fun refreshButtons(excluding: MediaSession.ControllerInfo? = null) {
+        mediaSession?.let { session ->
+            if (buttonSession !== session) {
+                buttonSession = session
+                controllerButtons.clear()
+                sharedButtons = null
+            }
+            val legacyCar = hasLegacyCar(session, excluding)
+            val shared = mediaButtons(legacyCar)
+            val changed = shared != sharedButtons
+            if (changed) {
+                sharedButtons = shared
+                session.setMediaButtonPreferences(shared)
+            }
+            val connected = session.connectedControllers.filter { it != excluding }
+            controllerButtons.keys.retainAll(connected.toSet())
+            connected.forEach { controller ->
+                if (isCarController(session, controller) || session.isMediaNotificationController(controller)) {
+                    val car = hasCarControls(session, controller, legacyCar)
+                    val buttons = if (car == legacyCar) shared else mediaButtons(car)
+                    val previous = controllerButtons.put(controller, car to buttons)
+                    if (previous?.first != car) {
+                        session.setAvailableCommands(controller, sessionCommands(car), MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS)
+                    }
+                    if (previous?.second != buttons || (changed && buttons != shared)) {
+                        session.setMediaButtonPreferences(controller, buttons)
+                    }
+                }
+            }
+        }
+        remoteSession?.let(::refreshRemoteButtons)
         com.opentune.data.AppHooks.onPlayerChanged(this, mediaSession?.player)
     }
 
@@ -1858,10 +2047,6 @@ class PlaybackService : MediaLibraryService() {
             else mediaSession?.player?.let(::catchUpEpisode)
         }
 
-        override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
-            if (reason == Player.DISCONTINUITY_REASON_SEEK) episodeMoved(oldPosition, newPosition)
-        }
-
         override fun onEvents(player: Player, events: Player.Events) {
             if (events.contains(Player.EVENT_TIMELINE_CHANGED)) {
                 for (i in 0 until player.mediaItemCount) sessionIds += player.getMediaItemAt(i).mediaId
@@ -1874,6 +2059,7 @@ class PlaybackService : MediaLibraryService() {
                     Player.EVENT_REPEAT_MODE_CHANGED,
                     Player.EVENT_IS_PLAYING_CHANGED,
                     Player.EVENT_MEDIA_METADATA_CHANGED,
+                    Player.EVENT_AVAILABLE_COMMANDS_CHANGED,
                 )
             ) {
                 refreshButtons()
@@ -1905,6 +2091,7 @@ class PlaybackService : MediaLibraryService() {
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            if (mediaItem == null) skippedOnSpeaker.clear() else skippedOnSpeaker.remove(mediaItem)
             publishSongPlaying()
             nowPlayingId = mediaItem?.mediaId
             if (mediaItem?.mediaId != videoModeSongId) videoModeSongId = null
@@ -1943,8 +2130,10 @@ class PlaybackService : MediaLibraryService() {
             val swapped = mediaItem != null && mediaItem.mediaId == keptPlace?.first
             if (mediaItem != null && !swapped && !CarLibrary.hasExplicitEpisodeStart(mediaItem, reason)) {
                 val id = mediaItem.mediaId
-                val at = com.opentune.data.audiobooks.Audiobooks.resumeAt(id) ?: Podcasts.resumeAt(id)
-                ?: com.opentune.data.library.ResumePoints.resumeAt(id)
+                val at = if (com.opentune.data.audiobooks.Audiobooks.isChapter(id)) {
+                    if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT) null
+                    else com.opentune.data.audiobooks.Audiobooks.resumeAt(id)
+                } else Podcasts.resumeAt(id) ?: com.opentune.data.library.ResumePoints.resumeAt(id)
                 if (at != null) mediaSession?.player?.takeIf { it.currentPosition < RESUME_SLACK_MS }?.seekTo(at)
             }
             // Started at the place just looked up, or at one asked for (handed over from another
@@ -1962,6 +2151,7 @@ class PlaybackService : MediaLibraryService() {
             // A station reached with next or previous is played as much as one tapped;
             // not one only put back in place when the app starts.
             if (mediaSession?.player?.playWhenReady == true) mediaItem?.mediaId?.takeIf(Radio::isRadio)?.let(Radio::station)?.let(Radio::played)
+            shortStalls.clear()
             finishListen()
             startListen(mediaItem?.toSong(), mediaSession?.player?.isPlaying == true, mediaItem?.let(::analysisUri))
             // Only time starts meant to sound now, not a skip made while paused.
@@ -1971,6 +2161,12 @@ class PlaybackService : MediaLibraryService() {
                 PreloadPlanner.started(it, fromQueue = reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO || reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK)
             }
             healVideoMode()
+        }
+
+        override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
+            if (reason == Player.DISCONTINUITY_REASON_SEEK) episodeMoved(oldPosition, newPosition)
+            if (reason == Player.DISCONTINUITY_REASON_SEEK || reason == Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT) shortStalls.moved()
+            if (reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION) saveBookChapter(oldPosition.mediaItem, oldPosition.positionMs, reachedEnd = true)
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -1993,6 +2189,9 @@ class PlaybackService : MediaLibraryService() {
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
+            if (playbackState == Player.STATE_ENDED) {
+                mediaSession?.player?.let { saveBookChapter(it.currentMediaItem, it.currentPosition, reachedEnd = true, durationMs = it.duration) }
+            }
             publishSongPlaying()
             watchStall(playbackState)
             watchVideoStall(playbackState)
@@ -2308,14 +2507,26 @@ class PlaybackService : MediaLibraryService() {
     private fun saveEpisodePosition(player: Player) {
         val id = player.currentMediaItem?.mediaId ?: return
         val duration = player.duration.takeIf { it > 0 } ?: 0L
-        if (com.opentune.data.audiobooks.Audiobooks.isChapter(id)) {
-            val meta = player.currentMediaItem?.mediaMetadata
-            com.opentune.data.audiobooks.Audiobooks.save(id, player.currentPosition, meta?.albumTitle?.toString().orEmpty(), meta?.artist?.toString().orEmpty())
-        } else if (Podcasts.isEpisode(id)) {
+        if (saveBookChapter(player.currentMediaItem, player.currentPosition, player.playbackState == Player.STATE_ENDED, duration)) return
+        if (Podcasts.isEpisode(id)) {
             // A stall to buffer isn't a stop: the episode plays on once it's loaded.
             val playing = player.isPlaying || (player.playWhenReady && player.playbackState == Player.STATE_BUFFERING)
             Podcasts.savePosition(id, player.currentPosition, duration, playing = playing)
         } else com.opentune.data.library.ResumePoints.save(id, player.currentPosition, duration)
+    }
+
+    private fun saveBookChapter(item: MediaItem?, positionMs: Long, reachedEnd: Boolean, durationMs: Long = 0L): Boolean {
+        val id = item?.mediaId ?: return false
+        if (!com.opentune.data.audiobooks.Audiobooks.isChapter(id)) return false
+        val metadata = item.mediaMetadata
+        com.opentune.data.audiobooks.Audiobooks.save(
+            id, positionMs.coerceAtLeast(0), metadata.albumTitle?.toString().orEmpty(),
+            metadata.artist?.toString().orEmpty(), reachedEnd, durationMs,
+            queueChapters = if (reachedEnd || (durationMs > 0 && positionMs >= durationMs)) mediaSession?.player?.let { player ->
+                (0 until player.mediaItemCount).map { player.getMediaItemAt(it).mediaId }
+            }.orEmpty() else emptyList(),
+        )
+        return true
     }
 
     /** A track counts as played after 30 seconds, or half its length if shorter. */
@@ -2785,6 +2996,7 @@ class PlaybackService : MediaLibraryService() {
             revertHold = revertHold - id
         }
         if (id != stalls.first || asked) { stalls = "" to 0; tooSlowFor = null }
+        if (asked) shortStalls.clear()
         if (id == tooSlowFor) return
         // Video mode is a rendition the user picked: upgrading it away would
         // swap the picture out from under them mid-song. Its audio side
@@ -4554,7 +4766,12 @@ class PlaybackService : MediaLibraryService() {
             }
 
             override fun onCapabilitiesChanged(network: android.net.Network, networkCapabilities: android.net.NetworkCapabilities) {
-                scope.launch(Dispatchers.Main) { updatePreload() }
+                scope.launch(Dispatchers.Main) {
+                    updatePreload()
+                    // Whether there's a connection is remembered for two seconds (see AppSettings.isOnline).
+                    delay(2_100)
+                    car.networkChanged()
+                }
             }
         }
         if (runCatching { manager.registerDefaultNetworkCallback(callback) }.isSuccess) networkCallback = callback
@@ -4750,11 +4967,16 @@ class PlaybackService : MediaLibraryService() {
      */
     private var tooSlowFor: String? = null
 
-    private fun noteStall(mediaId: String) {
+    /** Stops too short for [STALL_FALLBACK_MS], which cut the song in and out for as long as it played. */
+    private val shortStalls = ShortStalls(SHORT_STALLS_HOLD, SHORT_STALLS_WITHIN_MS, SEEK_SETTLE_MS, SystemClock::elapsedRealtime)
+
+    private fun noteStall(mediaId: String, tooOften: Boolean) {
         stalls = mediaId to (if (stalls.first == mediaId) stalls.second + 1 else 1)
-        if (stalls.second >= STALLS_HOLD) {
+        if (tooOften || stalls.second >= STALLS_HOLD) {
             tooSlowFor = mediaId
-            Log.i(TAG, "The better streams of $mediaId stalled ${stalls.second} times; it stays on the one it has")
+            // A search still going would put the song back up. A switch under way ends by itself: it may be what's heard.
+            if (!PlaybackRequests.switchingStream) { upgradeJob?.cancel(); NerdStats.onUpgrade(null) }
+            Log.i(TAG, "The better streams of $mediaId kept stalling; it stays on the one it has")
         }
     }
 
@@ -4762,23 +4984,28 @@ class PlaybackService : MediaLibraryService() {
      * A better stream that stops to buffer mid-song and doesn't come back
      * within [STALL_FALLBACK_MS] goes back to the stream the song started on,
      * from where it stopped, the way a failed one does: a hi-res file over a
-     * weak connection shouldn't leave the music standing still.
+     * weak connection shouldn't leave the music standing still. One that keeps
+     * stopping for less goes back too, after [SHORT_STALLS_HOLD] stops.
      */
     private fun watchStall(state: Int) {
         stallJob?.cancel()
-        if (state != Player.STATE_BUFFERING) return
         val player = mediaSession?.player as? ExoPlayer ?: return
-        val item = player.currentMediaItem ?: return
-        val uri = item.localConfiguration?.uri ?: return
-        if (!isUpgradedUri(uri) && externalStreamKeyOf(uri) == null) return
-        // Only mid-song: the start and a seek buffer by design.
-        if (player.currentPosition < STALL_MIN_POSITION_MS) return
+        val item = player.currentMediaItem
+        val uri = item?.localConfiguration?.uri
+        // A song started on its better stream has it behind its start-up address.
+        val better = uri?.let(::selectedUri)?.takeIf { isUpgradedUri(it) || externalStreamKeyOf(it) != null }
         val at = player.currentPosition
+        // Only mid-song: the start and a seek buffer by design.
+        // Nor while another stream is loading beside it, which is what may be starving it.
+        val counts = at >= STALL_MIN_POSITION_MS && !PlaybackRequests.switchingStream
+        val tooOften = shortStalls.state(state, player.playWhenReady, better?.takeIf { counts }?.toString())
+        if (state != Player.STATE_BUFFERING || item == null || better == null || at < STALL_MIN_POSITION_MS) return
+        Log.d(TAG, "Better stream for ${item.mediaId} buffers at ${at}ms")
         stallJob = scope.launch {
-            delay(STALL_FALLBACK_MS)
+            if (!tooOften) delay(STALL_FALLBACK_MS)
             if (player.playbackState != Player.STATE_BUFFERING || !player.playWhenReady) return@launch
             if (player.currentMediaItem?.localConfiguration?.uri != uri || kotlin.math.abs(player.currentPosition - at) > 1_000) return@launch
-            Log.w(TAG, "Better stream for ${item.mediaId} stalled for ${STALL_FALLBACK_MS}ms at ${at}ms; back to the one before it")
+            Log.w(TAG, "Better stream for ${item.mediaId} ${if (tooOften) "kept stopping" else "stalled for ${STALL_FALLBACK_MS}ms"} at ${at}ms; back to the one before it")
             StreamResolver.dropUpgrade(item.mediaId)
             val stalled = selectedUri(uri)
             externalStreamKeyOf(stalled)?.let { ExternalStreams.failed(item.mediaId, it) }
@@ -4790,7 +5017,7 @@ class PlaybackService : MediaLibraryService() {
             player.seekTo(index, at)
             player.prepare()
             PlaybackRequests.report("The better stream kept stopping, so this song went back to the one before it")
-            noteStall(item.mediaId)
+            noteStall(item.mediaId, tooOften)
             if (item.mediaId != tooSlowFor) upgradeAgainSoon(item.mediaId)
         }
     }
@@ -5261,6 +5488,12 @@ class PlaybackService : MediaLibraryService() {
         const val STALL_MIN_POSITION_MS = 3_000L
         /** Stalls of its better streams after which a song stays on the regular one. */
         const val STALLS_HOLD = 2
+        /** Short stops of its better stream after which a song goes back to the regular one. */
+        const val SHORT_STALLS_HOLD = 3
+        /** ...when they come within this long: three in an hour's mix are no trouble. */
+        const val SHORT_STALLS_WITHIN_MS = 5 * 60_000L
+        /** Buffering this soon after playing on from a seek is still the seek's. */
+        const val SEEK_SETTLE_MS = 2_000L
         /** Stuck buffering this long mid-song, a music video's picture steps down a rung. */
         const val VIDEO_STALL_MS = 6_000L
         /** How many times one song's picture may step down after stalls. */

@@ -1,5 +1,7 @@
 package com.opentune.playback
 
+import androidx.media3.common.Player
+
 /** A loaded stream may be playable even when a seamless two-player handoff is not. */
 internal enum class UpgradeBridgeResult { COMPLETED, READY_FOR_REPLACEMENT, UNAVAILABLE, ABORTED }
 
@@ -46,6 +48,35 @@ internal suspend fun alignFollower(
         landed = true
     }
     return drift()?.let(::upgradeAlignment) ?: UpgradeAlignment.SEEK
+}
+
+/**
+ * Counts how often a better stream ran dry for a moment while it played, told of each of the player's
+ * states ([state]). Buffering the app or the listener caused doesn't count: a start, a seek ([moved]),
+ * the player prepared again, or a stop within [settleMs] of playing on from one of those.
+ */
+internal class ShortStalls(private val most: Int, private val withinMs: Long, private val settleMs: Long, private val clock: () -> Long) {
+    private var stream: String? = null
+    private var stops = emptyList<Long>()
+    private var movedAt = 0L
+    private var last = Player.STATE_IDLE
+    private var dry = false
+
+    fun moved() { movedAt = clock(); dry = false }
+
+    fun clear() { stops = emptyList() }
+
+    /** [stream] is the better stream playing, null for none to count. True once it has run dry too often to stay on. */
+    fun state(now: Int, playing: Boolean, stream: String?): Boolean {
+        if (now == Player.STATE_READY && !dry) moved()
+        dry = now == Player.STATE_BUFFERING && last == Player.STATE_READY && playing && clock() - movedAt > settleMs
+        last = now
+        if (!dry || stream == null) return false
+        val at = clock()
+        stops = (if (stream == this.stream) stops.filter { at - it < withinMs } else emptyList()) + at
+        this.stream = stream
+        return stops.size >= most
+    }
 }
 
 internal suspend fun performUpgradeHandoff(
