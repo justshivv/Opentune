@@ -117,13 +117,13 @@ class PodcastSyncTest {
         }
         // Stored before the restart: a second part, with the show since removed.
         val far = System.currentTimeMillis() + 2 * 24 * 60 * 60_000L
-        pool.events.emit(mail.event(PodcastPart("phone", 1, PodcastBackup().subscription(show, true, far)), 50))
+        pool.events.emit(mail.event(PodcastPart("phone", SHOWS, PodcastBackup().subscription(show, true, far)), NOW + 50))
         val sync = PodcastSync(mail, "phone", pool, MutableStateFlow(0L), { PodcastBackup(progress = listOf(played)) }, {}, interval = 1, pace = 0)
         sync.start(this)
         try {
             withTimeout(5000) {
                 val got = listOf(sent.receive(), sent.receive()).sortedBy { it.index }
-                assertEquals(listOf(PodcastPart("phone", 0, PodcastBackup(progress = listOf(played))), PodcastPart("phone", 1, PodcastBackup())), got)
+                assertEquals(listOf(PodcastPart("phone", SHOWS, PodcastBackup()), PodcastPart("phone", PROGRESS, PodcastBackup(progress = listOf(played)))), got)
             }
         } finally {
             sync.stop()
@@ -136,7 +136,7 @@ class PodcastSyncTest {
         val data = PodcastBackup(shows, listOf(queued, played), mapOf("News" to 9))
         val parts = PodcastMail.parts("device", data)
         assertTrue(parts.size > 4)
-        assertEquals(parts.indices.toList(), parts.map { it.index })
+        assertEquals(parts.size, parts.map { it.index }.toSet().size)
         assertEquals(shows.toSet(), parts.flatMap { it.data.shows }.toSet())
         assertEquals(listOf(played), parts.flatMap { it.data.progress })
         assertTrue(parts.all { it.data.topics.isEmpty() && mail.event(it, 1).content.length < 64000 })
@@ -259,7 +259,7 @@ class PodcastSyncTest {
                 local = followed
                 revision.value++
                 pool.connected.value = 1
-                assertEquals(listOf(PodcastPart("phone", 0, followed), PodcastPart("phone", 1, PodcastBackup())), listOf(sent.receive(), sent.receive()))
+                assertEquals(listOf(PodcastPart("phone", SHOWS, followed), PodcastPart("phone", PROGRESS, PodcastBackup())), listOf(sent.receive(), sent.receive()))
                 delay(50)
                 assertTrue(sent.tryReceive().isFailure)
             }
@@ -288,8 +288,8 @@ class PodcastSyncTest {
                 assertEquals(listOf("first"), sent.receive())
                 pool.connected.value = 2
                 assertEquals(listOf("second"), sent.receive())
-                pool.events.emit(mail.event(PodcastPart("other", 0, PodcastBackup()), 11))
-                pool.events.emit(mail.event(PodcastPart("other", 0, followed), 12))
+                pool.events.emit(mail.event(PodcastPart("other", 0, PodcastBackup()), NOW + 11))
+                pool.events.emit(mail.event(PodcastPart("other", 0, followed), NOW + 12))
                 assertEquals(followed, received.receive())
             }
         } finally {
@@ -312,10 +312,10 @@ class PodcastSyncTest {
         try {
             withTimeout(5000) {
                 assertEquals(followed, sent.receive().data)
-                pool.events.emit(mail.event(PodcastPart("phone", 0, PodcastBackup()), 10))
+                pool.events.emit(mail.event(PodcastPart("phone", SHOWS, PodcastBackup()), NOW + 10))
                 assertEquals(followed, sent.receive().data)
                 // The copy sent, replayed, changes nothing.
-                pool.events.emit(mail.event(PodcastPart("phone", 0, followed), 11))
+                pool.events.emit(mail.event(PodcastPart("phone", SHOWS, followed), NOW + 11))
                 delay(50)
                 assertTrue(sent.tryReceive().isFailure)
             }
@@ -381,12 +381,14 @@ class PodcastSyncTest {
                 assertEquals(2, pool.attempts)
                 assertEquals(local, mail.open(own)!!.data)
                 pool.events.emit(own)
-                val remote = mail.event(PodcastPart("b", 0, followed), 10)
+                val remote = mail.event(PodcastPart("b", 0, followed), NOW + 10)
                 pool.events.emit(remote)
                 assertEquals(followed, received.receive())
                 local = followed.subscription(show, true, 201)
                 revision.value++
                 assertEquals(local, mail.open(sent.receive())!!.data)
+                // The unfollow's own part has nothing left in it.
+                assertEquals(PodcastBackup(), mail.open(sent.receive())!!.data)
             }
         } finally {
             sync.stop()
@@ -410,7 +412,7 @@ class PodcastSyncTest {
         override fun publish(event: NostrEvent, relays: Collection<String>): Boolean {
             val url = relays.single()
             val index = checkNotNull(mail.open(event)).index
-            val refusal = if (pauseSecond && url == "b" && index == 1) {
+            val refusal = if (pauseSecond && url == "b" && index == PROGRESS) {
                 pauseSecond = false
                 paused = true
                 Refusal.RateLimited
@@ -429,12 +431,12 @@ class PodcastSyncTest {
         try {
             withTimeout(5000) {
                 val first = List(4) { pool.sent.receive() }
-                assertEquals(listOf(0, 1), first.filter { it.first == "a" }.map { it.second })
-                assertEquals(listOf(0, 1), first.filter { it.first == "b" }.map { it.second })
+                assertEquals(listOf(SHOWS, PROGRESS), first.filter { it.first == "a" }.map { it.second })
+                assertEquals(listOf(SHOWS, PROGRESS), first.filter { it.first == "b" }.map { it.second })
                 delay(30)
                 pool.paused = false
                 revision.value++
-                assertEquals("b" to 1, pool.sent.receive())
+                assertEquals("b" to PROGRESS, pool.sent.receive())
             }
         } finally {
             sync.stop()
@@ -447,12 +449,12 @@ class PodcastSyncTest {
         sync.start(this)
         try {
             withTimeout(5000) {
-                assertEquals("a" to 0, pool.sent.receive())
+                assertEquals("a" to SHOWS, pool.sent.receive())
                 // Accepted there first: a relay never sends an older copy than the one it just took.
                 delay(20)
                 pool.connected.value = 2
-                pool.events.emit(mail.event(PodcastPart("phone", 0, PodcastBackup()), 10))
-                assertEquals(setOf("a" to 0, "b" to 0), List(2) { pool.sent.receive() }.toSet())
+                pool.events.emit(mail.event(PodcastPart("phone", SHOWS, PodcastBackup()), NOW + 10))
+                assertEquals(setOf("a" to SHOWS, "b" to SHOWS), List(2) { pool.sent.receive() }.toSet())
             }
         } finally {
             sync.stop()
@@ -484,7 +486,7 @@ class PodcastSyncTest {
             connected.value = open.size
             for (url in open) {
                 links.emit(RelayLink.Opened(url))
-                holds.filter { it.first == url }.forEach { links.emit(RelayLink.Stored(url, mail.event(it.second, 50))) }
+                holds.filter { it.first == url }.forEach { links.emit(RelayLink.Stored(url, mail.event(it.second, NOW + 50))) }
                 links.emit(RelayLink.CaughtUp(url))
             }
         }
@@ -498,7 +500,7 @@ class PodcastSyncTest {
         for (kind in listOf("silent", "invalid")) {
             var clock = 0L
             val revision = MutableStateFlow(0L)
-            val pool = Relays(kind) { _, index -> if (index == 0) Refusal.Invalid else null }
+            val pool = Relays(kind) { _, index -> if (index == SHOWS) Refusal.Invalid else null }
             if (kind == "silent") pool.silent += kind
             val sync = PodcastSync(mail, "phone", pool, revision, { followed.copy(progress = listOf(played)) }, {},
                 interval = 5, pace = 0, elapsedMs = { clock }, receiptTimeoutMs = 30)
@@ -506,8 +508,8 @@ class PodcastSyncTest {
             try {
                 withTimeout(5000) {
                     pool.connect()
-                    assertEquals(listOf(0, 1), List(2) { pool.sent.receive().second })
-                    val again = if (kind == "silent") listOf(0, 1) else listOf(0)
+                    assertEquals(listOf(SHOWS, PROGRESS), List(2) { pool.sent.receive().second })
+                    val again = if (kind == "silent") listOf(SHOWS, PROGRESS) else listOf(SHOWS)
                     // 30 seconds, then a minute.
                     for (due in listOf(30_000L, 90_000L)) {
                         delay(100)
@@ -527,16 +529,18 @@ class PodcastSyncTest {
 
     // One relay that never answers takes its full wait for every part; the others don't wait with it.
     @Test fun aSilentRelayDoesNotSlowTheOthers() = runBlocking {
-        val shows = (1..400).map { PodcastShow("MPSP$it", "Show $it") }
+        val shows = PodcastBackup((1..400).map { PodcastShow("MPSP$it", "Show $it") })
+        val parts = PodcastMail.parts("phone", shows).map { it.index }
+        assertTrue(parts.size > 1)
         val pool = Relays("silent", "well").apply { silent += "silent" }
-        val sync = PodcastSync(mail, "phone", pool, MutableStateFlow(0L), { PodcastBackup(shows) }, {},
+        val sync = PodcastSync(mail, "phone", pool, MutableStateFlow(0L), { shows }, {},
             interval = 5, pace = 0, receiptTimeoutMs = 60_000)
         sync.start(this)
         try {
             withTimeout(5000) {
                 pool.connect()
-                val got = List(11) { pool.sent.receive() }
-                assertEquals((0..9).toList(), got.filter { it.first == "well" }.map { it.second })
+                val got = List(parts.size + 1) { pool.sent.receive() }
+                assertEquals(parts, got.filter { it.first == "well" }.map { it.second })
                 assertEquals(1, got.count { it.first == "silent" })
             }
         } finally {
@@ -580,7 +584,7 @@ class PodcastSyncTest {
             withTimeout(5000) {
                 pool.connect()
                 pool.sent.receive()
-                pool.links.emit(RelayLink.Stored("a", mail.event(PodcastPart("phone", 0, followed), PodcastSync.nowSeconds() + 30)))
+                pool.links.emit(RelayLink.Stored("a", mail.event(PodcastPart("phone", SHOWS, followed), PodcastSync.nowSeconds() + 30)))
                 delay(30)
                 clock = 31_000
                 playing.value++
@@ -606,7 +610,7 @@ class PodcastSyncTest {
         try {
             withTimeout(5000) {
                 pool.connect("a" to parts[0], "a" to parts[1])
-                assertEquals(setOf(Triple("b", 0, parts[0].data), Triple("b", 1, parts[1].data)), List(2) { pool.sent.receive() }.toSet())
+                assertEquals(parts.map { Triple("b", it.index, it.data) }.toSet(), List(2) { pool.sent.receive() }.toSet())
                 pool.quiet()
                 assertEquals(whole, library.value)
             }
@@ -627,8 +631,9 @@ class PodcastSyncTest {
                 pool.connect()
                 assertEquals(followed, pool.sent.receive().third)
                 val left = followed.subscription(show, false, 500)
-                pool.links.emit(RelayLink.Stored("a", mail.event(PodcastPart("other", 0, left), 60)))
+                pool.links.emit(RelayLink.Stored("a", mail.event(PodcastPart("other", 0, left), NOW + 60)))
                 assertEquals(left, pool.sent.receive().third)
+                assertEquals(SHOWS to PodcastBackup(), pool.sent.receive().let { it.second to it.third })
                 pool.quiet()
             }
         } finally {
@@ -649,7 +654,7 @@ class PodcastSyncTest {
                 pool.connect()
                 assertEquals(listOf(fromFeed), pool.sent.receive().third.progress)
                 val left = followed.subscription(show, false, 500)
-                pool.links.emit(RelayLink.Stored("a", mail.event(PodcastPart("other", 0, left), 60)))
+                pool.links.emit(RelayLink.Stored("a", mail.event(PodcastPart("other", 0, left), NOW + 60)))
                 assertEquals(emptyList<Podcasts.Progress>(), pool.sent.receive().third.progress)
             }
         } finally {
@@ -673,12 +678,12 @@ class PodcastSyncTest {
             withTimeout(5000) {
                 pool.connected.value = 1
                 pool.links.emit(RelayLink.Opened("slow"))
-                pool.links.emit(RelayLink.Stored("slow", mail.event(parts[0], 50)))
+                pool.links.emit(RelayLink.Stored("slow", mail.event(parts[0], NOW + 50)))
                 held += "slow"
                 pool.quiet(100)
                 changes.value++
                 pool.quiet(60)
-                pool.links.emit(RelayLink.Stored("slow", mail.event(parts[1], 50)))
+                pool.links.emit(RelayLink.Stored("slow", mail.event(parts[1], NOW + 50)))
                 pool.links.emit(RelayLink.CaughtUp("slow"))
                 pool.quiet(100)
                 assertEquals(whole, library.value)
@@ -705,11 +710,11 @@ class PodcastSyncTest {
                 pool.links.emit(RelayLink.CaughtUp("empty"))
                 pool.quiet(60)
                 for (device in listOf("tablet", "phone")) PodcastMail.parts(device, whole).forEach {
-                    pool.links.emit(RelayLink.Stored("slow", mail.event(it, 50)))
+                    pool.links.emit(RelayLink.Stored("slow", mail.event(it, NOW + 50)))
                 }
                 pool.links.emit(RelayLink.CaughtUp("slow"))
                 val sent = List(2) { pool.sent.receive() }
-                assertEquals(setOf("empty" to 0, "empty" to 1), sent.map { it.first to it.second }.toSet())
+                assertEquals(setOf("empty" to SHOWS, "empty" to PROGRESS), sent.map { it.first to it.second }.toSet())
                 pool.quiet(100)
                 assertEquals(whole, library.value)
             }
@@ -734,9 +739,9 @@ class PodcastSyncTest {
                 pool.links.emit(RelayLink.Opened("slow"))
                 pool.links.emit(RelayLink.CaughtUp("empty"))
                 pool.quiet(60)
-                PodcastMail.parts("tablet", whole).forEach { pool.links.emit(RelayLink.Stored("empty", mail.event(it, 50))) }
+                PodcastMail.parts("tablet", whole).forEach { pool.links.emit(RelayLink.Stored("empty", mail.event(it, NOW + 50))) }
                 delay(60)
-                PodcastMail.parts("phone", whole).forEach { pool.links.emit(RelayLink.Stored("slow", mail.event(it, 50))) }
+                PodcastMail.parts("phone", whole).forEach { pool.links.emit(RelayLink.Stored("slow", mail.event(it, NOW + 50))) }
                 delay(60)
                 pool.links.emit(RelayLink.CaughtUp("slow"))
                 delay(150)
@@ -791,7 +796,7 @@ class PodcastSyncTest {
                 pool.connect()
                 repeat(2) { pool.sent.receive() }
                 val other = played.copy(episode = PodcastEpisode("newer", "Newer", show.title), updatedAt = 200)
-                pool.links.emit(RelayLink.Stored("a", mail.event(PodcastPart("other", 0, PodcastBackup(progress = listOf(other))), 60)))
+                pool.links.emit(RelayLink.Stored("a", mail.event(PodcastPart("other", 0, PodcastBackup(progress = listOf(other))), NOW + 60)))
                 pool.quiet(100)
                 assertEquals(listOf(other), library.value.progress)
             }
@@ -835,8 +840,8 @@ class PodcastSyncTest {
         try {
             withTimeout(5000) {
                 pool.connect("full" to parts[0], "full" to parts[1],
-                    "old" to parts[0], "old" to PodcastPart("phone", 1, PodcastBackup(progress = listOf(played.copy(updatedAt = 1)))))
-                assertEquals(setOf("old" to 1, "none" to 0, "none" to 1), List(3) { pool.sent.receive().let { it.first to it.second } }.toSet())
+                    "old" to parts[0], "old" to PodcastPart("phone", PROGRESS, PodcastBackup(progress = listOf(played.copy(updatedAt = 1)))))
+                assertEquals(setOf("old" to PROGRESS, "none" to SHOWS, "none" to PROGRESS), List(3) { pool.sent.receive().let { it.first to it.second } }.toSet())
                 pool.quiet()
             }
         } finally {
@@ -858,7 +863,7 @@ class PodcastSyncTest {
             withTimeout(5000) {
                 PodcastMail.parts("phone", library).let { pool.connect("a" to it[0], "a" to it[1]) }
                 // From two relays, read once; the pool's own events, where one can be lost, aren't needed.
-                val event = mail.event(PodcastPart("other", 0, from), 60)
+                val event = mail.event(PodcastPart("other", 0, from), NOW + 60)
                 repeat(2) { pool.links.emit(RelayLink.Stored("a", event)) }
                 pool.quiet()
                 assertTrue(merged.tryReceive().isFailure)
@@ -895,7 +900,7 @@ class PodcastSyncTest {
                 // An episode taken out of the list: the parts are made again, and the small one emptied.
                 library = PodcastBackup(progress = library.progress.drop(1))
                 revision.value++
-                assertEquals(0 to 39, pool.sent.receive().let { it.second to it.third.progress.size })
+                assertEquals(PROGRESS to 39, pool.sent.receive().let { it.second to it.third.progress.size })
                 assertEquals(PodcastSync.RECENT to PodcastBackup(), pool.sent.receive().let { it.second to it.third })
                 pool.quiet()
             }
@@ -924,5 +929,86 @@ class PodcastSyncTest {
         } finally {
             sync.stop()
         }
+    }
+
+    private fun row(n: Int, at: Long = n.toLong()) =
+        played.copy(episode = PodcastEpisode("episode$n", "An episode's title, as long as they are $n", show.title, thumbnailUrl = "https://example.org/${"x".repeat(400)}"), updatedAt = at)
+
+    // A part's rows are its own whatever else is in the library: one change, one part or two.
+    @Test fun aChangeTouchesOnlyItsOwnPart() {
+        val full = PodcastBackup(shows = (1..60).map { PodcastShow("MPSP$it", "Show $it") }, progress = (1..300).map(::row))
+        fun changed(a: PodcastBackup, b: PodcastBackup): Int {
+            val before = PodcastMail.parts("phone", a).associate { it.index to it.data }
+            val after = PodcastMail.parts("phone", b).associate { it.index to it.data }
+            return (before.keys + after.keys).count { before[it] != after[it] }
+        }
+        val parts = PodcastMail.parts("phone", full)
+        assertTrue("${parts.size}", parts.size in 10..60)
+        assertTrue(parts.all { mail.event(it, 1).content.length < 24_000 })
+        // The oldest goes as a new one starts. Each may bring its part over the size to split at.
+        for (n in 301..340) assertTrue(changed(full, full.copy(progress = full.progress.drop(1) + row(n))) <= 4)
+        // The first unfollow: that show's part, and the unfollows' own.
+        assertTrue(changed(full, full.subscription(full.shows[30], false, 500)) <= 2)
+        assertEquals(full.progress.toSet(), parts.flatMap { it.data.progress }.toSet())
+    }
+
+    // It's still sending: nothing of what it may hold goes to it, however long it takes.
+    @Test fun aSlowRelayStillReplayingIsNotSentWhatItHolds() = runBlocking {
+        val library = followed.copy(progress = listOf(played))
+        val parts = PodcastMail.parts("phone", library)
+        val pool = Relays("slow")
+        val sync = PodcastSync(mail, "phone", pool, MutableStateFlow(0L), { library }, {}, interval = 5, pace = 0, replayWaitMs = 60)
+        sync.start(this)
+        try {
+            withTimeout(5000) {
+                pool.connected.value = 1
+                pool.links.emit(RelayLink.Opened("slow"))
+                // Play history, on the same subscription.
+                repeat(12) {
+                    pool.links.emit(RelayLink.Stored("slow", mail.event(PodcastPart("other", 1 + it, PodcastBackup()), NOW)))
+                    pool.quiet(20)
+                }
+                parts.forEach { pool.links.emit(RelayLink.Stored("slow", mail.event(it, NOW))) }
+                pool.links.emit(RelayLink.CaughtUp("slow"))
+                pool.quiet(150)
+            }
+        } finally {
+            sync.stop()
+        }
+    }
+
+    @Test fun aPositionWhilePlayingGoesToAFewRelaysAndToAllAsItStops() = runBlocking {
+        var library = PodcastBackup(progress = listOf(played))
+        val playing = MutableStateFlow(0L)
+        val revision = MutableStateFlow(0L)
+        // "no" is ranked first and turns podcast parts away: it isn't one of the three.
+        val pool = Relays("no", "a", "b", "c", "d", "e") { url, _ -> if (url == "no") Refusal.Invalid else null }
+        val sync = PodcastSync(mail, "phone", pool, revision, { library }, {}, interval = 5, pace = 0, playing = playing, playingInterval = 20)
+        sync.start(this)
+        try {
+            withTimeout(5000) {
+                pool.connect()
+                repeat(6) { pool.sent.receive() }
+                for (at in 1..2) {
+                    delay(30)
+                    library = PodcastBackup(progress = listOf(played.copy(positionMs = 40_000L + at, updatedAt = 200L + at)))
+                    playing.value++
+                    assertEquals(setOf("a", "b", "c"), List(3) { pool.sent.receive().first }.toSet())
+                    pool.quiet(80)
+                }
+                revision.value++
+                assertEquals(setOf("no", "d", "e"), List(3) { pool.sent.receive().first }.toSet())
+                pool.quiet()
+            }
+        } finally {
+            sync.stop()
+        }
+    }
+
+    private companion object {
+        /** The one part of a small library's shows, and of its progress. */
+        const val SHOWS = 1
+        const val PROGRESS = (2 shl 18) or 1
+        val NOW = PodcastSync.nowSeconds() - 10_000
     }
 }

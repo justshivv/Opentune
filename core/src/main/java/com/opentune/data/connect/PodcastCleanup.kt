@@ -40,19 +40,6 @@ internal class PodcastCleanup(
     fun holds(url: String) = indices(url).isNotEmpty()
     fun pending() = relays.any { indices(it).isNotEmpty() }
 
-    /** New opt-ins have no earlier uploads. Upgrades estimate once, even after a recent write. */
-    fun migrated() = prefs.getBoolean(prefix + "migrated", false)
-    fun markMigrated() = prefs.edit { putBoolean(prefix + "migrated", true) }
-
-    fun includePreviousParts(count: Int) = synchronized(prefs) {
-        if (migrated()) return@synchronized
-        val earlier = (0 until count).map { it.toString() }
-        prefs.edit {
-            if (earlier.isNotEmpty()) for (url in relays) putStringSet(prefix + url, indices(url) + earlier)
-            putBoolean(prefix + "migrated", true)
-        }
-    }
-
     /** Notes that part [index] is on its way to [url], which may keep it. True if that wasn't known yet. */
     fun remember(url: String, index: Int, created: Long): Boolean = synchronized(prefs) {
         val part = index.toString()

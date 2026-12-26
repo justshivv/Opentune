@@ -157,17 +157,7 @@ class PodcastCleanupTest {
         assertEquals(1, relay.sent.size)
     }
 
-    @Test fun estimateRunsOncePerGroupEvenAfterARecentWrite() {
-        fun parts(tag: String) = PodcastCleanup(prefs, tag, "phone", listOf("a"))
-        parts("first").remember("a", 2, 100)
-        parts("first").includePreviousParts(2)
-        parts("first").includePreviousParts(6)
-        parts("second").includePreviousParts(1)
-        assertEquals(setOf(0, 1, 2), parts("first").knownIndices())
-        assertEquals(setOf(0), parts("second").knownIndices())
-    }
-
-    @Test fun anOldPartOutsideTheEstimateIsRememberedAtEveryRelayThatHoldsIt() = runBlocking {
+    @Test fun anOldPartNotKnownOfIsRememberedAtEveryRelayThatHoldsIt() = runBlocking {
         val mail = PodcastMail(ConnectGroup.generate().secret)
         val parts = PodcastCleanup(prefs, "group", "phone", listOf("a", "b", "c"))
         val pool = object : RoomTransport {

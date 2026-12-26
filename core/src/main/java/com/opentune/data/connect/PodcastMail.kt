@@ -56,31 +56,46 @@ internal class PodcastMail(secret: ByteArray) {
         private const val KIND = 30078
         private val json = Json { ignoreUnknownKeys = true }
 
-        /** Keep the wire size bounded even for long encoded RSS URLs. Split only oversized parts. */
+        /**
+         * [data] in parts, each row in one picked by a hash of its id: shows, removals and progress
+         * each start as one part, and one grown past [PART_BYTES] is split in two by the hash's next
+         * bit. So a row added, changed or gone touches its own part, never the ones after it.
+         */
         fun parts(device: String, data: PodcastBackup): List<PodcastPart> = buildList {
-            fun <T> addRows(rows: List<T>, packet: (List<T>) -> PodcastBackup) {
-                if (rows.isEmpty()) return
-                val part = PodcastPart(device, size, packet(rows))
-                if (json.encodeToString(PodcastPart.serializer(), part).toByteArray().size <= 46_000) {
-                    add(part)
-                } else if (rows.size > 1) {
-                    val mid = rows.size / 2
-                    addRows(rows.take(mid), packet)
-                    addRows(rows.drop(mid), packet)
+            fun <T> add(kind: Int, rows: List<T>, id: (T) -> String, packet: (List<T>) -> PodcastBackup) {
+                fun place(rows: List<T>, depth: Int, path: Int) {
+                    if (rows.isEmpty()) return
+                    val part = PodcastPart(device, (kind shl KIND_SHIFT) or (1 shl depth) or path, packet(rows))
+                    val size = json.encodeToString(PodcastPart.serializer(), part).toByteArray().size
+                    if (size > PART_BYTES && rows.size > 1 && depth < MAX_DEPTH) {
+                        val (left, right) = rows.partition { (spot(id(it)) shr depth) and 1 == 0 }
+                        place(left, depth + 1, path)
+                        place(right, depth + 1, path or (1 shl depth))
+                    } else if (size <= MAX_BYTES) add(part)
                 }
+                place(rows.sortedBy(id), 0, 0)
             }
-            data.shows.sortedBy { it.browseId }.chunked(40).forEach { chunk ->
-                addRows(chunk) { shows ->
-                    val dates = shows.mapNotNull { s -> data.followedAt[s.browseId]?.let { s.browseId to it } }.toMap()
-                    PodcastBackup(shows = shows, followedAt = dates)
-                }
+            add(0, data.shows, { it.browseId }) { shows ->
+                PodcastBackup(shows = shows, followedAt = shows.mapNotNull { s -> data.followedAt[s.browseId]?.let { s.browseId to it } }.toMap())
             }
-            data.removedAt.toSortedMap().toList().chunked(200).forEach { chunk ->
-                addRows(chunk) { PodcastBackup(removedAt = it.toMap()) }
-            }
-            data.sharedProgress().sortedBy { it.episode.videoId }.chunked(40).forEach { chunk ->
-                addRows(chunk) { PodcastBackup(progress = it) }
-            }
+            add(1, data.removedAt.toList(), { it.first }) { PodcastBackup(removedAt = it.toMap()) }
+            add(2, data.sharedProgress(), { it.episode.videoId }) { PodcastBackup(progress = it) }
         }
+
+        /** The same for an id on every run and version. */
+        private fun spot(id: String): Int {
+            var h = id.hashCode()
+            h = (h xor (h ushr 16)) * 0x85ebca6b.toInt()
+            h = (h xor (h ushr 13)) * 0xc2b2ae35.toInt()
+            return h xor (h ushr 16)
+        }
+
+        /** Above the longest path, so the three kinds' indices stay apart (and under [PodcastSync.RECENT]). */
+        private const val KIND_SHIFT = 18
+        private const val MAX_DEPTH = 17
+        /** What a part is split past: about twenty episodes. */
+        private const val PART_BYTES = 16_000
+        /** The most one row may take, a long encoded RSS address's: relays turn away larger events. */
+        private const val MAX_BYTES = 46_000
     }
 }

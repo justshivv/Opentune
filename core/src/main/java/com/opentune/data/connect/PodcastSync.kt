@@ -54,7 +54,7 @@ internal class PodcastSync(
     private val playing: StateFlow<Long> = Podcasts.playingChanges,
     private val cleanup: PodcastCleanup? = null,
     private val receiptTimeoutMs: Long = 10_000L,
-    /** How long a relay has to replay what it holds before it's sent to regardless. */
+    /** How long a relay may send nothing while it replays what it holds, before it's sent to regardless. */
     private val replayWaitMs: Long = 10_000L,
     /** Whether a relay may hold parts of this device's, from before too. */
     private val heldAt: (String) -> Boolean = { cleanup?.holds(it) == true },
@@ -87,6 +87,8 @@ internal class PodcastSync(
     /** [own]: this device's, from before. */
     private data class Incoming(val data: PodcastBackup, val own: Boolean)
     private val received = AtomicLong(0L)
+    /** How many stored events each relay has sent on this connection. */
+    private val replays = ConcurrentHashMap<String, Long>()
     private val merged = MutableStateFlow(0L)
     /** Goes up when a merge changed what this device should have on the relays, with no change made here to say so. */
     private val remade = MutableStateFlow(0L)
@@ -154,8 +156,12 @@ internal class PodcastSync(
             }
             known.collect { link ->
                 when (link) {
-                    is RelayLink.Opened -> links.update { it + (link.url to Link(epochs.incrementAndGet(), caught = false)) }
+                    is RelayLink.Opened -> {
+                        replays.remove(link.url)
+                        links.update { it + (link.url to Link(epochs.incrementAndGet(), caught = false)) }
+                    }
                     is RelayLink.Stored -> {
+                        replays.merge(link.url, 1L, Long::plus)
                         val id = link.event.id
                         val own = if (id in opened) opened[id] else mail.open(link.event, checked = false).let { part ->
                             currentCoroutineContext().ensureActive()
@@ -207,7 +213,7 @@ internal class PodcastSync(
         val created = minOf(event.createdAt, nowSeconds() + AHEAD_S)
         lastCreated.accumulateAndGet(created) { a, b -> maxOf(a, b) }
         if (part.data != PodcastBackup()) {
-            // An earlier build may have sent more parts than the migration estimate.
+            // Not known of here: from before this app was set up again, or laid out otherwise.
             val context = currentCoroutineContext()
             synchronized(this) {
                 context.ensureActive()
@@ -246,7 +252,7 @@ internal class PodcastSync(
     /**
      * The parts as they should be on every relay. A few positions that moved since the parts were
      * made go in a small part of their own ([RECENT]): otherwise each minute of listening would
-     * send a whole part, forty episodes, to every relay. Merged by date, the newer row wins there.
+     * send a whole part, some twenty episodes. Merged by date, the newer row wins there.
      * Everything is made again if the last was before [notBefore].
      */
     private suspend fun partsFor(revision: Long, tick: Long, made: Long, notBefore: Long): List<Packet> = building.withLock {
@@ -313,7 +319,14 @@ internal class PodcastSync(
     /** Keeps the relay [url] up to date for as long as this connection to it lasts. */
     private suspend fun serve(url: String) {
         val recovering = lost && url !in recovered
-        withTimeoutOrNull(replayWaitMs) { caughtUp(url) }
+        // As long as it's still sending, what it holds isn't known, and all of that would go to it again.
+        var had = -1L
+        for (round in 1..REPLAY_ROUNDS) {
+            if (withTimeoutOrNull(replayWaitMs) { caughtUp(url) } != null) break
+            val sent = replays[url] ?: 0L
+            if (sent == had || sent == 0L) break
+            had = sent
+        }
         // Sent before a slow relay is done, a lost library's parts would replace the good ones there,
         // maybe the last: however long that takes. Known from before, or by what it has sent back so far.
         if (recovering && heldAt(url)) caughtUp(url)
@@ -341,7 +354,6 @@ internal class PodcastSync(
             val tick = playing.value
             val made = remade.value
             val parts = partsFor(revision, tick, made, refreshed)
-            val sharedFrom = published.value
             // A changed part (above all an empty replacement) can go at once.
             waits.entries.removeAll { (index, wait) -> parts.none { it.index == index && it.data == wait.data } }
             val open = url == LOCAL || url in transport.reachable()
@@ -366,18 +378,25 @@ internal class PodcastSync(
                 merge(
                     changes.filter { it != revision },
                     remade.filter { it != made },
-                    published.filter { now -> now.any { it !in sharedFrom && parts.none { p -> p.index == it } } },
-                    // It replayed another copy than the one it should hold.
+                    // It replayed another copy than the one it should hold, or a part from before to empty.
                     if (!open) emptyFlow() else links.filter { all ->
                         val held = all[url]?.parts
-                        held != null && parts.any { it.index !in waits && held[it.index]?.data != it.data }
+                        held != null && (parts.any { it.index !in waits && held[it.index]?.data != it.data } ||
+                            held.any { (index, copy) -> copy.data != PodcastBackup() && index !in waits && parts.none { it.index == index } })
                     },
-                    // A position saved as an episode plays: shared with the next pass at the latest.
-                    playing.filter { it != tick }.map { delay(passAt + every - elapsedMs()) },
+                    // A position saved as an episode plays: shared with the next pass at the latest,
+                    // and with a few relays, which every device hears. The rest get it with the next
+                    // real change, as the episode stops at the latest.
+                    playing.filter { it != tick }.map { delay(passAt + every - elapsedMs()) }
+                        .filter { takesPositions(url) },
                 ).first()
             }
         }
     }
+
+    /** Whether [url] is one of the few a position goes to while its episode plays: the best of those that keep this device's parts. */
+    private fun takesPositions(url: String): Boolean = url == LOCAL || url in transport.reachable()
+        .filter { retries[it]?.containsKey(RECENT) != true && links.value[it]?.parts?.isNotEmpty() == true }.take(PLAYING_RELAYS)
 
     /** Sends [part] to [url]; false if nothing more should go there for now. */
     private suspend fun send(url: String, part: Packet, waits: MutableMap<Int, Retry>): Boolean {
@@ -426,7 +445,12 @@ internal class PodcastSync(
         /** A part made longer ago than this is dated and signed again before it goes to another relay. */
         private const val REUSE_S = 600L
 
-        /** The part of positions changed since the others were made: far past any index those reach. */
+        /** The most waits for a relay that keeps sending: about five minutes. */
+        private const val REPLAY_ROUNDS = 30
+        /** How many relays a position goes to while its episode plays. */
+        private const val PLAYING_RELAYS = 3
+
+        /** The part of positions changed since the others were made: past any index those reach (see [PodcastMail.parts]). */
         const val RECENT = 1 shl 20
         private const val RECENT_ROWS = 10
 

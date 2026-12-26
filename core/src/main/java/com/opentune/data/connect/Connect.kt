@@ -313,11 +313,7 @@ object Connect {
             _group.value?.let { group ->
                 podcastCleanupJob?.cancel()
                 podcastErasure?.forget(group.tag)
-                // A first opt-in on a new build has no unknown uploads to erase.
-                podcastErasure?.parts(group.tag)?.let {
-                    if (it.lastDate == 0L) it.markMigrated()
-                    it.forgetWaits()
-                }
+                podcastErasure?.parts(group.tag)?.forgetWaits()
             }
         } else retirePodcastParts()
         _syncPodcasts.value = on
@@ -995,11 +991,9 @@ object Connect {
                 playsSync = PlaysSync(plays, myId, pool, PrefsPlaysStore(prefs ?: error("Connect not initialised")), jobs).also { it.start() }
             }
             podcastMail?.let {
-                val library = com.opentune.data.podcasts.Podcasts
                 podcastSync = PodcastSync(it, myId, pool, cleanup = cleanup, metered = { com.opentune.data.settings.AppSettings.onMeteredNetwork() }, ready = {
                     // Read after the opening, which this session doesn't wait for.
-                    library.loaded.first { read -> read }
-                    if (cleanup != null && !cleanup.migrated()) cleanup.includePreviousParts(PodcastMail.parts(myId, library.snapshot()).size)
+                    com.opentune.data.podcasts.Podcasts.loaded.first { read -> read }
                 }).also { sync -> sync.start(jobs) }
             }
             addonMail?.let { addons ->
@@ -1117,26 +1111,15 @@ object Connect {
         val group = _group.value ?: return
         val queue = podcastErasure ?: return
         podcastSync?.stop()
-        val parts = queue.parts(group.tag)
-        val previous = prefs?.getString("podcast_cleanup_group", null) == group.tag
-        if ((_syncPodcasts.value || previous) && !parts.migrated()) {
-            val library = com.opentune.data.podcasts.Podcasts
-            // Not read yet, there's no telling how many: emptying a part that was never there does no harm.
-            parts.includePreviousParts(if (library.loaded.value) PodcastMail.parts(myId, library.snapshot()).size else UNKNOWN_PARTS)
-        }
         queue.enqueue(group)
-        if (previous) prefs?.edit { remove("podcast_cleanup_group") }
     }
-
-    /** Parts taken to be on the relays when they can't be counted: more than a full library makes. */
-    private const val UNKNOWN_PARTS = 24
 
     private fun resumePodcastCleanup() {
         val queue = podcastErasure ?: return
         if (connection == null) return
         // With Connect off, sharing can still be turned off, and what was shared is erased.
         if (!_enabled.value && _syncPodcasts.value) return
-        // Recover a disabled share left by a build predating the sealed cleanup queue.
+        // Sharing turned off with the erasing never queued (the app was stopped in between).
         val group = _group.value
         if (group != null) {
             if (_syncPodcasts.value && group.tag in queue.pending()) queue.forget(group.tag)
