@@ -690,6 +690,13 @@ data class EngineSettings(
 )
 
 @Serializable
+enum class NotificationControls(val label: String) {
+    LIKE_SHUFFLE("Like + Shuffle"),
+    LIKE_REPEAT("Like + Repeat"),
+    SHUFFLE_REPEAT("Shuffle + Repeat"),
+}
+
+@Serializable
 data class PlaybackSettings(
     /** The sleep timer fades the music out over its last minutes instead of stopping it dead. */
     val sleepWindDown: Boolean = true,
@@ -740,6 +747,7 @@ data class PlaybackSettings(
     val autoplay: Boolean = true,
     /** Autoplay won't add anything already played or queued this session. */
     val noRepeatInSession: Boolean = false,
+    val notificationControls: NotificationControls = NotificationControls.LIKE_SHUFFLE,
     /**
      * Radio and mixes play the song, not its music video, when YouTube Music
      * has both: its own Song/Video switch, set to Song. Never a guessed match:

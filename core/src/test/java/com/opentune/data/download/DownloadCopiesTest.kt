@@ -78,7 +78,7 @@ class DownloadCopiesTest {
         assertEquals(art.path, item.mediaMetadata.artworkUri!!.path)
         assertEquals(Downloads.lyricsFileFor(top.videoId), Downloads.lyricsFileFor(single.videoId))
         Downloads.enqueue(context, single)
-        assertEquals(listOf(top.videoId), Downloads.ownerIds(listOf(single)))
+        assertEquals(mapOf(single.videoId to top.videoId), Downloads.copiesOf(listOf(single)))
         assertNull(Downloads.entryNow(single.videoId))
         Downloads.remove(context, single)
         assertNull(Downloads.entryNow(top.videoId))
@@ -89,10 +89,76 @@ class DownloadCopiesTest {
         Downloads.put(top.videoId) { saved(top) }
         Downloads.put(single.videoId) { saved(single) }
         Downloads.enqueueAll(context, listOf(top, single))
-        assertEquals(listOf(top.videoId, single.videoId), Downloads.ownerIds(listOf(top, single)))
+        assertEquals(emptyMap<String, String>(), Downloads.copiesOf(listOf(top, single)))
         Downloads.removeAll(context, listOf(single))
         assertNull(Downloads.entryNow(single.videoId))
         assertNotNull(Downloads.entryNow(top.videoId))
+    }
+
+    @Test fun albumsTellCommonTitlesAndVersionsApart() {
+        fun matches(a: Song, b: Song) = downloadSelection(listOf(a), mapOf(b.videoId to saved(b))).stored.isNotEmpty()
+        // The same song on a single and on its album, or with the album not known.
+        assertTrue(matches(single.copy(albumName = "Lajawab 2"), top.copy(albumName = "The Album")))
+        assertTrue(matches(single, top.copy(albumName = "The Album")))
+        assertFalse(matches(single, top.copy(albumName = "The Album (Instrumental)")))
+        assertFalse(matches(single.copy(albumName = "The Album"), top.copy(albumName = "Live at Home")))
+        assertTrue(matches(single.copy(albumName = "Lajawab 2 (Remix)"), top.copy(albumName = "Lajawab 2 (Remixes)")))
+        val intro = single.copy(title = "Intro")
+        assertFalse(matches(intro.copy(albumName = "One"), top.copy(title = "Intro", albumName = "Two")))
+        assertFalse(matches(intro, top.copy(title = "Intro")))
+        assertTrue(matches(intro.copy(albumName = "One"), top.copy(title = "Intro", albumName = "One")))
+    }
+
+    // Both were asked for before they were known to be one recording.
+    @Test fun removingAListTakesItsOwnUnfinishedDownloadToo() {
+        Downloads.put(top.videoId) { saved(top) }
+        Downloads.put(single.videoId) { saved(single).copy(state = DownloadState.QUEUED) }
+        Downloads.cancelAll(context, listOf(single))
+        assertNull(Downloads.entryNow(single.videoId))
+        assertNotNull(Downloads.entryNow(top.videoId))
+    }
+
+    @Test fun aDownloadNotFinishedDoesNotHideAFinishedCopy() {
+        for (state in listOf(DownloadState.FAILED, DownloadState.QUEUED)) {
+            val entries = mapOf(single.videoId to saved(single).copy(state = state), top.videoId to saved(top))
+            assertEquals(mapOf(single.videoId to top.videoId), downloadSelection(listOf(single), entries).owners)
+            // With no finished copy, its own row is the one shown.
+            assertEquals(setOf(single.videoId), downloadSelection(listOf(single), entries - top.videoId).owners.values.toSet())
+        }
+    }
+
+    // The song the copy was made for has left the mixes; the same recording is still wanted.
+    @Test fun aSmartCopyStillWantedUnderItsOtherIdIsKept() {
+        val smart = saved(top).copy(smartDownload = true)
+        assertEquals(listOf(top.videoId), smartDownloadSelection(listOf(single), mapOf(top.videoId to smart), 10).map { it.videoId })
+        // Saved by hand under the other ID, it needs no place among the smart ones.
+        assertTrue(smartDownloadSelection(listOf(single), mapOf(top.videoId to saved(top)), 10).isEmpty())
+    }
+
+    @Test fun aFailedLosslessSearchIsNotedOnTheCopyThatPlays() = runBlocking {
+        val file = File(context.filesDir, "lossy.opus").apply { writeText("audio") }
+        Downloads.put(top.videoId) { saved(top).copy(path = file.path) }
+        withTimeout(5000) { Downloads.entry(single).first { it != null } }
+        single.toMediaItem()
+        Downloads.noteLosslessLookup(single.videoId, found = false)
+        assertNotNull(Downloads.entryNow(top.videoId)!!.losslessMiss)
+    }
+
+    @Test fun aListKeepsItsOwnSongsAndFindsTheirCopies() {
+        DownloadedLists.init(context)
+        DownloadedLists.save("list", "List", "", null, listOf(single.videoId, "other-song1"), mapOf(single.videoId to top.videoId))
+        DownloadedLists.noteSongs("list", "List", "", null, listOf("third-song1"))
+        DownloadedLists.init(context)
+        val list = DownloadedLists.get("list")!!
+        assertEquals(listOf(single.videoId, "other-song1", "third-song1"), list.songIds)
+        val copy = saved(top)
+        assertEquals(copy, list.entryOf(single.videoId, mapOf(top.videoId to copy)))
+        // Found from the song too, where what it says of itself doesn't match.
+        Downloads.put(top.videoId) { copy }
+        assertEquals(top.videoId, Downloads.copyOf(single.copy(title = "Another title"))?.song?.videoId)
+        Downloads.put(top.videoId) { copy.copy(state = DownloadState.FAILED) }
+        // Its copy removed, the song is still in the list, to download again.
+        assertNull(list.entryOf(single.videoId, emptyMap()))
     }
 
     @Test fun manualSavePromotesACompletedSmartCopyWithoutSwitchingItsId() {

@@ -25,7 +25,17 @@ object DownloadedLists {
         val savedAt: Long = System.currentTimeMillis(),
         /** Downloaded as a whole (Download all); false for songs downloaded one by one from it. */
         val whole: Boolean = true,
-    )
+        /** Songs whose download is under the recording's other YouTube ID, and that ID: known here with no connection. */
+        val copies: Map<String, String> = emptyMap(),
+    ) {
+        /** The download of [songId], one of [songIds]. */
+        fun entryOf(songId: String, entries: Map<String, DownloadEntry>): DownloadEntry? {
+            val own = entries[songId]
+            if (own?.state == DownloadState.DONE) return own
+            val copy = copies[songId]?.let(entries::get)
+            return if (own == null || copy?.state == DownloadState.DONE) copy else own
+        }
+    }
 
     private val json = Json { ignoreUnknownKeys = true }
     private val serializer = ListSerializer(Saved.serializer())
@@ -41,8 +51,8 @@ object DownloadedLists {
     }
 
     /** Keeps [id] as a downloaded list of [songIds]; downloading it again updates it and moves it to the top. */
-    fun save(id: String, title: String, subtitle: String, thumbnailUrl: String?, songIds: List<String>) {
-        val entry = Saved(id, title, subtitle, thumbnailUrl, songIds.distinct())
+    fun save(id: String, title: String, subtitle: String, thumbnailUrl: String?, songIds: List<String>, copies: Map<String, String> = emptyMap()) {
+        val entry = Saved(id, title, subtitle, thumbnailUrl, songIds.distinct(), copies = copies)
         publish(listOf(entry) + _lists.value.filterNot { it.id == id })
     }
 
@@ -51,12 +61,12 @@ object DownloadedLists {
      * they join what's kept of it, in the list's own [order] where it's known. A list kept whole
      * stays whole. The Downloads page shows such a list once [shows] says so.
      */
-    fun noteSongs(id: String, title: String, subtitle: String, thumbnailUrl: String?, songIds: List<String>, order: List<String> = emptyList()) {
+    fun noteSongs(id: String, title: String, subtitle: String, thumbnailUrl: String?, songIds: List<String>, order: List<String> = emptyList(), copies: Map<String, String> = emptyMap()) {
         if (songIds.isEmpty()) return
         val old = get(id)
         val merged = merge(old?.songIds.orEmpty(), songIds, order)
         val entry = (old ?: Saved(id, title, subtitle, thumbnailUrl, emptyList(), whole = false))
-            .copy(title = title, subtitle = subtitle, thumbnailUrl = thumbnailUrl ?: old?.thumbnailUrl, songIds = merged)
+            .copy(title = title, subtitle = subtitle, thumbnailUrl = thumbnailUrl ?: old?.thumbnailUrl, songIds = merged, copies = old?.copies.orEmpty() + copies)
         publish(listOf(entry) + _lists.value.filterNot { it.id == id })
     }
 

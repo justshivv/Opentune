@@ -3,6 +3,7 @@ package com.opentune.data.addons
 import com.opentune.data.Http
 import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.*
+import org.json.JSONObject
 import java.io.IOException
 import java.net.InetAddress
 import java.util.concurrent.TimeUnit
@@ -14,7 +15,15 @@ object AddonHttp {
     private val slots = AddonRequestSlots()
     private const val USER_AGENT = "BitChord/v1.8.1"
     /** [paused]: the add-on said its owner paused it ([retryAfterSeconds] is then how long, up to a day). */
-    class Failure(val status: Int, val retryAfterSeconds: Long = 0, val paused: Boolean = false) : IOException(if (paused) "Add-on paused by its owner" else com.opentune.i18n.Tr.f("Add-on returned HTTP {0}", status))
+    class Failure(
+        val status: Int,
+        val retryAfterSeconds: Long = 0,
+        val paused: Boolean = false,
+        /** Stable machine code from the add-on's JSON refusal, when it sent one. */
+        val code: String? = null,
+        /** The add-on's own human sentence, bounded; display falls back to it. */
+        val serverMessage: String? = null,
+    ) : IOException(if (paused) "Add-on paused by its owner" else com.opentune.i18n.Tr.f("Add-on returned HTTP {0}", status))
     private val client by lazy { Http.client.newBuilder()
         .cookieJar(CookieJar.NO_COOKIES).authenticator(Authenticator.NONE).proxyAuthenticator(Authenticator.NONE)
         .followRedirects(false).followSslRedirects(false)
@@ -59,7 +68,17 @@ object AddonHttp {
         val host = AddonProtocol.url(url).host
         // Backoff and device enrollment do not own network slots. Only an
         // actual HTTP transfer competes with other add-ons for this capacity.
-        return waitingOutRateLimits { withAgentFallback(host) { agent -> fetch(url, limit, prefix, agent, headers) } }
+        suspend fun once() = waitingOutRateLimits { withAgentFallback(host) { agent -> fetch(url, limit, prefix, agent, headers) } }
+        // One silent retry for a transient source failure before anything is
+        // shown; rate limits already wait above, and a header probe is cheap
+        // to abandon, so neither is retried here.
+        return try { once() } catch (e: Failure) {
+            val transient = !prefix && (e.status in setOf(502, 503) ||
+                e.code in setOf("source_timeout", "source_unavailable", "temporarily_unavailable"))
+            if (!transient) throw e
+            kotlinx.coroutines.delay(800)
+            once()
+        }
     }
 
     /** Whole-file lengths the servers stated while only the start was read, by address asked. */
@@ -161,7 +180,19 @@ object AddonHttp {
                         else {
                             if (!it.isSuccessful) {
                                 val paused = it.header("X-OpenTune-Paused") == "1"
-                                throw Failure(it.code, it.header("Retry-After")?.toLongOrNull()?.coerceIn(0, if (paused) 86_400 else 600) ?: 0, paused)
+                                // A refusal may carry {"code","error"}: keep both,
+                                // bounded, so the pipeline can speak human words
+                                // keyed by the stable code instead of a status.
+                                val refusal = runCatching {
+                                    JSONObject(it.peekBody(2_048).string())
+                                }.getOrNull()
+                                throw Failure(
+                                    it.code,
+                                    it.header("Retry-After")?.toLongOrNull()?.coerceIn(0, if (paused) 86_400 else 600) ?: 0,
+                                    paused,
+                                    refusal?.optString("code")?.takeIf { c -> c.isNotBlank() && c.length <= 64 },
+                                    refusal?.optString("error")?.takeIf { m -> m.isNotBlank() }?.take(240),
+                                )
                             }
                             val source = it.body?.source() ?: throw IOException("Empty add-on response")
                             source.request(limit.toLong() + if (prefix) 0 else 1)

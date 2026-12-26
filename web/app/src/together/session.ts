@@ -13,14 +13,13 @@ export const KIND = 21420;
 /**
  * The relays every pool connects to, the ones least likely to be out of reach first, as
  * Together.RELAYS in the app (which says why this order): only where a browser starts, as each then
- * ranks them by what it meets itself. The same eight as in every version.
+ * ranks them by what it meets itself. The same ones as in the app.
  */
 export const RELAYS = [
   'wss://relay.primal.net',
   'wss://relay.snort.social',
   'wss://offchain.pub',
   'wss://nos.lol',
-  'wss://relay.nostr.net',
   'wss://relay.damus.io',
   'wss://nostr.mom',
   'wss://nostr-pub.wellorder.net',
@@ -131,6 +130,8 @@ const relays: TransportFactory = (filter, onEvent, onConnected) => new RelayPool
 export type Control = { kind: 'toggle' } | { kind: 'next' } | { kind: 'previous' } | { kind: 'seek'; ms: number };
 
 const HEARTBEAT_MS = 2_000;
+/** The same with nobody else in the room; whoever comes in is sent the state at once. As in the app. */
+const EMPTY_HEARTBEAT_MS = 10_000;
 const REQUEST_TIMEOUT_MS = 30_000;
 const HERE_MS = 10_000;
 const MEMBER_TIMEOUT_MS = 45_000;
@@ -303,7 +304,7 @@ export class RoomSession {
       const now = Date.now();
       const sent = this.lastSent;
       const jumped = !!sent?.track && Math.abs(this.player.positionMs() - targetPosition(sent, now, 0)) > 2_000;
-      if (jumped || now - this.lastSentLocal > HEARTBEAT_MS) this.sendState();
+      if (jumped || now - this.lastSentLocal > (this.members.size ? HEARTBEAT_MS : EMPTY_HEARTBEAT_MS)) this.sendState();
       let changed = false;
       for (const [id, r] of this.requests) if (now - r.lastSeen > REQUEST_TIMEOUT_MS) { this.requests.delete(id); changed = true; }
       if (changed) this.update({ requests: this.requestList() });

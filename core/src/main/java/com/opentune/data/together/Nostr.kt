@@ -112,6 +112,11 @@ class RelayPool(
     private val urls: List<String>,
     /** Every filter goes in the one subscription: an event matching any of them comes. */
     private val filters: List<JsonObject>,
+    /**
+     * What the relays that serve this device equally well are ordered by (see [RelayHealth.ranked]):
+     * a Connect group's tag, so each group settles on relays of its own and no relay carries them all.
+     */
+    private val spread: String? = null,
 ) : RoomTransport {
     constructor(urls: List<String>, filter: JsonObject) : this(urls, listOf(filter))
 
@@ -310,12 +315,12 @@ class RelayPool(
     }
 
     /** The relays heard on now, the best of them (by [RelayHealth.ranked]) first. */
-    override fun hearing(): List<String> = RelayHealth.ranked(synchronized(open) { urls.filter { it in open && it !in unsubscribed } })
+    override fun hearing(): List<String> = RelayHealth.ranked(synchronized(open) { urls.filter { it in open && it !in unsubscribed } }, spread = spread)
 
     override fun reachable(): List<String> {
         val now = System.currentTimeMillis()
         val opened = synchronized(open) { urls.filter { it in open } }
-        return RelayHealth.ranked(opened.filter { RelayHealth.mayPublish(it, now) }, now)
+        return RelayHealth.ranked(opened.filter { RelayHealth.mayPublish(it, now) }, now, spread)
     }
 
     override fun publish(event: NostrEvent, relays: Collection<String>): Boolean {
@@ -512,14 +517,28 @@ object RelayHealth {
      * (their OK over [QUICK_MS], and over [SLOW_MS] after those), and among
      * the rest the order they came in (the least likely to be out of reach first). Speed only
      * counts in those broad steps: a relay a little quicker from here isn't better for it.
+     *
+     * With [spread], the rest come in an order of that text's own instead ([spot]): the same on every
+     * device that has the same text, another for the next one. Everyone picking from the top of one
+     * list put nearly all of the traffic on the first two relays.
      */
-    @Synchronized fun ranked(urls: List<String>, now: Long = System.currentTimeMillis()): List<String> =
+    @Synchronized fun ranked(urls: List<String>, now: Long = System.currentTimeMillis(), spread: String? = null): List<String> =
         urls.withIndex().sortedWith(compareBy(
             { (_, u) -> lastRefused[u]?.let { now - it < TROUBLE_MS } == true },
             { (_, u) -> missedAt[u]?.let { now - it < STALE_MS } == true },
             { (_, u) -> delay[u]?.takeIf { now - (measuredAt[u] ?: 0) < STALE_MS }?.let { if (it <= QUICK_MS) 0 else if (it <= SLOW_MS) 1 else 2 } ?: 0 },
+            { (_, u) -> if (spread == null) 0L else spot(spread, u) },
             { it.index },
         )).map { it.value }
+
+    /** Where [url] comes for [spread], the lowest first; the web player works out the same number. */
+    internal fun spot(spread: String, url: String): Long {
+        var h = 0x811c9dc5.toInt()
+        for (c in "$url|$spread") h = (h xor c.code) * 0x01000193
+        h = (h xor (h ushr 16)) * 0x85ebca6b.toInt()
+        h = (h xor (h ushr 13)) * 0xc2b2ae35.toInt()
+        return (h xor (h ushr 16)).toLong() and 0xffffffffL
+    }
 
     /** Whether an event may go to [url] now. */
     @Synchronized fun mayPublish(url: String, now: Long = System.currentTimeMillis()): Boolean = marks[url]?.let { now >= it.until } ?: true

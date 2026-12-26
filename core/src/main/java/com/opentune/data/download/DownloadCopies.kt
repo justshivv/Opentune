@@ -8,6 +8,7 @@ import com.opentune.data.podcasts.Podcasts
 internal class DownloadCopies(rows: Collection<DownloadEntry> = emptyList()) {
     private data class Recording(val title: String, val artist: String, val explicit: Boolean?)
     private data class Copy(val song: SongRef, val durationMs: Long)
+
     private val copies = mutableMapOf<Recording, MutableList<Copy>>()
 
     init { rows.forEach { add(it.song, it.fileDurationMs) } }
@@ -19,11 +20,18 @@ internal class DownloadCopies(rows: Collection<DownloadEntry> = emptyList()) {
     }
 
     fun find(song: SongRef, entries: Map<String, DownloadEntry>): DownloadEntry? {
-        entries[song.videoId]?.let { return it }
+        val exact = entries[song.videoId]
+        if (exact?.state == DownloadState.DONE) return exact
+        // One not finished, or failed, doesn't hide a finished copy under the other ID.
+        val copy = match(song, entries)
+        return if (exact == null || copy?.state == DownloadState.DONE) copy else exact
+    }
+
+    private fun match(song: SongRef, entries: Map<String, DownloadEntry>): DownloadEntry? {
         val length = duration(song.durationText) ?: return null
         val candidates = copies[recording(song) ?: return null] ?: return null
         return candidates.asSequence()
-            .filter { kotlin.math.abs(it.durationMs - length) <= 2_000L }
+            .filter { kotlin.math.abs(it.durationMs - length) <= 2_000L && sameRelease(song, it.song) }
             .mapNotNull { copy ->
                 // The background index can lag a removal or replacement. Never return the old row.
                 entries[copy.song.videoId]?.takeIf {
@@ -43,7 +51,21 @@ internal class DownloadCopies(rows: Collection<DownloadEntry> = emptyList()) {
         return Recording(title, artist, song.explicit)
     }
 
+    /**
+     * Whether the albums leave room for these to be one recording: a title many albums have is told
+     * apart by its album alone, and some albums say in their own name what version their songs are.
+     */
+    private fun sameRelease(a: SongRef, b: SongRef): Boolean {
+        val (one, other) = clean(a.albumName.orEmpty()) to clean(b.albumName.orEmpty())
+        if (one == other && one.isNotEmpty()) return true
+        return clean(a.title) !in COMMON && versions(one) == versions(other)
+    }
+
+    private fun versions(album: String) = version.findAll(album).map { it.groupValues[1].replace("a cap", "acap").replace("pp", "p") }.toSet()
+
     companion object {
+        private val COMMON = setOf("intro", "outro", "interlude", "skit", "untitled", "prelude", "introduction", "bonus track")
+        private val version = Regex("\\b(live|acoustic|instrumental|karaoke|remix|sped up|slowed|nightcore|unplugged|demo|clean|a ?cap+ella)(?:e?s|ed)?\\b")
         private val whitespace = Regex("\\s+")
         private val credit = Regex(",\\s+| (?:feat\\.?|ft\\.?|featuring|&|x) ")
         private val clock = Regex("(?:[0-9]{1,3}:)?[0-9]{1,3}:[0-5][0-9]")

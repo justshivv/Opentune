@@ -180,11 +180,19 @@ object Downloads {
         }
     }
 
-    fun copyOf(song: Song): DownloadEntry? = copies.value.find(SongRef.of(song), _entries.value)
+    fun copyOf(song: Song): DownloadEntry? = find(SongRef.of(song), _entries.value, copies.value)
+
+    /** By what the songs say of themselves, or else as a downloaded list noted it. */
+    private fun find(song: SongRef, rows: Map<String, DownloadEntry>, index: DownloadCopies): DownloadEntry? =
+        index.find(song, rows).let { found -> if (found?.state == DownloadState.DONE) found else noted(song.videoId, rows) ?: found }
+
+    /** A finished download some list noted as [id]'s, under the recording's other ID. */
+    private fun noted(id: String, rows: Map<String, DownloadEntry>): DownloadEntry? =
+        DownloadedLists.lists.value.firstNotNullOfOrNull { list -> list.copies[id]?.let(rows::get)?.takeIf { it.state == DownloadState.DONE } }
 
     fun entry(song: Song): Flow<DownloadEntry?> {
         val ref = SongRef.of(song)
-        return kotlinx.coroutines.flow.combine(_entries, copies) { rows, index -> index.find(ref, rows) }
+        return kotlinx.coroutines.flow.combine(_entries, copies, DownloadedLists.lists) { rows, index, _ -> find(ref, rows, index) }
             .distinctUntilChanged()
     }
 
@@ -201,16 +209,21 @@ object Downloads {
 
     internal fun playbackEntry(id: String): DownloadEntry? {
         val rows = _entries.value
-        rows[id]?.let { return it }
-        val song = requested[id] ?: return null
-        return copies.value.find(song, rows)?.takeIf { it.state == DownloadState.DONE }
+        val exact = rows[id]
+        if (exact?.state == DownloadState.DONE) return exact
+        return requested[id]?.let { copies.value.find(it, rows) }?.takeIf { it.state == DownloadState.DONE }
+            ?: noted(id, rows) ?: exact
     }
 
     fun playlistCounts(playlists: List<com.opentune.data.library.LocalPlaylist>): Flow<Map<String, Int>> =
         kotlinx.coroutines.flow.combine(done, copies) { finished, index ->
             val rows = finished.associateBy { it.song.videoId }
             playlists.associate { list -> list.id to list.songs.count { index.find(it, rows) != null } }
-        }.distinctUntilChanged().flowOn(Dispatchers.Default)
+        }.distinctUntilChanged().onEach { lastPlaylistCounts = it }.flowOn(Dispatchers.Default)
+
+    /** The last of [playlistCounts], for a page opened again to start from. */
+    @Volatile var lastPlaylistCounts: Map<String, Int> = emptyMap()
+        private set
 
     /** Finished downloads; progress on others leaves it alone. */
     val done: Flow<List<DownloadEntry>> = _entries.map(::finished).distinctUntilChanged()
@@ -332,6 +345,9 @@ object Downloads {
             if (changed) next else entries
         }
     }
+
+    /** The finished file for [song], under its other ID too. */
+    fun fileFor(song: Song): File? = fileFor(song.videoId) ?: copyOf(song)?.let { fileFor(it.song.videoId) }
 
     /** The finished file for [videoId], if it's been downloaded and is still there. */
     fun fileFor(videoId: String): File? {
@@ -675,7 +691,8 @@ object Downloads {
                 next[id] = addition.copy(
                     song = owner,
                     preferLossless = addition.preferLossless || existing?.preferLossless == true,
-                    preferredRenditionKey = addition.preferredRenditionKey ?: existing?.preferredRenditionKey,
+                    // A stream picked for the other ID isn't found under this one.
+                    preferredRenditionKey = addition.preferredRenditionKey?.takeIf { id == requested } ?: existing?.preferredRenditionKey,
                 )
                 changed = true
             }
@@ -693,6 +710,7 @@ object Downloads {
     internal fun enqueueSmart(context: Context, song: Song) {
         if (!com.opentune.data.isYouTubeId(song.videoId)) return
         val rows = _entries.value
+        // Not the index kept in the background: the song queued just before this one may not be in it yet.
         val existing = DownloadCopies(rows.values).find(SongRef.of(song), rows)
         if (existing != null && (!existing.smartDownload || existing.state != DownloadState.FAILED)) return
         if (!AppSettings.library.value.smartDownloads) return
@@ -1025,34 +1043,39 @@ object Downloads {
     /** Cancel only queued/in-flight songs, preserving completed offline copies. */
     fun cancelAll(context: Context, songs: List<Song>) {
         val selected = selection(songs)
-        val active = selected.active.mapNotNull { selected.owners[it] }.toSet()
-        if (active.isEmpty()) return
+        removeIds(context, selected.active.mapNotNull { selected.owners[it] }.toSet() + own(selected), onlyActive = true)
+    }
+
+    /** Removes the downloads of [ids] together; with [onlyActive], those not finished. */
+    fun removeIds(context: Context, ids: Set<String>, onlyActive: Boolean = false) {
+        val here = ids.filter { it in _entries.value }
+        if (here.isEmpty()) return
         synchronized(this) {
-            active.forEach { remove(context, it, onlyActive = true, refill = false) }
+            // The queue moves up once they're all gone, not onto the next of them.
+            here.forEach { remove(context, it, onlyActive = onlyActive, refill = false) }
             pumpQueue(context.applicationContext)
         }
     }
 
     /** Remove these offline copies, leaving playlist membership and likes intact. */
     fun removeAll(context: Context, songs: List<Song>) {
-        val stored = selection(songs).owners.values.toSet()
-        if (stored.isEmpty()) return
-        synchronized(this) {
-            stored.forEach { remove(context, it, onlyActive = false, refill = false) }
-            pumpQueue(context.applicationContext)
-        }
+        removeIds(context, selection(songs).let { it.owners.values.toSet() + own(it) })
     }
 
-    /** Downloaded lists store only IDs and must also find a shared file after a restart. */
-    fun ownerIds(songs: List<Song>): List<String> {
-        val rows = _entries.value
-        val index = DownloadCopies(rows.values)
-        return songs.map { index.find(SongRef.of(it), rows)?.song?.videoId ?: it.videoId }
-    }
+    /** The songs' own downloads, also those a finished copy under another ID stands before. */
+    private fun own(selected: DownloadSelection) = selected.wanted.map { it.videoId }.filter { it in _entries.value }
 
+    /** The downloads that stand for [songs] under another ID, by the song's own (see [DownloadedLists.Saved.copies]). */
+    fun copiesOf(songs: List<Song>): Map<String, String> =
+        selection(songs).owners.filter { (id, owner) -> id != owner }
+
+    /** Worked out off the main thread, and not for each download's progress: a long list is looked through by title. */
     fun selections(songs: List<Song>): Flow<DownloadSelection> =
-        kotlinx.coroutines.flow.combine(_entries, copies) { rows, index -> downloadSelection(songs, rows, index) }
-            .distinctUntilChanged()
+        kotlinx.coroutines.flow.combine(_entries.distinctUntilChanged(::sameStates), copies) { rows, index -> downloadSelection(songs, rows, index) }
+            .distinctUntilChanged().flowOn(Dispatchers.Default)
+
+    private fun sameStates(a: Map<String, DownloadEntry>, b: Map<String, DownloadEntry>) =
+        a.size == b.size && a.all { (id, row) -> b[id]?.let { it.state == row.state && it.song == row.song && it.fileDurationMs == row.fileDurationMs } == true }
 
     fun currentSelection(songs: List<Song>) = downloadSelection(songs, _entries.value, copies.value)
 
@@ -1083,8 +1106,8 @@ object Downloads {
      * What a FLAC search for a downloaded song found, kept with the download: a miss lets
      * "Prefer the download when it's as good" play the file instead of streaming in hope of a FLAC.
      */
-    fun noteLosslessLookup(videoId: String, found: Boolean) {
-        if (_entries.value[videoId] == null) return
+    fun noteLosslessLookup(requested: String, found: Boolean) {
+        val videoId = playbackEntry(requested)?.song?.videoId ?: return
         val miss = if (found) null else LosslessMiss(System.currentTimeMillis(), DownloadedCopy.addonSet())
         _entries.update { m ->
             val e = m[videoId] ?: return@update m

@@ -63,6 +63,7 @@ fun More(player: WatchPlayer, onOpen: (String) -> Unit) {
     ScreenScaffold(scrollState = list) { padding ->
         ScalingLazyColumn(state = list, contentPadding = padding, modifier = Modifier.fillMaxSize()) {
             item { ListHeader { Text("More") } }
+            item { ModesPill(player) }
             item { Place("Lyrics", AppIcons.Lyrics) { onOpen(Route.LYRICS) } }
             // Also for a song playing on another device: it's kept here, for later.
             shown?.song?.takeIf { com.opentune.data.isYouTubeId(it.videoId) }?.let { s -> item { DownloadPlace(s) } }
@@ -173,7 +174,7 @@ fun LibraryShelf(kind: LibraryKind, onOpen: (String, String) -> Unit) {
 
 /** A playlist's, album's or mix's songs. */
 @Composable
-fun CollectionSongs(browseId: String, title: String, onPlay: (List<Song>, Int) -> Unit) {
+fun CollectionSongs(browseId: String, title: String, onPlay: (List<Song>, Int) -> Unit, onShuffle: (List<Song>) -> Unit) {
     var attempt by remember { mutableIntStateOf(0) }
     var songs by remember { mutableStateOf<List<Song>?>(null) }
     var failed by remember { mutableStateOf(false) }
@@ -187,7 +188,7 @@ fun CollectionSongs(browseId: String, title: String, onPlay: (List<Song>, Int) -
         found == null -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
             CircularProgressIndicator(modifier = Modifier.size(32.dp))
         }
-        else -> SongList(title, found, empty = "No songs here.", onPlay, onDownloadAll = { com.opentune.wear.WatchDownloads.downloadAll(found) })
+        else -> SongList(title, found, empty = "No songs here.", onPlay, onDownloadAll = { com.opentune.wear.WatchDownloads.downloadAll(found) }, onShuffle = onShuffle)
     }
 }
 

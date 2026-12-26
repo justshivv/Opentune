@@ -1,11 +1,46 @@
 package com.opentune.playback
 
+import androidx.media3.common.Player
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
 
 class UpgradeHandoffTest {
+    /** A silent player [behind] the song by that much, whose seeks take [startupMs] to sound. */
+    private class Follower(var off: Long, private val startupMs: Long) {
+        val seeks = mutableListOf<Long>()
+        fun seek(lead: Long) { seeks += lead; off = lead - startupMs }
+    }
+
+    private suspend fun Follower.align(tries: Int = 4, sought: Boolean = false) =
+        alignFollower(tries, firstLeadMs = 120, sought = sought, drift = { off }, seek = ::seek)
+
+    @Test fun aStreamThatTookLongToLoadIsLinedUpInOneSeek() = runBlocking {
+        // Loaded for five seconds: that is where it stands, not how long a seek takes.
+        val late = Follower(off = -5_000, startupMs = 200)
+        assertEquals(UpgradeAlignment.SHORT_FADE, late.align())
+        assertEquals(listOf(120L), late.seeks)
+        // One already ahead of the song comes back to it the same way.
+        val early = Follower(off = 1_300, startupMs = 100)
+        assertEquals(UpgradeAlignment.BLEND, early.align())
+        assertEquals(listOf(120L), early.seeks)
+    }
+
+    @Test fun aSlowPhonesSeeksAreMeasuredAndAllowedFor() = runBlocking {
+        val slow = Follower(off = -3_000, startupMs = 900)
+        assertEquals(UpgradeAlignment.BLEND, slow.align())
+        assertEquals(listOf(120L, 900L), slow.seeks)
+        // Sought already (the main player, on the way back): what's measured is the seek's time from the start.
+        val back = Follower(off = 120 - 900, startupMs = 900)
+        assertEquals(UpgradeAlignment.BLEND, back.align(sought = true))
+        assertEquals(listOf(900L), back.seeks)
+    }
+
+    @Test fun onePausedMeanwhileIsLeft() = runBlocking {
+        assertEquals(UpgradeAlignment.SEEK, alignFollower(4, 120, false, drift = { null }, seek = { fail("Nothing to seek") }))
+    }
+
     @Test fun slowAlignmentUsesBufferedReplacementWithinOneOverallBudget() = runBlocking {
         val alignment = boundedUpgradeAlignment(timeoutMs = 20) {
             kotlinx.coroutines.delay(10_000)
@@ -150,5 +185,55 @@ class UpgradeHandoffTest {
                 )
             }
         }
+    }
+
+    /** The better stream of a song as the player tells of it, on a clock of its own. */
+    private class Playing {
+        var now = 100_000L
+        val stalls = ShortStalls(most = 3, withinMs = 300_000, settleMs = 2_000) { now }
+        fun state(state: Int, stream: String? = "flac") = stalls.state(state, playing = true, stream)
+        fun plays(ms: Long = 10_000) { state(Player.STATE_READY); now += ms }
+        /** Runs dry for a second, then plays on. */
+        fun stops(stream: String? = "flac") = state(Player.STATE_BUFFERING, stream).also { now += 1_000; plays() }
+        fun start() = apply { state(Player.STATE_BUFFERING); plays() }
+    }
+
+    @Test fun aStreamThatKeepsRunningDryIsLeftAtItsThirdStop() {
+        val song = Playing().start()
+        assertEquals(listOf(false, false, true), List(3) { song.stops() })
+        // The stream it falls back to starts from nothing, and so does another play.
+        assertFalse(song.stops("saavn"))
+        song.stops("saavn"); song.stalls.clear()
+        assertFalse(song.stops("saavn"))
+        assertFalse(song.stops(null))
+    }
+
+    @Test fun stopsFarApartAreNoTrouble() {
+        val mix = Playing().start()
+        repeat(6) { assertFalse(mix.stops()); mix.now += 200_000 }
+    }
+
+    @Test fun bufferingAfterASeekOrAReconnectIsNotAStop() {
+        val song = Playing().start()
+        repeat(5) {
+            // A seek that takes three seconds to load, and a stop just after it plays on.
+            song.stalls.moved()
+            assertFalse(song.state(Player.STATE_BUFFERING)); song.now += 3_000
+            song.plays(500)
+            assertFalse(song.stops())
+            // Prepared again after an error.
+            song.state(Player.STATE_IDLE)
+            assertFalse(song.state(Player.STATE_BUFFERING)); song.now += 1_000
+            song.plays()
+        }
+        // A seek made while it's stopped: the stop just after it plays on is the seek's too.
+        assertFalse(song.state(Player.STATE_BUFFERING))
+        song.stalls.moved(); song.now += 3_000
+        song.plays(500)
+        assertFalse(song.stops())
+        song.stalls.clear()
+        // A seek within what's loaded doesn't hide a real stop later.
+        song.stalls.moved(); song.now += 5_000
+        assertEquals(listOf(false, false, true), List(3) { song.stops() })
     }
 }

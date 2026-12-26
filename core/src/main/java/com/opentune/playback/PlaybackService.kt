@@ -72,6 +72,7 @@ import com.opentune.data.model.QueueTier
 import com.opentune.data.model.Song
 import com.opentune.data.reco.Recommendations
 import com.opentune.data.settings.AppSettings
+import com.opentune.data.settings.NotificationControls
 import com.opentune.data.settings.bitPerfectMode
 import com.opentune.data.settings.CrossfeedChoice
 import com.opentune.data.settings.EffectsQuality
@@ -166,6 +167,8 @@ class PlaybackService : MediaLibraryService() {
     private var localPlayer: ExoPlayer? = null
     /** The session's player while a Music Assistant speaker has the queue. */
     private var maPlayer: MusicAssistantPlayer? = null
+    // Repeat-all normally discards hand-queued rows behind the cursor. These never played.
+    private val skippedOnSpeaker = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<MediaItem, Boolean>())
     /** What the session had before the speaker took the queue (the phone's player, as the session wraps it), to give back. */
     private var phoneShown: Player? = null
     /** Ends the cast if the Music Assistant speaker goes away, or can't be used any more. */
@@ -685,6 +688,9 @@ class PlaybackService : MediaLibraryService() {
         scope.launch {
             AppSettings.playback.map { it.skipSilence }.distinctUntilChanged().collect { player.skipSilenceEnabled = it }
         }
+        scope.launch {
+            AppSettings.playback.map { it.notificationControls }.distinctUntilChanged().collect { refreshButtons() }
+        }
         networkWatch()
         // Data saver coming on or off (the network, Android's Data Saver, the setting): what's
         // readied ahead follows at once. The player's buffer asks it each time, so needs nothing.
@@ -948,6 +954,7 @@ class PlaybackService : MediaLibraryService() {
                 val uri = player.currentMediaItem?.localConfiguration?.uri ?: return@collect
                 if (externalStreamKeyOf(selectedUri(uri)) == rendition.key) return@collect
                 upgradeJob?.cancel()
+                shortStalls.clear()
                 swapToUpgrade(player, id, externalStreamUri(id, rendition.key))
             }
         }
@@ -958,7 +965,7 @@ class PlaybackService : MediaLibraryService() {
                 val player = mediaSession?.player as? ExoPlayer ?: return@collect
                 if (player.currentMediaItem?.mediaId != id) return@collect
                 upgradeJob?.join()
-                if (player.currentMediaItem?.mediaId != id) return@collect
+                if (player.currentMediaItem?.mediaId != id || id == tooSlowFor) return@collect
                 val better = ExternalStreams.cached(id)?.takeIf { it.lossless && ExternalStreams.allowed(true) } ?: return@collect
                 val playing = player.currentMediaItem?.localConfiguration?.uri ?: return@collect
                 // A better stream answering late never takes a song out of
@@ -1145,7 +1152,9 @@ class PlaybackService : MediaLibraryService() {
         val player = mediaSession?.player ?: return
         if (player.repeatMode != Player.REPEAT_MODE_ALL || player.shuffleModeEnabled) return
         val tiers = (0 until player.mediaItemCount).map { player.getMediaItemAt(it).queueTier }
-        QueueTimeline.playedUser(tiers, player.currentMediaItemIndex).asReversed().forEach(player::removeMediaItem)
+        QueueTimeline.playedUser(tiers, player.currentMediaItemIndex).asReversed().forEach { index ->
+            if (player.getMediaItemAt(index) !in skippedOnSpeaker) player.removeMediaItem(index)
+        }
     }
 
     /**
@@ -1335,23 +1344,15 @@ class PlaybackService : MediaLibraryService() {
         }
     }
 
-    /** Like and Shuffle beside the other device's song too, as beside the phone's own: acting on that song and that device. */
     private fun remoteButtons(device: com.opentune.data.connect.Device?): List<CommandButton> {
         val state = device?.state
         val liked = state?.track?.id?.let(LibraryStore::isLiked) == true
-        val shuffle = state?.shuffle == true
-        return listOf(
-            CommandButton.Builder(if (liked) CommandButton.ICON_HEART_FILLED else CommandButton.ICON_HEART_UNFILLED)
-                .setDisplayName(com.opentune.i18n.Tr.t(if (liked) "Remove from Liked" else "Like"))
-                .setSessionCommand(LIKE_COMMAND)
-                .setSlots(CommandButton.SLOT_OVERFLOW)
-                .build(),
-            CommandButton.Builder(if (shuffle) CommandButton.ICON_SHUFFLE_ON else CommandButton.ICON_SHUFFLE_OFF)
-                .setDisplayName(com.opentune.i18n.Tr.t(if (shuffle) "Shuffle off" else "Shuffle on"))
-                .setSessionCommand(SHUFFLE_COMMAND)
-                .setSlots(CommandButton.SLOT_OVERFLOW)
-                .build(),
-        )
+        val repeat = when (state?.repeat) {
+            "all" -> Player.REPEAT_MODE_ALL
+            "one" -> Player.REPEAT_MODE_ONE
+            else -> Player.REPEAT_MODE_OFF
+        }
+        return mediaButtons(liked, state?.shuffle == true, repeat)
     }
 
     private val remoteCallback = object : MediaSession.Callback {
@@ -1359,6 +1360,7 @@ class PlaybackService : MediaLibraryService() {
             val commands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
                 .add(LIKE_COMMAND)
                 .add(SHUFFLE_COMMAND)
+                .add(REPEAT_COMMAND)
                 .build()
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                 .setAvailableSessionCommands(commands)
@@ -1378,6 +1380,7 @@ class PlaybackService : MediaLibraryService() {
                     LibraryStore.setLiked(t.toSong(), !LibraryStore.isLiked(t.id))
                 }
                 ACTION_SHUFFLE -> com.opentune.data.connect.Connect.toggleShuffle()
+                ACTION_REPEAT -> com.opentune.data.connect.Connect.cycleRepeat()
                 else -> return Futures.immediateFuture(SessionResult(SessionError.ERROR_NOT_SUPPORTED))
             }
             refreshRemoteButtons(session)
@@ -1665,6 +1668,7 @@ class PlaybackService : MediaLibraryService() {
                         forward = customCommand.customAction == CarSeekControls.FORWARD,
                     ))
                 }
+                ACTION_REPEAT -> player.repeatMode = nextRepeatMode(player.repeatMode)
                 else -> return Futures.immediateFuture(SessionResult(SessionError.ERROR_NOT_SUPPORTED))
             }
             refreshButtons()
@@ -1810,6 +1814,7 @@ class PlaybackService : MediaLibraryService() {
         MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS.buildUpon()
             .add(LIKE_COMMAND)
             .add(SHUFFLE_COMMAND)
+            .add(REPEAT_COMMAND)
             .apply {
                 if (carControls) add(CarSeekControls.back).add(CarSeekControls.forward)
                     .add(CarSeekControls.repeat).add(CarSeekControls.radio)
@@ -1820,21 +1825,42 @@ class PlaybackService : MediaLibraryService() {
         val player = mediaSession?.player
         val liked = player?.currentMediaItem?.mediaId?.let(LibraryStore::isLiked) == true
         val shuffle = player?.shuffleModeEnabled == true
-        val likeButton = CommandButton.Builder(if (liked) CommandButton.ICON_HEART_FILLED else CommandButton.ICON_HEART_UNFILLED)
-            .setDisplayName(com.opentune.i18n.Tr.t(if (liked) "Remove from Liked" else "Like"))
-            .setSessionCommand(LIKE_COMMAND)
-            .setSlots(CommandButton.SLOT_OVERFLOW)
-            .build()
-        val shuffleButton = CommandButton.Builder(if (shuffle) CommandButton.ICON_SHUFFLE_ON else CommandButton.ICON_SHUFFLE_OFF)
-            .setDisplayName(com.opentune.i18n.Tr.t(if (shuffle) "Shuffle off" else "Shuffle on"))
-            .setSessionCommand(SHUFFLE_COMMAND)
-            .setSlots(CommandButton.SLOT_OVERFLOW)
-            .build()
         if (!carControls || player !is ExoPlayer || com.opentune.data.connect.Connect.controlling.value != null) {
-            return listOf(likeButton, shuffleButton)
+            return mediaButtons(liked, shuffle, player?.repeatMode ?: Player.REPEAT_MODE_OFF)
         }
+        // The car has its own place for repeat, whatever the notification shows.
+        val (likeButton, shuffleButton) = mediaButtons(liked, shuffle, player.repeatMode, NotificationControls.LIKE_SHUFFLE)
         return CarSeekControls.layout(player.currentMediaItem, canSeekSpokenAudio(player), player.repeatMode,
             likeButton, shuffleButton)
+    }
+
+    internal fun mediaButtons(
+        liked: Boolean,
+        shuffle: Boolean,
+        repeat: Int,
+        controls: NotificationControls = AppSettings.playback.value.notificationControls,
+    ): List<CommandButton> {
+        fun button(icon: Int, label: String, command: SessionCommand) = CommandButton.Builder(icon)
+            .setDisplayName(com.opentune.i18n.Tr.t(label))
+            .setSessionCommand(command)
+            .setSlots(CommandButton.SLOT_OVERFLOW)
+            .build()
+
+        return buildList {
+            if (controls != NotificationControls.SHUFFLE_REPEAT) add(button(
+                if (liked) CommandButton.ICON_HEART_FILLED else CommandButton.ICON_HEART_UNFILLED,
+                if (liked) "Remove from Liked" else "Like", LIKE_COMMAND,
+            ))
+            if (controls != NotificationControls.LIKE_REPEAT) add(button(
+                if (shuffle) CommandButton.ICON_SHUFFLE_ON else CommandButton.ICON_SHUFFLE_OFF,
+                if (shuffle) "Shuffle off" else "Shuffle on", SHUFFLE_COMMAND,
+            ))
+            if (controls != NotificationControls.LIKE_SHUFFLE) add(when (repeat) {
+                Player.REPEAT_MODE_ALL -> button(CommandButton.ICON_REPEAT_ALL, "Repeat this song", REPEAT_COMMAND)
+                Player.REPEAT_MODE_ONE -> button(CommandButton.ICON_REPEAT_ONE, "Turn repeat off", REPEAT_COMMAND)
+                else -> button(CommandButton.ICON_REPEAT_OFF, "Repeat all", REPEAT_COMMAND)
+            })
+        }
     }
 
     /**
@@ -1876,7 +1902,7 @@ class PlaybackService : MediaLibraryService() {
 
     /**
      * Takes the queue back from the Music Assistant speaker: the phone goes to the speaker's song
-     * and place, in its own queue if the song is there, or else in the speaker's, and plays on if
+     * and place, keeping edits to the songs handed over, and plays on if
      * the speaker was playing and [resume].
      */
     private fun handBack(resume: Boolean = true) {
@@ -1888,21 +1914,35 @@ class PlaybackService : MediaLibraryService() {
         val playing = speaker.playWhenReady
         val current = speaker.currentMediaItem
         val position = speaker.currentPosition
-        val songs = (0 until speaker.mediaItemCount).map(speaker::getMediaItemAt)
+        val returned = speaker.queueForPhone()
+        val at = speaker.currentMediaItemIndex
+        val songs = returned?.items ?: (0 until speaker.mediaItemCount).map(speaker::getMediaItemAt)
         mediaSession?.player = phoneShown ?: local ?: speaker
         phoneShown = null
         speaker.release()
         refreshButtons()
         // Only a song the phone can play itself; one from another of the speaker's services can't.
         if (local == null || current?.localConfiguration == null) return
-        val here = (0 until local.mediaItemCount)
-            .filter { local.getMediaItemAt(it).mediaId == current.mediaId }
-            .minByOrNull { kotlin.math.abs(it - local.currentMediaItemIndex) }
-        if (here != null) {
-            local.seekTo(here, position)
+        val phone = (0 until local.mediaItemCount).map(local::getMediaItemAt)
+        if (returned != null) {
+            // Items count as equal whatever their extras hold: the part of the queue they're in is there.
+            val unchanged = phone == returned.items && phone.indices.all {
+                phone[it].queueTier == returned.items[it].queueTier && phone[it].toSong().queueSource == returned.items[it].toSong().queueSource
+            }
+            if (unchanged) local.seekTo(returned.index, position)
+            else local.setMediaItems(returned.items, returned.index, position)
         } else {
-            val playable = songs.filter { it.localConfiguration != null }
-            local.setMediaItems(playable, playable.indexOf(current).coerceAtLeast(0), position)
+            // Joining an existing speaker should keep a matching local file and its queue.
+            val here = phone.indices.filter { phone[it].mediaId == current.mediaId }
+                .minByOrNull { kotlin.math.abs(it - local.currentMediaItemIndex) }
+            if (here != null) local.seekTo(here, position)
+            else local.setMediaItems(songs.filter { it.localConfiguration != null }, songs.take(at).count { it.localConfiguration != null }, position)
+        }
+        // A second handoff may start after a previously skipped user song.
+        skippedOnSpeaker.removeAll { saved -> (0 until local.mediaItemCount).none { local.getMediaItemAt(it) === saved } }
+        returned?.skipped?.forEach { index ->
+            val item = local.getMediaItemAt(index)
+            if (item.queueTier == QueueTier.USER) skippedOnSpeaker.add(item)
         }
         if (local.playbackState == Player.STATE_IDLE) local.prepare()
         if (resume && playing) local.play()
@@ -2047,6 +2087,7 @@ class PlaybackService : MediaLibraryService() {
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             mediaItem?.let { Downloads.rememberCopy(it.toSong()) }
+            if (mediaItem == null) skippedOnSpeaker.clear() else skippedOnSpeaker.remove(mediaItem)
             publishSongPlaying()
             nowPlayingId = mediaItem?.mediaId
             if (mediaItem?.mediaId != videoModeSongId) videoModeSongId = null
@@ -2098,6 +2139,7 @@ class PlaybackService : MediaLibraryService() {
             // A station reached with next or previous is played as much as one tapped;
             // not one only put back in place when the app starts.
             if (mediaSession?.player?.playWhenReady == true) mediaItem?.mediaId?.takeIf(Radio::isRadio)?.let(Radio::station)?.let(Radio::played)
+            shortStalls.clear()
             finishListen()
             startListen(mediaItem?.toSong(), mediaSession?.player?.isPlaying == true, mediaItem?.let(::analysisUri))
             // Only time starts meant to sound now, not a skip made while paused.
@@ -2107,6 +2149,11 @@ class PlaybackService : MediaLibraryService() {
                 PreloadPlanner.started(it, fromQueue = reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO || reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK)
             }
             healVideoMode()
+        }
+
+        override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
+            if (reason == Player.DISCONTINUITY_REASON_SEEK || reason == Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT) shortStalls.moved()
+            if (reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION) saveBookChapter(oldPosition.mediaItem, oldPosition.positionMs, reachedEnd = true)
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -2126,10 +2173,6 @@ class PlaybackService : MediaLibraryService() {
             } else {
                 pauseListen()
             }
-        }
-
-        override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
-            if (reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION) saveBookChapter(oldPosition.mediaItem, oldPosition.positionMs, reachedEnd = true)
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
@@ -2888,6 +2931,9 @@ class PlaybackService : MediaLibraryService() {
             if (!asked) return
             revertHold = revertHold - id
         }
+        if (id != stalls.first || asked) { stalls = "" to 0; tooSlowFor = null }
+        if (asked) shortStalls.clear()
+        if (id == tooSlowFor) return
         // Video mode is a rendition the user picked: upgrading it away would
         // swap the picture out from under them mid-song. Its audio side
         // already went through the factory's own source choice.
@@ -3086,7 +3132,7 @@ class PlaybackService : MediaLibraryService() {
             val player = mediaSession?.player as? ExoPlayer ?: continue
             val item = player.currentMediaItem ?: continue
             val id = item.mediaId
-            if (id in revertHold) continue
+            if (id in revertHold || id == tooSlowFor) continue
             val now = SystemClock.elapsedRealtime()
             if (id != song) { song = id; tries = 0; lastAt = now - GUARD_GAP_MS }
             if (!player.isPlaying || upgradeJob?.isActive == true || swappingTo != null || swapRamping || crossfade?.blending == true) continue
@@ -3716,7 +3762,7 @@ class PlaybackService : MediaLibraryService() {
      * same way. Its rebuffering after the change happens while the bridge is
      * the one sounding, so no gap or dip reaches the ears.
      *
-     * A loaded stream that cannot align is reused by the plain replacement.
+     * One that stays a little out of step takes over with a small step in the song, never a silence.
      * A failed load moves to the next verified candidate instead of loading the same file twice.
      */
     private suspend fun bridgedSwap(player: ExoPlayer, index: Int, id: String, next: MediaItem, superseded: () -> Boolean): UpgradeBridgeResult {
@@ -3725,6 +3771,18 @@ class PlaybackService : MediaLibraryService() {
         val bridge = make()
         swapRamping = true
         var handedOver = false
+        // While the bridge is what's heard, it pauses and seeks with the player the listener controls.
+        // [moving]: the seeks made here to catch up with it aren't the listener's.
+        var ownMove = false
+        fun moving(act: () -> Unit) { ownMove = true; try { act() } finally { ownMove = false } }
+        val follow = object : Player.Listener {
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) { bridge.playWhenReady = playWhenReady }
+            override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
+                if (ownMove || reason != Player.DISCONTINUITY_REASON_SEEK || newPosition.mediaItem?.mediaId != id) return
+                // Put back on another stream where it stood (see recover): not a move either.
+                if (kotlin.math.abs(newPosition.positionMs - bridge.currentPosition) > BRIDGE_STEP_MAX_MS) bridge.seekTo(newPosition.positionMs)
+            }
+        }
         try {
             if (player.audioSessionId != C.AUDIO_SESSION_ID_UNSET) bridge.setAudioSessionId(player.audioSessionId)
             bridge.playbackParameters = player.playbackParameters
@@ -3760,19 +3818,26 @@ class PlaybackService : MediaLibraryService() {
             // 1. The bridge plays, silent, in step with the song as it is heard now.
             bridge.volume = 0f
             bridge.playWhenReady = true
-            val alignment = lineUp(follower = bridge, leader = player)
+            val alignment = lineUp(follower = bridge, leader = player, sought = false) { bridge.seekTo(it) }
             if (superseded()) return UpgradeBridgeResult.ABORTED
             if (player.currentMediaItemIndex != index || player.currentMediaItem?.mediaId != id ||
                 player.currentMediaItem?.localConfiguration?.uri != original.localConfiguration?.uri || crossfade?.blending == true
             ) return UpgradeBridgeResult.ABORTED
             if (!player.isPlaying) return UpgradeBridgeResult.READY_FOR_REPLACEMENT
             if (alignment == UpgradeAlignment.SEEK) {
-                Log.w(TAG, "Couldn't line the better stream for $id up with the song; trying the plain swap")
-                return UpgradeBridgeResult.READY_FOR_REPLACEMENT
+                // Never the plain swap while the song plays: it is silent until the new stream has loaded
+                // again, for seconds. A small step in the song is taken instead, or the switch is left.
+                val off = bridge.currentPosition - player.currentPosition
+                Log.w(TAG, "The better stream for $id is ${off}ms out of step with the song")
+                if (!bridge.isPlaying || kotlin.math.abs(off) > BRIDGE_STEP_MAX_MS) {
+                    loadFailure = "it couldn't be lined up with the song"
+                    return UpgradeBridgeResult.ABORTED
+                }
             }
             // 2. The sound moves onto it. From here the bridge is what's heard, so it's
             // also where the lyrics and seek bar read the song's position.
             PlaybackRequests.soundingPosition = { bridge.currentPosition }
+            player.addListener(follow)
             if (alignment == UpgradeAlignment.BLEND) crossfadeVolumes(from = player, to = bridge, BRIDGE_FADE_MS)
             else {
                 rampVolume(player, 0f, BRIDGE_CUT_MS)
@@ -3783,18 +3848,23 @@ class PlaybackService : MediaLibraryService() {
             // 3. Silent now, the main player changes streams and catches up with the bridge.
             swappingTo = id
             scope.launch { delay(4_000); if (swappingTo == id) swappingTo = null }
-            player.replaceMediaItem(index, next)
-            applyLoudness()
-            player.seekTo(index, bridge.currentPosition + BRIDGE_SEEK_LEAD_MS)
-            if (!awaitUpgradeReady(player, next)) {
-                restoreFailedUpgrade(player, index, original, next, bridge.currentPosition)
-                return UpgradeBridgeResult.ABORTED
+            moving {
+                player.replaceMediaItem(index, next)
+                applyLoudness()
+                player.seekTo(index, bridge.currentPosition + BRIDGE_SEEK_LEAD_MS)
             }
             // Lined up within a few milliseconds, or the two would be heard as an echo.
-            val aligned = lineUp(follower = player, leader = bridge) == UpgradeAlignment.BLEND
-            if (!awaitUpgradeReady(player, next)) {
-                restoreFailedUpgrade(player, index, original, next, bridge.currentPosition)
-                return UpgradeBridgeResult.ABORTED
+            suspend fun line() = lineUp(follower = player, leader = bridge, sought = true) { at -> moving { player.seekTo(index, at) } } == UpgradeAlignment.BLEND
+            var switched = awaitUpgradeReady(player, next)
+            var aligned = switched && line()
+            // The last seek of the lining up may still be loading.
+            if (switched) switched = awaitUpgradeReady(player, next)
+            if (!switched) {
+                // Back on the stream it had, which has to load again: the bridge plays on until it has.
+                moving { restoreFailedUpgrade(player, index, original, next, bridge.currentPosition) }
+                aligned = awaitSongReady(player, id) && line()
+                awaitSongReady(player, id)
+                if (player.currentMediaItem?.mediaId != id) return UpgradeBridgeResult.ABORTED
             }
 
             // 4. The sound comes back to the main player, now on the better stream: blended
@@ -3809,11 +3879,13 @@ class PlaybackService : MediaLibraryService() {
             PlaybackRequests.soundingPosition = null
             handedOver = false
             updateExternalStats()
+            if (!switched) return UpgradeBridgeResult.ABORTED
             Log.d(TAG, "Swapped $id to ${next.localConfiguration?.uri?.let { streamName(id, it) }} at ${player.currentPosition}ms, bridged")
             return UpgradeBridgeResult.COMPLETED
         } finally {
             PlaybackRequests.soundingPosition = null
             swapRamping = false
+            player.removeListener(follow)
             bridge.release()
             // However it ended, the main player sounds at full level again.
             if (crossfade?.blending != true && player.volume < 1f) player.volume = 1f
@@ -3822,19 +3894,28 @@ class PlaybackService : MediaLibraryService() {
     }
 
     /** Small offsets take a short fade immediately; only a large offset needs another seek. */
-    private suspend fun lineUp(follower: ExoPlayer, leader: ExoPlayer): UpgradeAlignment = boundedUpgradeAlignment {
-        var lead = BRIDGE_SEEK_LEAD_MS
-        repeat(BRIDGE_ALIGN_TRIES) {
-            if (!settledPlaying(follower)) return@boundedUpgradeAlignment UpgradeAlignment.SEEK
-            val drift = follower.currentPosition - leader.currentPosition
-            val alignment = upgradeAlignment(drift)
-            if (alignment != UpgradeAlignment.SEEK) return@boundedUpgradeAlignment alignment
-            lead = (lead - drift).coerceIn(0L, 2_000L)
-            follower.seekTo(leader.currentPosition + lead)
-        }
-        if (settledPlaying(follower)) upgradeAlignment(follower.currentPosition - leader.currentPosition)
-        else UpgradeAlignment.SEEK
+    private suspend fun lineUp(follower: ExoPlayer, leader: ExoPlayer, sought: Boolean, seek: (Long) -> Unit): UpgradeAlignment = boundedUpgradeAlignment {
+        alignFollower(
+            BRIDGE_ALIGN_TRIES, BRIDGE_SEEK_LEAD_MS, sought,
+            // Paused or skipped meanwhile: there's nothing to line up.
+            drift = {
+                if (follower.playWhenReady && settledPlaying(follower) && follower.currentMediaItem?.mediaId == leader.currentMediaItem?.mediaId)
+                    follower.currentPosition - leader.currentPosition
+                else null
+            },
+            seek = { lead -> seek(leader.currentPosition + lead) },
+        )
     }
+
+    /** Waits for [player], still on [id], to have audio ready to play, whichever stream it is on. */
+    private suspend fun awaitSongReady(player: ExoPlayer, id: String): Boolean =
+        kotlinx.coroutines.withTimeoutOrNull(BRIDGE_CATCH_UP_MS) {
+            while (player.currentMediaItem?.mediaId == id && player.playbackState != Player.STATE_ENDED) {
+                if (player.playbackState == Player.STATE_READY) return@withTimeoutOrNull true
+                delay(30)
+            }
+            false
+        } == true
 
     /** Waits for [p] to be playing from a buffer, then a moment more for its position to settle. */
     private suspend fun settledPlaying(p: ExoPlayer): Boolean {
@@ -4623,7 +4704,12 @@ class PlaybackService : MediaLibraryService() {
             }
 
             override fun onCapabilitiesChanged(network: android.net.Network, networkCapabilities: android.net.NetworkCapabilities) {
-                scope.launch(Dispatchers.Main) { updatePreload() }
+                scope.launch(Dispatchers.Main) {
+                    updatePreload()
+                    // Whether there's a connection is remembered for two seconds (see AppSettings.isOnline).
+                    delay(2_100)
+                    car.networkChanged()
+                }
             }
         }
         if (runCatching { manager.registerDefaultNetworkCallback(callback) }.isSuccess) networkCallback = callback
@@ -4809,27 +4895,55 @@ class PlaybackService : MediaLibraryService() {
      */
     private var stallJob: Job? = null
 
+    /** The song whose better stream last stalled, and how many times. */
+    private var stalls: Pair<String, Int> = "" to 0
+
+    /**
+     * The song the connection turned out too slow to play in better quality: it stays on the stream
+     * it fell back to, unless the upgrade is asked for from the menu. Going up again each time, it
+     * stopped, dropped and climbed over and over to its end.
+     */
+    private var tooSlowFor: String? = null
+
+    /** Stops too short for [STALL_FALLBACK_MS], which cut the song in and out for as long as it played. */
+    private val shortStalls = ShortStalls(SHORT_STALLS_HOLD, SHORT_STALLS_WITHIN_MS, SEEK_SETTLE_MS, SystemClock::elapsedRealtime)
+
+    private fun noteStall(mediaId: String, tooOften: Boolean) {
+        stalls = mediaId to (if (stalls.first == mediaId) stalls.second + 1 else 1)
+        if (tooOften || stalls.second >= STALLS_HOLD) {
+            tooSlowFor = mediaId
+            // A search still going would put the song back up. A switch under way ends by itself: it may be what's heard.
+            if (!PlaybackRequests.switchingStream) { upgradeJob?.cancel(); NerdStats.onUpgrade(null) }
+            Log.i(TAG, "The better streams of $mediaId kept stalling; it stays on the one it has")
+        }
+    }
+
     /**
      * A better stream that stops to buffer mid-song and doesn't come back
      * within [STALL_FALLBACK_MS] goes back to the stream the song started on,
      * from where it stopped, the way a failed one does: a hi-res file over a
-     * weak connection shouldn't leave the music standing still.
+     * weak connection shouldn't leave the music standing still. One that keeps
+     * stopping for less goes back too, after [SHORT_STALLS_HOLD] stops.
      */
     private fun watchStall(state: Int) {
         stallJob?.cancel()
-        if (state != Player.STATE_BUFFERING) return
         val player = mediaSession?.player as? ExoPlayer ?: return
-        val item = player.currentMediaItem ?: return
-        val uri = item.localConfiguration?.uri ?: return
-        if (!isUpgradedUri(uri) && externalStreamKeyOf(uri) == null) return
-        // Only mid-song: the start and a seek buffer by design.
-        if (player.currentPosition < STALL_MIN_POSITION_MS) return
+        val item = player.currentMediaItem
+        val uri = item?.localConfiguration?.uri
+        // A song started on its better stream has it behind its start-up address.
+        val better = uri?.let(::selectedUri)?.takeIf { isUpgradedUri(it) || externalStreamKeyOf(it) != null }
         val at = player.currentPosition
+        // Only mid-song: the start and a seek buffer by design.
+        // Nor while another stream is loading beside it, which is what may be starving it.
+        val counts = at >= STALL_MIN_POSITION_MS && !PlaybackRequests.switchingStream
+        val tooOften = shortStalls.state(state, player.playWhenReady, better?.takeIf { counts }?.toString())
+        if (state != Player.STATE_BUFFERING || item == null || better == null || at < STALL_MIN_POSITION_MS) return
+        Log.d(TAG, "Better stream for ${item.mediaId} buffers at ${at}ms")
         stallJob = scope.launch {
-            delay(STALL_FALLBACK_MS)
+            if (!tooOften) delay(STALL_FALLBACK_MS)
             if (player.playbackState != Player.STATE_BUFFERING || !player.playWhenReady) return@launch
             if (player.currentMediaItem?.localConfiguration?.uri != uri || kotlin.math.abs(player.currentPosition - at) > 1_000) return@launch
-            Log.w(TAG, "Better stream for ${item.mediaId} stalled for ${STALL_FALLBACK_MS}ms at ${at}ms; back to the one before it")
+            Log.w(TAG, "Better stream for ${item.mediaId} ${if (tooOften) "kept stopping" else "stalled for ${STALL_FALLBACK_MS}ms"} at ${at}ms; back to the one before it")
             StreamResolver.dropUpgrade(item.mediaId)
             val stalled = selectedUri(uri)
             externalStreamKeyOf(stalled)?.let { ExternalStreams.failed(item.mediaId, it) }
@@ -4841,7 +4955,8 @@ class PlaybackService : MediaLibraryService() {
             player.seekTo(index, at)
             player.prepare()
             PlaybackRequests.report("The better stream kept stopping, so this song went back to the one before it")
-            upgradeAgainSoon(item.mediaId)
+            noteStall(item.mediaId, tooOften)
+            if (item.mediaId != tooSlowFor) upgradeAgainSoon(item.mediaId)
         }
     }
 
@@ -4958,11 +5073,11 @@ class PlaybackService : MediaLibraryService() {
             error.errorCode in setOf(PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED, PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED) &&
             Downloads.playbackEntry(mediaId)?.path == uri.path) {
             // Old versions could mark a bad ranged response as complete. Repair it
-            // and let playback use the network instead of retrying the same file.
-            // An alternate listing must never delete the original download.
-            if (Downloads.entryNow(mediaId)?.path == uri.path) {
-                Downloads.markBroken(mediaId)
-                Downloads.enqueue(this, item.toSong())
+            // and let playback use the network instead of retrying the same file. Under whichever
+            // of its IDs it was played: left as it was, the next try offline would find it again.
+            Downloads.playbackEntry(mediaId)?.song?.let { owner ->
+                Downloads.markBroken(owner.videoId)
+                Downloads.enqueue(this, owner.toSong())
             }
             val index = player.currentMediaItemIndex
             val position = player.currentPosition
@@ -4993,10 +5108,13 @@ class PlaybackService : MediaLibraryService() {
         val dropped = NetworkFailure.of(error) && networkTries.let { (id, n) -> id != mediaId || n < MAX_NETWORK_TRIES }
         if (error.errorCode in IO_ERRORS && (!AppSettings.isOnline() || dropped)) {
             networkTries = mediaId to (if (networkTries.first == mediaId) networkTries.second + 1 else 1)
+            // One connection dropped is mostly just that, and the song is silent by now.
+            var wait = if (networkTries.second == 1 && AppSettings.isOnline()) RECONNECT_FIRST_MS else RECONNECT_MS
             offlineRecovery?.cancel()
             offlineRecovery = scope.launch {
                 while (player.currentMediaItem?.mediaId == mediaId && player.playWhenReady) {
-                    delay(2_000)
+                    delay(wait)
+                    wait = RECONNECT_MS
                     if (AppSettings.isOnline()) {
                         if (player.currentMediaItem?.mediaId == mediaId && player.playWhenReady && player.playerError != null) player.prepare()
                         break
@@ -5251,6 +5369,8 @@ class PlaybackService : MediaLibraryService() {
         const val ACTION_LIKE = "com.opentune.LIKE"
         /** The most songs a widget's start command plays. */
         private const val MAX_SENT_SONGS = 300
+        const val ACTION_REPEAT = "com.opentune.REPEAT"
+        val REPEAT_COMMAND = SessionCommand(ACTION_REPEAT, Bundle.EMPTY)
         const val ACTION_SHUFFLE = "com.opentune.SHUFFLE"
         val LIKE_COMMAND = SessionCommand(ACTION_LIKE, Bundle.EMPTY)
         val SHUFFLE_COMMAND = SessionCommand(ACTION_SHUFFLE, Bundle.EMPTY)
@@ -5271,15 +5391,21 @@ class PlaybackService : MediaLibraryService() {
         const val VIDEO_WARM_BYTES = 2L * 1024 * 1024
         /** ...and counted as not answering after this long. */
         const val PING_LIMIT_MS = 8_000L
-        /** An upgrade is fetched this far past the playing position before it's swapped in. */
-        const val AUDITION_AHEAD_MS = 2_000L
+        /**
+         * An upgrade is fetched this far past the playing position before it's swapped in. With two
+         * seconds, a connection too slow for the FLAC still got it, and the song stopped soon after.
+         */
+        const val AUDITION_AHEAD_MS = 6_000L
         /** It starts loading a little ahead, for the time the loading itself takes. */
         const val AUDITION_LEAD_MS = 1_500L
         const val AUDITION_TIMEOUT_MS = 12_000L
         /** Network and input errors (Media3's 2000s): what a lost connection fails with. */
         val IO_ERRORS = 2000..2999
         /** Errors in a row on one song that read as a dropped connection, while Android says it's online, before they count as the source failing. */
-        const val MAX_NETWORK_TRIES = 3
+        const val MAX_NETWORK_TRIES = 4
+        /** The first try again after a dropped connection comes almost at once; the ones after it wait. */
+        const val RECONNECT_FIRST_MS = 200L
+        const val RECONNECT_MS = 2_000L
         /** Tries at switching to the verified files, this far apart, before giving up for the song. */
         const val SWAP_ROUNDS = 4
         const val SWAP_ROUND_GAP_MS = 3_000L
@@ -5288,8 +5414,10 @@ class PlaybackService : MediaLibraryService() {
         const val BRIDGE_FADE_MS = 160L
         /** Each half of a hand-back without a blend: one player out, then the other in. */
         const val BRIDGE_CUT_MS = 70L
-        /** Bound attempts before using the already buffered stream with a short fade. */
-        const val BRIDGE_ALIGN_TRIES = 2
+        /** Seeks at most to line the silent player up; the first says how long a seek takes here. */
+        const val BRIDGE_ALIGN_TRIES = 4
+        /** A stream further than this from the song's place isn't switched to. */
+        const val BRIDGE_STEP_MAX_MS = 1_500L
         /** A first guess at how long a seek takes to sound, landed ahead by. */
         const val BRIDGE_SEEK_LEAD_MS = 120L
         const val BRIDGE_SETTLE_MS = 120L
@@ -5300,6 +5428,14 @@ class PlaybackService : MediaLibraryService() {
         /** Stuck buffering this long mid-song, a better stream gives way to the regular one. */
         const val STALL_FALLBACK_MS = 6_000L
         const val STALL_MIN_POSITION_MS = 3_000L
+        /** Stalls of its better streams after which a song stays on the regular one. */
+        const val STALLS_HOLD = 2
+        /** Short stops of its better stream after which a song goes back to the regular one. */
+        const val SHORT_STALLS_HOLD = 3
+        /** ...when they come within this long: three in an hour's mix are no trouble. */
+        const val SHORT_STALLS_WITHIN_MS = 5 * 60_000L
+        /** Buffering this soon after playing on from a seek is still the seek's. */
+        const val SEEK_SETTLE_MS = 2_000L
         /** Stuck buffering this long mid-song, a music video's picture steps down a rung. */
         const val VIDEO_STALL_MS = 6_000L
         /** How many times one song's picture may step down after stalls. */
