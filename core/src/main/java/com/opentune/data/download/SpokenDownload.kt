@@ -14,7 +14,7 @@ import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
 
-internal fun spokenDownload(id: String) = Audiobooks.isChapter(id) || PodcastFeeds.isFeedEpisode(id)
+fun spokenDownload(id: String) = Audiobooks.isChapter(id) || PodcastFeeds.isFeedEpisode(id)
 /** Whether [entry] is an audiobook chapter or a feed's episode: kept apart from the songs, or a book would be shuffled in with them. */
 fun isSpoken(entry: DownloadEntry) = spokenDownload(entry.song.videoId)
 
@@ -31,13 +31,19 @@ fun downloadedChapters(entries: Collection<DownloadEntry>): List<DownloadEntry> 
             Audiobooks.orderChapters(book, byId.keys.toList()).mapNotNull(byId::get)
         }
 
-/** Where Play starts in [chapters] (see [downloadedChapters]): the book listened to last, where it was left. */
-fun chapterToPlay(chapters: List<DownloadEntry>): Int {
+/**
+ * Where Play starts in [chapters] (see [downloadedChapters]): the book listened to last, where it
+ * was left, or else one not begun. Null when neither is on the phone: a book has one place kept,
+ * and playing another chapter of it would lose that.
+ */
+fun chapterToPlay(chapters: List<DownloadEntry>): Int? {
     val ids = chapters.map { it.song.videoId }
-    return Audiobooks.progress.value.values.sortedByDescending { it.updatedAt }.firstNotNullOfOrNull { saved ->
-        val book = ids.filter { Audiobooks.bookOf(it) == saved.bookId }
-        saved.resumeIndex(book)?.let { ids.indexOf(book[it]) }
-    } ?: 0
+    val begun = Audiobooks.progress.value.values.filterNot { it.finished }
+    return begun.sortedByDescending { it.updatedAt }.firstNotNullOfOrNull { saved ->
+        // By the whole book, so a chapter that isn't here isn't passed over for a later one.
+        val book = Audiobooks.savedOrder(saved.bookId).ifEmpty { ids.filter { Audiobooks.bookOf(it) == saved.bookId } }
+        saved.resumeIndex(book)?.let { ids.indexOf(book[it]) }?.takeIf { it >= 0 }
+    } ?: ids.indexOfFirst { id -> begun.none { it.bookId == Audiobooks.bookOf(id) } }.takeIf { it >= 0 }
 }
 
 /** Whether a song's menu can download [id]: not a file already here, nor one on the listener's own server. */
@@ -120,15 +126,21 @@ internal object SpokenDownload {
         try {
             part.delete()
             var drops = 0
+            var stuck = 0
             while (true) {
                 val before = part.length()
                 try {
                     transfer()
                     break
+                } catch (e: SmartDownloadDeferred) {
+                    // Off Wi-Fi, say: it waits for that, rather than going on here.
+                    throw e
                 } catch (e: IOException) {
-                    // Only one that was getting somewhere, with a host the rest can be asked of: hours of audio aren't started over.
-                    if (version == null || part.length() <= before || ++drops > MAX_DROPS) throw e
-                    kotlinx.coroutines.delay(DROP_WAIT_MS)
+                    // With a host the rest can be asked of, hours of audio aren't started over for a moment without a connection.
+                    if (version == null || part.length() == 0L || ++drops > MAX_DROPS) throw e
+                    stuck = if (part.length() > before) 0 else stuck + 1
+                    if (stuck > MAX_STUCK) throw e
+                    kotlinx.coroutines.delay(DROP_WAIT_MS * (1 + 2 * stuck))
                 }
             }
             // Named by what it is: hosts send all kinds of types, and casting goes by the name.
@@ -142,6 +154,8 @@ internal object SpokenDownload {
     }
 
     private const val MAX_DROPS = 10
+    /** Tries in a row that brought nothing: some half a minute without a connection. */
+    private const val MAX_STUCK = 4
     private const val DROP_WAIT_MS = 2_000L
 
     private val PAGES = setOf("text/html", "application/xhtml+xml")

@@ -197,12 +197,35 @@ class SpokenDownloadTest {
         } finally { dir.deleteRecursively() }
     }
 
+    @Test fun waitingForWifiIsNotADroppedConnection() = runBlocking {
+        var asked = 0
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            asked++
+            okhttp3.Response.Builder().request(chain.request()).protocol(okhttp3.Protocol.HTTP_1_1).message("OK").code(200).header("ETag", "\"v1\"")
+                .body(object : okhttp3.ResponseBody() {
+                    override fun contentType() = null
+                    override fun contentLength() = 100L
+                    override fun source() = okio.Buffer().write(ByteArray(100))
+                }).build()
+        }.build()
+        val dir = File(context.cacheDir, "spoken-wait").apply { mkdirs() }
+        try {
+            val stopped = runCatching { SpokenDownload.fetch("book:wait/1.mp3", dir, client) { throw SmartDownloadDeferred() } }.exceptionOrNull()
+            assertTrue(stopped is SmartDownloadDeferred)
+            assertEquals(1, asked)
+        } finally { dir.deleteRecursively() }
+    }
+
     @Test fun playInDownloadsGoesOnWithTheBookWhereItWasLeft() {
         com.opentune.data.audiobooks.Audiobooks.init(context)
         fun entry(id: String) = DownloadEntry(com.opentune.data.library.SongRef(id, id, "Reader"), state = DownloadState.DONE)
         val chapters = listOf("book:p/1.mp3", "book:p/2.mp3", "book:q/1.mp3", "book:q/2.mp3").map(::entry)
         com.opentune.data.audiobooks.Audiobooks.save("book:q/2.mp3", 60_000L, "Q", "Reader")
         assertEquals(3, chapterToPlay(chapters))
-        assertEquals("not on the phone", 0, chapterToPlay(chapters.take(2)))
+        assertEquals("another not begun", 0, chapterToPlay(chapters.take(2)))
+        // The chapter it's at isn't here: nothing that would lose the place.
+        assertNull(chapterToPlay(listOf(entry("book:q/1.mp3"))))
+        com.opentune.data.audiobooks.Audiobooks.save("book:p/1.mp3", 1_000L, "P", "Reader")
+        assertEquals(0, chapterToPlay(chapters))
     }
 }

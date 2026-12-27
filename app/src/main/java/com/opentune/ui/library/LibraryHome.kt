@@ -1668,9 +1668,13 @@ fun DownloadsScreen(contentPadding: PaddingValues, actions: SongActions, onBack:
                     }
                     if (group != null || spoken != null) item {
                         val books = tab == DownloadsTab.CHAPTERS && group == null
-                        PlayButtons(
-                            // A book goes on where it was left: started again, its place would be lost.
-                            onPlay = { actions.playAll(ready, if (books) com.opentune.data.download.chapterToPlay(chapters.filter { it.state == DownloadState.DONE }) else 0, false, queueName) },
+                        val progress by com.opentune.data.audiobooks.Audiobooks.progress.collectAsState()
+                        // A book goes on where it was left: started again, its place would be lost.
+                        val from = remember(chapters, progress, books) {
+                            if (books) com.opentune.data.download.chapterToPlay(chapters.filter { it.state == DownloadState.DONE }) else 0
+                        }
+                        if (from != null) PlayButtons(
+                            onPlay = { actions.playAll(ready, from, false, queueName) },
                             onShuffle = if (books) null else ({ actions.playAll(ready, 0, true, queueName) }),
                             showPause = actions.queueSource == queueName && actions.currentVideoId != null && actions.isSounding,
                             onToggle = if (actions.queueSource == queueName && actions.currentVideoId != null) actions.togglePlayPause else null,

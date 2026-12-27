@@ -291,7 +291,7 @@ fun SongMenuSheet(
                     close()
                 }
             }
-            if ((download?.state == DownloadState.DONE && !com.opentune.data.download.isSpoken(download)) || (local && Ringtones.canUse(song))) {
+            if (!com.opentune.data.download.spokenDownload(song.videoId) && (download?.state == DownloadState.DONE || (local && Ringtones.canUse(song)))) {
                 MenuRow(ImageVector.vectorResource(AppIcons.NotificationsActive), "Set as ringtone") { ringtone = true }
             }
             if (actions != null) MenuRow(ImageVector.vectorResource(AppIcons.ThumbDownOffAlt), "Not for me (dislike)") { close(); actions.dislike(song) }
