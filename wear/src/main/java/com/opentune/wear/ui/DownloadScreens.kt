@@ -50,9 +50,8 @@ object DownloadText {
 /** "Download" for [song], or what its download is doing; tapping again stops or removes it. */
 @Composable
 fun DownloadPlace(song: Song) {
-    val entries by Downloads.entries.collectAsState()
+    val entry by remember(song) { Downloads.entry(song) }.collectAsState(Downloads.copyOf(song))
     val wifi by WatchWifi.network.collectAsState()
-    val entry = entries[song.videoId]
     val label = when (entry?.state) {
         DownloadState.DONE -> "Remove from watch"
         DownloadState.QUEUED, DownloadState.DOWNLOADING -> "Stop download"
@@ -65,7 +64,7 @@ fun DownloadPlace(song: Song) {
     }
     Place(label, icon, secondary = DownloadText.of(entry, wifi != null)) {
         when (entry?.state) {
-            DownloadState.DONE, DownloadState.QUEUED, DownloadState.DOWNLOADING -> WatchDownloads.remove(song.videoId)
+            DownloadState.DONE, DownloadState.QUEUED, DownloadState.DOWNLOADING -> WatchDownloads.remove(entry?.song?.videoId ?: song.videoId)
             else -> WatchDownloads.download(song)
         }
     }
@@ -77,7 +76,9 @@ fun Downloaded(onPlay: (List<Song>, Int) -> Unit) {
     val entries by Downloads.entries.collectAsState()
     val wifi by WatchWifi.network.collectAsState()
     val summary = remember(entries) { WatchDownloads.summary(entries) }
-    val songs = remember(summary) { summary.done.map { it.song.toSong() } }
+    val hideExplicit = com.opentune.data.settings.AppSettings.library.collectAsState().value.hideExplicit
+    val done = remember(summary, hideExplicit) { summary.done.filterNot { hideExplicit && it.song.explicit == true } }
+    val songs = remember(done) { done.map { it.song.toSong() } }
     val list = rememberScalingLazyListState()
     ScreenScaffold(scrollState = list) { padding ->
         ScalingLazyColumn(state = list, contentPadding = padding, modifier = Modifier.fillMaxSize()) {
@@ -94,7 +95,7 @@ fun Downloaded(onPlay: (List<Song>, Int) -> Unit) {
             }
             summary.failed.forEach { e -> item { EntryRow(e, wifi != null) { WatchDownloads.download(e.song.toSong()) } } }
             songs.forEachIndexed { i, s ->
-                item { EntryRow(summary.done[i], wifi != null, onLongClick = { WatchDownloads.remove(s.videoId) }) { onPlay(songs, i) } }
+                item { EntryRow(done[i], wifi != null, onLongClick = { WatchDownloads.remove(s.videoId) }) { onPlay(songs, i) } }
             }
             if (songs.isNotEmpty()) {
                 item { Message("Hold a song to remove it.") }
@@ -129,9 +130,9 @@ private fun EntryRow(entry: DownloadEntry, wifi: Boolean, onLongClick: (() -> Un
 
 /** A small mark by a song that's on the watch, or on its way. */
 @Composable
-fun DownloadMark(videoId: String) {
-    val entries by Downloads.entries.collectAsState()
-    val icon = when (entries[videoId]?.state) {
+fun DownloadMark(song: Song) {
+    val entry by remember(song) { Downloads.entry(song) }.collectAsState(Downloads.copyOf(song))
+    val icon = when (entry?.state) {
         DownloadState.DONE -> AppIcons.DownloadDone
         DownloadState.QUEUED, DownloadState.DOWNLOADING -> AppIcons.Downloading
         DownloadState.FAILED -> AppIcons.ErrorOutline
@@ -144,7 +145,7 @@ fun DownloadMark(videoId: String) {
 @Composable
 fun ArtistWithMark(song: Song) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        DownloadMark(song.videoId)
+        DownloadMark(song)
         Text(song.artist, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }

@@ -11,6 +11,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaConstants
 import androidx.media3.session.MediaSession
 import androidx.test.core.app.ApplicationProvider
+import com.opentune.data.MusicRepository
 import com.opentune.data.audiobooks.Audiobooks
 import com.opentune.data.download.DownloadEntry
 import com.opentune.data.download.DownloadState
@@ -31,7 +32,10 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.ResponseBody.Companion.asResponseBody
 import okhttp3.ResponseBody.Companion.toResponseBody
+import okio.buffer
+import okio.source
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -737,7 +741,14 @@ class CarLibraryTest {
     }
 
     @Test
-    fun phoneRestartPreservesHiddenQueueWhileCarResumeSkipsIt() = runBlocking {
+    fun aListWithoutItsExplicitSongsStartsAtTheSongPicked() {
+        val list = listOf(songs[0].copy(isExplicit = true), songs[1], songs[2])
+        assertEquals(listOf(songs[1], songs[2]) to 1, withoutExplicit(list, 2))
+        assertEquals(listOf(songs[1], songs[2]) to 0, withoutExplicit(list, 0))
+    }
+
+    @Test
+    fun explicitSongsLeaveTheQueueHoweverTheyCameIn() = runBlocking {
         val previous = AppSettings.library.value.hideExplicit
         QueueStore.init(context)
         val hidden = songs.last().copy(isExplicit = true)
@@ -749,20 +760,25 @@ class CarLibraryTest {
             try {
                 val controller = MediaSession.ControllerInfo.createTestOnlyControllerInfo("car", 0, 0, 0, 0, true, Bundle.EMPTY, true)
                 val player = service.get().onGetSession(controller)!!.player
-                assertEquals(2, player.mediaItemCount)
-                assertEquals(hidden.videoId, player.currentMediaItem?.mediaId)
-                val tile = MediaItem.Builder().setMediaId(CarLibrary.RESUME_QUEUE).build()
-                val result = car.resolve(listOf(tile), 0, 0L, currentItem = player.currentMediaItem)
-                assertEquals(songs[1].videoId, result.mediaItems.single().mediaId)
-                assertEquals(0L, result.startPositionMs)
+                fun queue(): List<String> {
+                    org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                    return (0 until player.mediaItemCount).map { player.getMediaItemAt(it).mediaId }
+                }
+                // The queue from last time, then songs added, then a queue made while they were allowed.
+                assertEquals(listOf(songs[1].videoId), queue())
+                assertEquals(0L, player.currentPosition)
+                player.addMediaItems(0, listOf(hidden.toMediaItem(), songs[0].toMediaItem()))
+                assertEquals(listOf(songs[0].videoId, songs[1].videoId), queue())
+                AppSettings.updateLibrary { it.copy(hideExplicit = false) }
+                player.addMediaItem(1, hidden.toMediaItem())
+                assertEquals(3, queue().size)
+                AppSettings.updateLibrary { it.copy(hideExplicit = true) }
+                assertEquals(listOf(songs[0].videoId, songs[1].videoId), queue())
             } finally {
                 service.destroy()
             }
             val kept = requireNotNull(QueueStore.load())
-            assertEquals(saved.songs.map { it.videoId }, kept.songs.map { it.videoId })
-            assertEquals(true, kept.songs.first().explicit)
-            assertEquals(saved.index, kept.index)
-            assertEquals(saved.positionMs, kept.positionMs)
+            assertEquals(listOf(songs[0].videoId, songs[1].videoId), kept.songs.map { it.videoId })
         } finally {
             QueueStore.clear()
             AppSettings.updateLibrary { it.copy(hideExplicit = previous) }
@@ -1396,6 +1412,8 @@ class CarLibraryTest {
         try {
             assertNull(cache("<html>error</html>".toByteArray(), "image/jpeg"))
             assertNull(cache(cover.copyOf(16), "image/png"))
+            // Cut short with no length said: the decoder may still make a picture of it.
+            assertNull(cover.copyOf(cover.size - 6).inputStream().source().buffer().asResponseBody("image/png".toMediaType(), -1L).use { ArtworkProvider.cacheImage(it, file, sure = false) })
             assertNull(cache(cover, "text/plain"))
             assertTrue(!file.exists())
             assertEquals(file, cache(cover, "application/octet-stream"))
@@ -1403,6 +1421,44 @@ class CarLibraryTest {
             assertEquals(file, cache(cover, "image/png"))
         } finally {
             file.delete()
+        }
+    }
+
+    @Test
+    fun aPictureCutOffIsKnownByItsFormat() {
+        val file = File(context.cacheDir, "cut")
+        fun whole(vararg bytes: Int) = file.apply { writeBytes(ByteArray(bytes.size) { bytes[it].toByte() }) }.let(ArtworkProvider::hasEnd)
+        assertTrue(whole(0xFF, 0xD8, 1, 2, 0xFF, 0xD9, 0, 0))
+        assertFalse(whole(0xFF, 0xD8, 1, 2, 3))
+        assertTrue(whole('G'.code, 'I'.code, 'F'.code, 1, 0x3B, 0))
+        assertFalse(whole('G'.code, 'I'.code, 'F'.code, 1))
+        assertTrue(whole('R'.code, 'I'.code, 'F'.code, 'F'.code, 2, 0, 0, 0, 1, 2))
+        assertFalse(whole('R'.code, 'I'.code, 'F'.code, 'F'.code, 9, 0, 0, 0, 1, 2))
+        file.delete()
+    }
+
+    // The phone's saved Home and later shelves don't say whose they are.
+    @Test
+    fun anotherAccountsShelvesAreNotShownAfterSwitching() = runBlocking {
+        val more = MusicRepository::class.java.getDeclaredField("_homeMore").apply { isAccessible = true }
+            .get(MusicRepository) as kotlinx.coroutines.flow.MutableStateFlow<List<com.opentune.data.model.HomeShelf>>
+        fun shelf(title: String) = com.opentune.data.model.HomeShelf(title, listOf(ShelfItem("Song", "Artist", null, "video$title", null)))
+        val library = CarLibrary(context) { null }.apply { online = { true }; loadHome = { emptyList() } }
+        var signedIn: String? = null
+        library.account = { signedIn }
+        suspend fun groups() = library.children(CarLibrary.HOME, null).mapNotNull { it.mediaMetadata.extras?.getString(MediaConstants.EXTRAS_KEY_CONTENT_STYLE_GROUP_TITLE) }
+        try {
+            more.value = listOf(shelf("Theirs"))
+            assertTrue("Theirs" in groups())
+            // The account store opening isn't a switch.
+            signedIn = "a"
+            assertTrue("Theirs" in groups())
+            signedIn = "b"
+            assertFalse("Theirs" in groups())
+            more.value = listOf(shelf("Mine"))
+            assertTrue("Mine" in groups())
+        } finally {
+            more.value = emptyList()
         }
     }
 
@@ -1424,6 +1480,10 @@ class CarLibraryTest {
         assertTrue(ArtworkProvider.isImageHeader(bytes(0xFF, 0xD8, 0xFF, 0xE0)))
         assertTrue(ArtworkProvider.isImageHeader(bytes(0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A)))
         assertTrue(ArtworkProvider.isImageHeader("RIFF\u0000\u0000\u0000\u0000WEBP".toByteArray()))
+        assertTrue(ArtworkProvider.isImageHeader("\u0000\u0000\u0000 ftypavif".toByteArray()))
+        assertTrue(ArtworkProvider.isImageHeader("\u0000\u0000\u0000 ftypheic".toByteArray()))
+        assertTrue(ArtworkProvider.isImageHeader("BM\u0000\u0000".toByteArray()))
+        assertTrue(!ArtworkProvider.isImageHeader("\u0000\u0000\u0000 ftypmp42".toByteArray()))
         assertTrue(!ArtworkProvider.isImageHeader("<html><body>".toByteArray()))
         assertTrue(!ArtworkProvider.isImageHeader("RIFF\u0000\u0000\u0000\u0000WAVE".toByteArray()))
         assertTrue(!ArtworkProvider.isImageHeader(ByteArray(0)))

@@ -6,6 +6,7 @@ import android.database.Cursor
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.ParcelFileDescriptor
+import android.os.SystemClock
 import com.opentune.data.DebugLog as Log
 import com.opentune.data.Http
 import com.opentune.data.download.Downloads
@@ -68,11 +69,21 @@ class ArtworkProvider : ContentProvider() {
         // YouTube's and Apple's image hosts, your own music server's covers, and any
         // cover the car library itself handed out (a podcast feed's art can be anywhere).
         if (ALLOWED_HOSTS.none { host == it || host.endsWith(".$it") } && host != Subsonic.host() && !CarArtwork.wasIssued(url)) return null
+        // A cover that isn't one would be fetched whole again each time the car draws its row.
+        failed[url]?.let { if (SystemClock.elapsedRealtime() - it < RETRY_MS) return null }
         return runCatching {
             client.newCall(Request.Builder().url(url).build()).execute().use { response ->
-                val body = response.body
-                if (!response.isSuccessful) return null
-                cacheImage(body, file)
+                // Only an HTTP/1 answer with neither a length nor chunks can be cut off without a word.
+                val sure = response.networkResponse?.let {
+                    it.protocol >= okhttp3.Protocol.HTTP_2 || it.header("Content-Length") != null || it.header("Transfer-Encoding") != null
+                } != false
+                val cover = if (response.isSuccessful) cacheImage(response.body, file, sure) else null
+                // Not there, or not a picture: a server busy or a download cut off may do better next time.
+                if (cover == null && (response.code == 404 || response.code == 410 || (response.isSuccessful && sure))) {
+                    if (failed.size > 1_000) failed.clear()
+                    failed[url] = SystemClock.elapsedRealtime()
+                }
+                cover
             }
         }.onFailure { Log.w(TAG, "artwork fetch failed", it) }.getOrNull()
     }
@@ -91,6 +102,9 @@ class ArtworkProvider : ContentProvider() {
         return decodable(file).also { keptVerdicts[file.path] = stamp to it }
     }
 
+    /** Covers their servers don't have, or answered with something else for, and when. */
+    private val failed = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
     private val keptVerdicts = java.util.concurrent.ConcurrentHashMap<String, Pair<Pair<Long, Long>, Boolean>>()
 
     private fun sha1(text: String): String =
@@ -105,6 +119,7 @@ class ArtworkProvider : ContentProvider() {
         private const val TAG = "ArtworkProvider"
         /** No cover is near this; anything bigger isn't one. */
         const val MAX_BYTES = 5L * 1024 * 1024
+        private const val RETRY_MS = 10 * 60_000L
 
         /**
          * The app's client, but one that won't follow a redirect between https and http, so a
@@ -112,15 +127,15 @@ class ArtworkProvider : ContentProvider() {
          */
         private val client by lazy { Http.client.newBuilder().followSslRedirects(false).build() }
 
-        /** Only publish a complete, decodable cover. Concurrent requests get separate files. */
-        fun cacheImage(body: okhttp3.ResponseBody, file: File): File? {
+        /** Only publish a complete, decodable cover. Concurrent requests get separate files. [sure]: a [body] cut off would have failed. */
+        fun cacheImage(body: okhttp3.ResponseBody, file: File, sure: Boolean = true): File? {
             val type = body.contentType()
             if (type != null && type.type != "image" && "${type.type}/${type.subtype}" !in GENERIC_TYPES) return null
             if (body.contentLength() > MAX_BYTES) return null
             val tmp = File.createTempFile(file.name, ".tmp", file.parentFile)
             return try {
                 val whole = tmp.outputStream().use { copyCapped(body.byteStream(), it, MAX_BYTES) }
-                if (whole && decodable(tmp) && tmp.renameTo(file)) file else null
+                if (whole && (sure || hasEnd(tmp)) && decodable(tmp) && tmp.renameTo(file)) file else null
             } finally {
                 tmp.delete()
             }
@@ -150,6 +165,24 @@ class ArtworkProvider : ContentProvider() {
             return true
         }
 
+        /** Whether [file] is all there, by its format's end mark or the length it gives: cut off, it would still decode in part. */
+        internal fun hasEnd(file: File): Boolean = java.io.RandomAccessFile(file, "r").use { f ->
+            val head = ByteArray(minOf(f.length(), 8L).toInt()).also(f::readFully)
+            fun length(at: Int) = (0..3).sumOf { (head.getOrElse(at + it) { 0 }.toLong() and 0xFF) shl (8 * it) }
+            val tail = ByteArray(minOf(f.length(), 1024L).toInt())
+            f.seek(f.length() - tail.size)
+            f.readFully(tail)
+            fun ends(vararg mark: Int) = (0..tail.size - mark.size).any { i -> mark.indices.all { tail[i + it] == mark[it].toByte() } }
+            when (head.firstOrNull()?.let { it.toInt() and 0xFF }) {
+                0xFF -> ends(0xFF, 0xD9)
+                0x89 -> ends('I'.code, 'E'.code, 'N'.code, 'D'.code)
+                'G'.code -> tail.last { it != 0.toByte() } == 0x3B.toByte()
+                'R'.code -> f.length() >= length(4) + 8
+                'B'.code -> f.length() >= length(2)
+                else -> true
+            }
+        }
+
         /** Copies [input] to [output], giving up (false) once it passes [max] bytes. */
         fun copyCapped(input: java.io.InputStream, output: java.io.OutputStream, max: Long): Boolean {
             val buffer = ByteArray(8192)
@@ -163,15 +196,19 @@ class ArtworkProvider : ContentProvider() {
             }
         }
 
+        /** AVIF and HEIF pictures, among the formats that start as an MP4 does. */
+        private val STILL_BRANDS = setOf("avif", "avis", "heic", "heix", "heim", "heis", "mif1", "msf1")
         private val GENERIC_TYPES = setOf("application/octet-stream", "binary/octet-stream")
 
-        /** Whether [head] starts as a JPEG, PNG, GIF or WebP file does. */
+        /** Whether [head] starts as a JPEG, PNG, GIF, WebP, BMP, AVIF or HEIF file does. Whether this phone reads it is for the decoder to say. */
         fun isImageHeader(head: ByteArray): Boolean {
             fun at(i: Int, vararg bytes: Int) = head.size >= i + bytes.size && bytes.indices.all { head[i + it] == bytes[it].toByte() }
             return at(0, 0xFF, 0xD8, 0xFF) ||
                 at(0, 0x89, 'P'.code, 'N'.code, 'G'.code) ||
                 at(0, 'G'.code, 'I'.code, 'F'.code, '8'.code) ||
-                (at(0, 'R'.code, 'I'.code, 'F'.code, 'F'.code) && at(8, 'W'.code, 'E'.code, 'B'.code, 'P'.code))
+                (at(0, 'R'.code, 'I'.code, 'F'.code, 'F'.code) && at(8, 'W'.code, 'E'.code, 'B'.code, 'P'.code)) ||
+                at(0, 'B'.code, 'M'.code) ||
+                (at(4, 'f'.code, 't'.code, 'y'.code, 'p'.code) && String(head, 8, minOf(4, head.size - 8), Charsets.ISO_8859_1) in STILL_BRANDS)
         }
 
         // mzstatic.com: Apple's podcast directory, where followed feed shows' covers come from.
