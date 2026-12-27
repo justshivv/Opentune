@@ -13,7 +13,9 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -764,6 +766,7 @@ object StreamResolver {
         refusalsByClient.clear()
         preferred = null
         upgrades.clear()
+        late.newSession()
         InnerTubeXResolver.onSessionChanged()
     }
 
@@ -845,12 +848,25 @@ object StreamResolver {
 
     private var switchedAt = 0L
 
+    /** InnerTubeX still at work on a song the other engine has served by now. */
+    private val late = LateAttempt { lead(Engine.OWN) }
+
     private fun onEngineWorked(e: Engine, videoId: String) {
+        if (e == Engine.INNERTUBEX) late.inTime() else late.gaveUp()
+        lead(e)
+        served(e, videoId)
+    }
+
+    /** The next track starts on [e]. */
+    private fun lead(e: Engine) {
         if (engine != e) {
             TrackLog.d(TAG, "switching to ${e.label}")
             switchedAt = SystemClock.elapsedRealtime()
         }
         engine = e
+    }
+
+    private fun served(e: Engine, videoId: String) {
         sourceEngines[videoId] = e.label
         NerdStats.onEngine(e.label)
     }
@@ -904,10 +920,27 @@ object StreamResolver {
             }
             // Auto switch: whichever engine served the last track goes first,
             // the other is the fallback, and NewPipe's extraction is the last resort.
-            val first = if (engine == Engine.INNERTUBEX) itx else own
-            val second = if (engine == Engine.INNERTUBEX) own else itx
-            first()?.also { onEngineWorked(if (first === itx) Engine.INNERTUBEX else Engine.OWN, videoId) }
-                ?: second()?.also { onEngineWorked(if (second === itx) Engine.INNERTUBEX else Engine.OWN, videoId) }
+            // A first engine with no stream after [ENGINE_HEDGE_MS] gets the other asked
+            // beside it, rather than only once it has given up. Whichever serves the track
+            // leads the next ones, but InnerTubeX that was only slow keeps its lead.
+            val firstEngine = engine
+            val secondEngine = if (firstEngine == Engine.INNERTUBEX) Engine.OWN else Engine.INNERTUBEX
+            fun ask(e: Engine) = if (e == Engine.INNERTUBEX) itx else own
+            val session = late.session
+            EngineRace.run(
+                resolverScope, TrackLog.about(videoId), ENGINE_HEDGE_MS, ask(firstEngine), ask(secondEngine),
+                started = { TrackLog.d(TAG, "${firstEngine.label} has no stream for $videoId after ${ENGINE_HEDGE_MS}ms; asking ${secondEngine.label} beside it") },
+            )?.let { won ->
+                val slow = won.late
+                if (slow != null && firstEngine == Engine.INNERTUBEX) {
+                    served(secondEngine, videoId)
+                    late.letFinish(slow, session)
+                } else {
+                    slow?.cancel()
+                    onEngineWorked(if (won.first) firstEngine else secondEngine, videoId)
+                }
+                won.value
+            }
                 ?: run {
                     TrackLog.w(TAG, "every player client and InnerTubeX failed for $videoId; falling back to extraction")
                     timed("$videoId newPipeStream") { newPipeStream(videoId, ::pickForQuality) }
@@ -1336,6 +1369,8 @@ object StreamResolver {
                         }
                     }
                 }
+                // Stopped because the other engine answered (see [EngineRace]), nothing unlocks: that's no refusal.
+                currentCoroutineContext().ensureActive()
                 val picked = format
                 val playable = url
                 if (picked == null || playable == null) {
@@ -2703,6 +2738,14 @@ object StreamResolver {
 
     /** A cold InnerTubeX start (player solve plus BotGuard) runs to several seconds. */
     private const val INNERTUBEX_TIMEOUT_MS = 15_000L
+
+    /**
+     * How long the first engine is asked alone before the other is asked beside it. A warm start
+     * answers well within it, so asks one engine; a cold one past it has both asked, and plays
+     * whichever answers first. A hung first engine used to be waited out in full (InnerTubeX's
+     * [INNERTUBEX_TIMEOUT_MS] for an attempt) before the other was asked at all.
+     */
+    private const val ENGINE_HEDGE_MS = 6_000L
 
     /** Long enough for a freshly minted visitor id to be worth anything, short enough not to be felt. */
     private const val DOWNLOAD_RETRY_MS = 500L
