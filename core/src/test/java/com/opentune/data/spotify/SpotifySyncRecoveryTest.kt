@@ -50,4 +50,37 @@ class SpotifySyncRecoveryTest {
         }.exceptionOrNull() is kotlinx.coroutines.CancellationException)
         assertEquals(1, calls)
     }
+
+    @Test fun aSongNotFoundIsNotSearchedForAgainForAWeek() = runBlocking {
+        val asked = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val before = SpotifySync.search
+        var fails = false
+        SpotifySync.search = { track ->
+            asked += track.title
+            if (fails) throw IOException("refused")
+            if (track.title.startsWith("Known")) com.opentune.data.model.Song("yt-${track.title}", track.title, "Artist", null) else null
+        }
+        fun items(vararg titles: String) = titles.map { SpotifyLibrary.Item("spotify:track:miss-$it", Spotify.Track(it, listOf("Artist"), null, 1_000)) }
+        try {
+            // None found at all may be YouTube Music not answering: asked again.
+            assertTrue(SpotifySync.matchAll(items("Alone")).isEmpty())
+            SpotifySync.matchAll(items("Alone"))
+            assertEquals(listOf("Alone", "Alone"), asked)
+            // A search that fails is no answer either.
+            asked.clear(); fails = true
+            SpotifySync.matchAll(items("Known", "Missing"))
+            fails = false
+            assertEquals(listOf("yt-Known"), SpotifySync.matchAll(items("Known", "Missing")).map { it.videoId })
+            assertEquals(4, asked.size)
+            // Answered: neither is searched for again, and a song new to the list is.
+            asked.clear()
+            assertEquals(listOf("yt-Known", "yt-Known 2"), SpotifySync.matchAll(items("Known", "Missing", "Known 2")).map { it.videoId })
+            assertEquals(listOf("Known 2"), asked)
+        } finally { SpotifySync.search = before }
+        val week = 7 * 24 * 60 * 60_000L
+        assertTrue(spotifyMissStands(1_000, 1_000 + week - 1))
+        assertFalse(spotifyMissStands(1_000, 1_000 + week))
+        assertFalse("the clock moved back", spotifyMissStands(1_000, 0))
+        assertFalse(spotifyMissStands(null, 0))
+    }
 }

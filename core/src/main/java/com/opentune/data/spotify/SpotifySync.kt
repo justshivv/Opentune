@@ -4,6 +4,7 @@ import android.content.Context
 import com.opentune.data.DebugLog as Log
 import com.opentune.data.library.LibraryStore
 import com.opentune.data.library.SongRef
+import com.opentune.data.model.Song
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
@@ -116,7 +117,8 @@ object SpotifySync {
     }
 
     @Serializable
-    private data class Saved(val lastSynced: Long = 0, val found: Map<String, SongRef> = emptyMap(), val mixes: List<Mix> = emptyList(), val creditsReset: Boolean = false, val lastAttempt: Long = 0)
+    private data class Saved(val lastSynced: Long = 0, val found: Map<String, SongRef> = emptyMap(), val mixes: List<Mix> = emptyList(), val creditsReset: Boolean = false, val lastAttempt: Long = 0,
+        val missed: Map<String, Long> = emptyMap())
 
     /** The fewest songs found for a mix to be worth showing. */
     private const val MIX_MIN = 6
@@ -160,6 +162,8 @@ object SpotifySync {
     private var file: File? = null
     /** YouTube Music's song for each Spotify song id found so far. */
     private val found = ConcurrentHashMap<String, SongRef>()
+    /** When each Spotify song id was last searched for with nothing close enough found (see [spotifyMissStands]). */
+    private val missed = ConcurrentHashMap<String, Long>()
     /** Matches saved before credits were kept whole: used only when a song's new search fails. */
     private val earlier = ConcurrentHashMap<String, SongRef>()
     /** Reading the saved state; a sync waits for it. */
@@ -182,6 +186,8 @@ object SpotifySync {
                 // again, so their credits come back whole; they are kept aside
                 // for a song whose new search fails, which keeps its old match.
                 if (saved.creditsReset) found.putAll(saved.found) else earlier.putAll(saved.found)
+                val now = System.currentTimeMillis()
+                missed.putAll(saved.missed.filterValues { spotifyMissStands(it, now) })
                 _mixes.value = saved.mixes
                 _status.update { it.copy(lastSynced = saved.lastSynced, lastAttempt = saved.lastAttempt) }
             }
@@ -541,14 +547,19 @@ object SpotifySync {
         save(gen, _status.value.lastSynced)
     }
 
-    /** Each song found on YouTube Music, in order; ones not found are left out. */
-    private suspend fun matchAll(items: List<SpotifyLibrary.Item>): List<SongRef> = coroutineScope {
+    /** A song's search, replaced in tests. */
+    internal var search: suspend (Spotify.Track) -> Song? = { PlaylistImport.match(it) }
+
+    /** Each song found on YouTube Music, in order; ones not found are left out, and not searched for again for a while. */
+    internal suspend fun matchAll(items: List<SpotifyLibrary.Item>): List<SongRef> = coroutineScope {
         val gate = Semaphore(PARALLEL)
-        items.map { item ->
+        val now = System.currentTimeMillis()
+        val misses = ConcurrentHashMap<String, Long>()
+        val refs = items.map { item ->
             async {
-                val ref = found[item.uri] ?: gate.withPermit {
+                val ref = found[item.uri] ?: if (spotifyMissStands(missed[item.uri], now)) null else gate.withPermit {
                     val matched = try {
-                        PlaylistImport.match(item.track)
+                        search(item.track).also { if (it == null) misses[item.uri] = now }
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
@@ -563,15 +574,27 @@ object SpotifySync {
                 ref?.copy(addedAt = item.addedAt)
             }
         }.awaitAll().filterNotNull()
+        // With none found at all, it's more likely YouTube Music that isn't answering.
+        if (refs.isNotEmpty()) missed.putAll(misses)
+        refs
     }
 
     private fun save(gen: Long, lastSynced: Long) {
         if (!isCurrent(gen)) return
         val f = file ?: return
-        runCatching { f.writeText(json.encodeToString(Saved.serializer(), Saved(lastSynced, HashMap(found), _mixes.value, creditsReset, _status.value.lastAttempt))) }
+        runCatching { f.writeText(json.encodeToString(Saved.serializer(), Saved(lastSynced, HashMap(found), _mixes.value, creditsReset, _status.value.lastAttempt, HashMap(missed)))) }
             .onFailure { Log.w(TAG, "couldn't save", it) }
     }
 }
+
+private const val MISS_MS = 7 * 24 * 60 * 60_000L
+
+/**
+ * Whether a song not found at [at] is still taken as not on YouTube Music: for a week, after
+ * which it's searched for again. A playlist that had changed used to search for all its missing
+ * songs each time, hundreds of them in a long one.
+ */
+internal fun spotifyMissStands(at: Long?, now: Long): Boolean = at != null && now - at in 0 until MISS_MS
 
 /**
  * Whether an automatic look is due: the last completed sync is at least
