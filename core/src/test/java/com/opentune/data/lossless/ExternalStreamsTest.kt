@@ -148,7 +148,7 @@ class ExternalStreamsTest {
         ExternalStreams.remember(song.videoId, saavn)
         ExternalStreams.remember(song.videoId, flac)
         assertEquals(flac, ExternalStreams.findJioSaavn(song, 200_000))
-        LosslessHold.now.begin(metered = false)
+        LosslessHold.now.begin()
         try {
             assertEquals(saavn, ExternalStreams.findJioSaavn(song, 200_000))
         } finally { LosslessHold.now.end() }

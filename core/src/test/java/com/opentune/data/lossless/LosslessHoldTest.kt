@@ -13,7 +13,7 @@ class LosslessHoldTest {
 
     @Test fun itEndsOnceTheConnectionHasBeenFastForAWhile() {
         assertFalse(hold.holds { true })
-        hold.begin(metered = true)
+        hold.begin()
         repeat(3) { minute(5_000) }
         assertTrue(hold.holds { true })
         // One slow stretch starts the wait again.
@@ -26,18 +26,17 @@ class LosslessHoldTest {
         assertFalse(hold.holds { true })
     }
 
-    @Test fun leavingMobileDataEndsItAndASlowWifiKeepsIt() {
-        hold.begin(metered = true)
+    @Test fun leavingMobileDataEndsIt() {
+        hold.begin()
         assertFalse(hold.holds { false })
         assertFalse("and it's over back on mobile data", hold.holds { true })
-        hold.begin(metered = false)
-        assertTrue(hold.holds { false })
+        hold.begin()
         hold.end()
-        assertFalse(hold.holds { false })
+        assertFalse(hold.holds { true })
     }
 
     @Test fun aHiResFileNeedsAFasterConnection() {
-        hold.begin(metered = true, kbps = 3_000)
+        hold.begin(kbps = 3_000)
         repeat(5) { minute(3_000) }
         assertTrue(hold.holds { true })
         repeat(4) { minute(5_000) }

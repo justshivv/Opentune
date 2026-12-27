@@ -538,7 +538,8 @@ class PlaybackService : MediaLibraryService() {
                 // Lossless for the song playing now, and for the next two readied ahead with Preload
                 // upcoming songs on (see prefetchAhead): any other song ExoPlayer opens early starts on
                 // YouTube or JioSaavn, and its FLAC is fetched once it plays (scheduleUpgrade).
-                val selection = StartupSelection(mediaItem.toSong(), uri, losslessNow = { nowPlayingId.let { it == null || it == id } || id in losslessAhead })
+                val selection = StartupSelection(mediaItem.toSong(), uri, losslessNow = { nowPlayingId.let { it == null || it == id } || id in losslessAhead },
+                    keptWhole = { keptWhole(externalStreamUri(id, it.key)) })
                 // Selection wraps the cache, so external audio never enters a YouTube cache entry.
                 val choosing = ResolvingDataSource.Factory(cached) { spec ->
                     startupSelections[token] = selection
@@ -645,7 +646,9 @@ class PlaybackService : MediaLibraryService() {
             .setMediaSourceFactory(qualitySources)
             .setLoadControl(
                 LossyHoldBack(loadControl, LOSSY_AHEAD_MS * 1_000L, FLAC_AHEAD_MS * 1_000L,
-                    flac = { item -> item.localConfiguration?.uri?.let { externalStreamKeyOf(selectedUri(it)) } != null },
+                    // JioSaavn's isn't one; a stream no longer on record is taken for one.
+                    flac = { item -> item.localConfiguration?.uri?.let { externalStreamKeyOf(selectedUri(it)) }
+                        ?.let { ExternalStreams.get(item.mediaId, it)?.lossless != false } == true },
                     flacStartUs = FLAC_START_AHEAD_MS * 1_000L,
                     playing = { nowPlayingId },
                     whole = { wholeFlacAhead },
@@ -691,8 +694,10 @@ class PlaybackService : MediaLibraryService() {
         player.addListener(playerListener)
         player.addAnalyticsListener(PipelineTelemetry)
         player.addAnalyticsListener(object : androidx.media3.exoplayer.analytics.AnalyticsListener {
-            override fun onBandwidthEstimate(eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, totalLoadTimeMs: Int, totalBytesLoaded: Long, bitrateEstimate: Long) =
-                LosslessHold.now.fetched(totalBytesLoaded, totalLoadTimeMs.toLong())
+            override fun onBandwidthEstimate(eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, totalLoadTimeMs: Int, totalBytesLoaded: Long, bitrateEstimate: Long) {
+                // A switch's own player shares the meter, and holds its connection open with nothing left to fetch.
+                if (!PlaybackRequests.switchingStream) LosslessHold.now.fetched(totalBytesLoaded, totalLoadTimeMs.toLong())
+            }
         })
         // Where the song is being heard, for pictures that move with
         // the sound; read on the main thread, where the player lives.
@@ -5090,8 +5095,8 @@ class PlaybackService : MediaLibraryService() {
             if (!PlaybackRequests.switchingStream) { upgradeJob?.cancel(); NerdStats.onUpgrade(null) }
             Log.i(TAG, "The better streams of $mediaId kept stalling; it stays on the one it has")
         }
-        // On mobile data once is enough: what stopped this song would stop the next.
-        if (rendition?.lossless == true && (mediaId == tooSlowFor || ExternalStreams.onMobileData())) {
+        // On mobile data once is enough: what stopped this song would stop the next. On Wi-Fi it's more likely this file's server.
+        if (rendition?.lossless == true && ExternalStreams.onMobileData()) {
             holdLossless(rendition)
             // One still looking for a better file would put the song back up.
             if (!PlaybackRequests.switchingStream) { upgradeJob?.cancel(); NerdStats.onUpgrade(null) }
@@ -5102,21 +5107,26 @@ class PlaybackService : MediaLibraryService() {
     private fun holdLossless(rendition: ExternalStreams.Rendition?) {
         // Where its bitrate isn't known, about what a stereo FLAC of its kind takes.
         val kbps = rendition?.kbps ?: rendition?.sampleRate?.let { rate -> (rate / 1000.0 * (rendition.bits ?: 16) * 2 * 0.65).roundToInt() }
-        LosslessHold.now.begin(ExternalStreams.onMobileData(), kbps)
+        LosslessHold.now.begin(kbps)
         Log.i(TAG, "The connection is too slow for lossless; songs play in normal quality until it's steady")
         val player = mediaSession?.player as? ExoPlayer ?: return
+        // A blend under way keeps the queue as it is.
+        if (crossfade?.blending == true) return
         for (index in player.upcomingPlayOrder().drop(1).take(PREFETCH_LOSSLESS_AHEAD)) {
             val item = player.getMediaItemAt(index)
             val uri = item.localConfiguration?.uri?.let(::selectedUri) ?: continue
             val ahead = externalStreamKeyOf(uri)?.let { ExternalStreams.get(item.mediaId, it) }?.takeIf { it.lossless && !it.picked } ?: continue
             // All of it is on the phone: it plays whatever the connection does.
-            if (preloadCache?.cache?.let { cache -> cacheKeyOf(uri)?.let { AudioCache.holdsWhole(cache, it) } } == true) continue
+            if (keptWhole(uri)) continue
             Log.d(TAG, "Song ahead ${item.mediaId} was readied on ${ahead.label}; it starts in normal quality instead")
             // Opened afresh where JioSaavn's isn't known yet, so it's still asked for.
             val address = ExternalStreams.saavnFor(item.mediaId)?.let { externalStreamUri(item.mediaId, it.key) } ?: trackUri(item.mediaId)
             player.replaceMediaItem(index, item.buildUpon().setUri(address).setMimeType(null).build())
         }
     }
+
+    /** Whether all of the stream [uri] is in the song cache. */
+    private fun keptWhole(uri: Uri): Boolean = preloadCache?.cache?.let { cache -> cacheKeyOf(uri)?.let { AudioCache.holdsWhole(cache, it) } } == true
 
     /** Whether a song may be started on lossless, or moved to it. */
     private fun losslessWanted() = ExternalStreams.allowed(true) && !ExternalStreams.slowHold()
@@ -5128,8 +5138,7 @@ class PlaybackService : MediaLibraryService() {
         while (true) {
             delay(1_000)
             val player = mediaSession?.player as? ExoPlayer ?: continue
-            // On Wi-Fi it's more likely that file's server: another's is tried once it stops (see [watchStall]).
-            if (!ExternalStreams.onMobileData()) continue
+            if (!player.playWhenReady) playWhenReadyFlow(player).first { it }
             if (!player.isPlaying || PlaybackRequests.switchingStream || swapRamping || crossfade?.blending == true) continue
             val item = player.currentMediaItem ?: continue
             val id = item.mediaId
@@ -5137,6 +5146,8 @@ class PlaybackService : MediaLibraryService() {
             // Once a song. One picked by hand is left until it really stops (see [watchStall]).
             if (id == tooSlowFor) continue
             val rendition = externalStreamKeyOf(uri)?.let { ExternalStreams.get(id, it) }?.takeIf { it.lossless && !it.picked } ?: continue
+            // On Wi-Fi it's more likely that file's server: another's is tried once it stops (see [watchStall]).
+            if (!ExternalStreams.onMobileData()) continue
             // All of it is in already.
             if (player.duration > 0 && player.bufferedPosition >= player.duration - 1_000) continue
             if (!draining.look(uri.toString(), player.bufferedPosition - player.currentPosition, player.isLoading)) continue

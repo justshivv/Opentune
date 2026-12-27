@@ -1,29 +1,27 @@
 package com.opentune.data.lossless
 
 /**
- * Lossless held back because the connection couldn't keep up with it. A song dropped to normal
+ * Lossless held back because a mobile connection couldn't keep up with it. A song dropped to normal
  * quality used to say nothing about the next, which started on its FLAC and stopped in turn.
- * It ends once what the songs are fetched at has been fast for [STEADY_MS], or on leaving the
- * metered network it began on. No speed is measured by itself: only the songs' own downloads count.
+ * It ends once what the songs are fetched at has been fast for [STEADY_MS], or on leaving
+ * mobile data. No speed is measured by itself: only the songs' own downloads count.
  */
 internal class LosslessHold(private val clock: () -> Long) {
     private var held = false
-    private var onMetered = false
     private var fastSince: Long? = null
     private var needKbps = FAST_KBPS
 
     /** [kbps] is what the file it couldn't keep up with takes, where known. */
-    @Synchronized fun begin(metered: Boolean, kbps: Int? = null) {
+    @Synchronized fun begin(kbps: Int? = null) {
         held = true
         needKbps = ((kbps ?: 0) * 3L / 2).coerceIn(FAST_KBPS, FASTEST_KBPS)
-        onMetered = metered
         fastSince = null
     }
 
     @Synchronized fun end() { held = false }
 
-    @Synchronized fun holds(metered: () -> Boolean): Boolean {
-        if (held && onMetered && !metered()) held = false
+    @Synchronized fun holds(onMobileData: () -> Boolean): Boolean {
+        if (held && !onMobileData()) held = false
         return held
     }
 

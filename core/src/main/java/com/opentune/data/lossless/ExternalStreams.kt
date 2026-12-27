@@ -170,8 +170,13 @@ object ExternalStreams {
     /** The connection couldn't keep up with lossless lately: no song is started on it or moved to it. One already on it isn't cut off. */
     fun slowHold(): Boolean = LosslessHold.now.holds(::onMobileData)
 
-    /** Without a signal too: that's no sign of having reached Wi-Fi. */
-    fun onMobileData(): Boolean = !AppSettings.reachedUnmetered()
+    @Volatile private var lastOnMobile = false
+
+    /** On mobile data, or on it last with no signal now: a gap in it is no Wi-Fi, and one in Wi-Fi no weak mobile signal. */
+    fun onMobileData(): Boolean {
+        AppSettings.unmeteredNow()?.let { lastOnMobile = !it }
+        return lastOnMobile
+    }
 
     private val losslessInFlight = ConcurrentHashMap<String, kotlinx.coroutines.Deferred<Rendition?>>()
 

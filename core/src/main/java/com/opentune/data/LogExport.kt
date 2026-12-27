@@ -56,6 +56,8 @@ object LogExport {
     internal fun split(lines: List<String>): Pair<String, String> {
         var chars = 0
         val recent = lines.takeLastWhile { chars += it.length + 1; chars <= OWN_CHARS }
+            // The newest alone may be longer: a server's whole error page, say.
+            .ifEmpty { lines.takeLast(1).map { it.take(OWN_CHARS) } }
         // An error's own lines go with the one that names it.
         var chatty = false
         val earlier = lines.dropLast(recent.size).filter { line ->
