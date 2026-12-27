@@ -1087,6 +1087,7 @@ class PlaybackService : MediaLibraryService() {
         }
         // Likes changed anywhere (the app, the widget) show on the heart at once.
         scope.launch { LibraryStore.liked.collect { refreshButtons() } }
+        scope.launch { CarQueue.changes.collect { refreshButtons() } }
         scope.launch {
             combine(
                 History.records,
@@ -1216,12 +1217,14 @@ class PlaybackService : MediaLibraryService() {
         val saved = QueueStore.load() ?: return
         val items = saved.songs.mapIndexed { i, ref ->
             ref.toSong().copy(queueTier = saved.tiers?.getOrNull(i) ?: QueueTier.CONTEXT, queueSource = saved.source).toMediaItem()
+                .let { item -> placeAfterRestart(saved, i)?.let(item::atListPosition) ?: item }
         }
         // A saved queue with no songs in it has no index to start at.
         if (items.isEmpty()) return
         player.setMediaItems(items, saved.index.coerceIn(items.indices), saved.positionMs.coerceAtLeast(0))
         restoredEpisode = items[saved.index.coerceIn(items.indices)].mediaId
-        player.shuffleModeEnabled = saved.shuffle
+        if (saved.shuffle && saved.mixed) CarQueue.restored(items, player.currentMediaItemIndex, saved.order)
+        else player.shuffleModeEnabled = saved.shuffle
         player.repeatMode = saved.repeat
     }
 
@@ -1256,6 +1259,8 @@ class PlaybackService : MediaLibraryService() {
             }
         }
         player.addListener(watch)
+        // With no song to move, the player says nothing of it.
+        val shuffles = scope.launch { CarQueue.changes.collect { touched = true } }
         try {
             while (true) {
                 delay(QUEUE_SAVE_MS)
@@ -1277,6 +1282,7 @@ class PlaybackService : MediaLibraryService() {
                 withContext(Dispatchers.IO) { QueueStore.save(saved) }
             }
         } finally {
+            shuffles.cancel()
             player.removeListener(watch)
         }
     }
@@ -1289,7 +1295,10 @@ class PlaybackService : MediaLibraryService() {
             items.map { SongRef.of(it.toSong()) }, player.currentMediaItemIndex, player.currentPosition,
             source = items.getOrNull(player.currentMediaItemIndex)?.queueSource ?: items.firstNotNullOfOrNull { it.queueSource },
             tiers = tiers.takeIf { t -> t.any { it != QueueTier.CONTEXT } },
-            shuffle = player.shuffleModeEnabled,
+            shuffle = player.shuffleModeEnabled || CarQueue.shuffling(player),
+            mixed = !player.shuffleModeEnabled && CarQueue.shuffling(player),
+            order = CarQueue.order(),
+            places = items.map { it.albumSpot.run { trackNumber?.takeIf { n -> n > 0 } ?: listPosition } }.takeIf { p -> p.any { it != null } },
             repeat = player.repeatMode,
         )
     }
@@ -1583,6 +1592,9 @@ class PlaybackService : MediaLibraryService() {
         }
     }
 
+    /** Works the shuffle buttons of the car and the notification; never connected, only for what it does to a queue. */
+    private val shuffler = lazy { PlayerConnection(this) }
+
     private fun releaseConnect() {
         connectLetGo?.cancel()
         connectLetGo = null
@@ -1595,6 +1607,7 @@ class PlaybackService : MediaLibraryService() {
     override fun onDestroy() {
         carConnection?.type?.removeObserver(carConnectionObserver)
         carConnection = null
+        if (shuffler.isInitialized()) shuffler.value.disconnect()
         if (com.opentune.playback.nativeout.NativeOutputProvider.onBitPerfectDsp === bitPerfectDspHook) {
             com.opentune.playback.nativeout.NativeOutputProvider.onBitPerfectDsp = null
         }
@@ -1726,7 +1739,9 @@ class PlaybackService : MediaLibraryService() {
                 ACTION_LIKE -> player.currentMediaItem?.toSong()?.let { song ->
                     LibraryStore.setLiked(song, !LibraryStore.isLiked(song.videoId))
                 }
-                ACTION_SHUFFLE -> player.shuffleModeEnabled = !player.shuffleModeEnabled
+                // A speaker has a shuffle of its own, one command rather than its whole queue sent again.
+                ACTION_SHUFFLE -> if (player is MusicAssistantPlayer) player.shuffleModeEnabled = !player.shuffleModeEnabled
+                    else shuffler.value.toggleShuffle(player)
                 CarSeekControls.REPEAT, CarSeekControls.RADIO -> {
                     if (!hasCarControls(session, controller) || player !is ExoPlayer ||
                         com.opentune.data.connect.Connect.controlling.value != null
@@ -1776,7 +1791,10 @@ class PlaybackService : MediaLibraryService() {
             controller: MediaSession.ControllerInfo,
             mediaItems: MutableList<MediaItem>,
         ): ListenableFuture<MutableList<MediaItem>> = scope.future {
-            withContext(Dispatchers.IO) { mediaItems.map { car.toQueueItem(it) }.toMutableList() }
+            withContext(Dispatchers.IO) { mediaItems.flatMap {
+                // The car's Shuffle row stands for its whole list.
+                if (it.mediaId.startsWith(CarLibrary.SHUFFLE)) car.resolve(listOf(it), 0, 0L).mediaItems.mapIndexed { i, song -> song.atListPosition(i) }.shuffled() else listOf(car.toQueueItem(it))
+            }.toMutableList() }
         }
 
         override fun onSetMediaItems(
@@ -1788,9 +1806,13 @@ class PlaybackService : MediaLibraryService() {
         ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> = scope.future {
             val player = mediaSession.player
             val current = if (player is FadingSessionPlayer || player is MusicAssistantPlayer) player.currentMediaItem else null
-            withContext(Dispatchers.IO) {
+            val queue = withContext(Dispatchers.IO) {
                 car.resolve(mediaItems, startIndex, startPositionMs, currentItem = current)
             }
+            val asked = mediaItems.singleOrNull()?.mediaId
+            // The app has put its own queue in order already, and one resumed goes on as it was.
+            if (controller.packageName == packageName || asked == CarLibrary.RESUME_QUEUE) queue
+            else CarQueue.start(player, queue, shuffleAll = asked?.startsWith(CarLibrary.SHUFFLE) == true)
         }
 
         override fun onGetLibraryRoot(
@@ -1908,7 +1930,7 @@ class PlaybackService : MediaLibraryService() {
     private fun mediaButtons(carControls: Boolean): List<CommandButton> {
         val player = mediaSession?.player
         val liked = player?.currentMediaItem?.mediaId?.let(LibraryStore::isLiked) == true
-        val shuffle = player?.shuffleModeEnabled == true
+        val shuffle = player != null && (player.shuffleModeEnabled || (player !is MusicAssistantPlayer && CarQueue.shuffling(player)))
         if (!carControls || player !is ExoPlayer || com.opentune.data.connect.Connect.controlling.value != null) {
             return mediaButtons(liked, shuffle, player?.repeatMode ?: Player.REPEAT_MODE_OFF)
         }
@@ -2066,6 +2088,9 @@ class PlaybackService : MediaLibraryService() {
             })
         }
         if (songs.isNotEmpty()) {
+            // A new queue: a shuffle of the last one goes with it.
+            SingleSongPlayback.reset(null, null)
+            if (player !is MusicAssistantPlayer && player.shuffleModeEnabled) player.shuffleModeEnabled = false
             player.setMediaItems(songs.map { it.toMediaItem() }, 0, 0L)
             player.prepare()
         }

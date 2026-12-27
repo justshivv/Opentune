@@ -137,7 +137,7 @@ class CarLibraryTest {
             assertEquals(listOf(CarLibrary.DOWNLOAD_TRACKS, "${CarLibrary.DOWNLOADED_LIST}PLmix"), tiles.map { it.mediaId })
             assertTrue(tiles.all { it.mediaMetadata.isBrowsable == true && it.mediaMetadata.artworkUri != null })
             // A list opens to its downloaded songs, in its own order.
-            val list = car.children("${CarLibrary.DOWNLOADED_LIST}PLmix", null)
+            val list = car.children("${CarLibrary.DOWNLOADED_LIST}PLmix", null).drop(1) // Shuffle
             assertEquals(listOf(songs[0], songs[2]).map { "${CarLibrary.DOWNLOADED_LIST}PLmix|${it.videoId}" }, list.map { it.mediaId })
             // An id from before the tab (`downloads|<id>`) still plays on through every download, newest first.
             val legacy = MediaItem.Builder().setMediaId("${CarLibrary.DOWNLOADS}|${songs[0].videoId}").build()
@@ -377,6 +377,111 @@ class CarLibraryTest {
     }
 
     @Test
+    fun aLongPlaylistShowsItsSongsThenTheRestByPage() = runBlocking {
+        val long = (1..250).map { Song("long%07d".format(it), "Song $it", "Artist", null) }
+        val id = LibraryStore.createPlaylist("Long")
+        LibraryStore.addAllToPlaylist(id, long)
+        fun titles(rows: List<MediaItem>) = rows.map { it.mediaMetadata.title.toString() }
+        fun browser() = CarLibrary(context).apply { online = { true } }
+        try {
+            car.online = { true }
+            val first = car.children("playlist:$id", null)
+            assertEquals(listOf("Shuffle", "Song 1"), titles(first.take(2)))
+            assertEquals(listOf(102, "Next", "101–200"), listOf(first.size, titles(first).last(), first.last().mediaMetadata.subtitle))
+            // Each on its own, as after the app was closed.
+            val second = browser().children(first.last().mediaId, null)
+            assertEquals(listOf(101, "Song 101", "201–250"), listOf(second.size, titles(second).first(), second.last().mediaMetadata.subtitle))
+            assertEquals(50, browser().children(second.last().mediaId, null).size)
+            // A song from any of them plays on through the whole list, and Shuffle plays all of it.
+            val tapped = MediaItem.Builder().setMediaId(second.first().mediaId).build()
+            for (b in listOf(car, browser())) b.resolve(listOf(tapped), 0, 0L).let { assertEquals(listOf(250, 100), listOf(it.mediaItems.size, it.startIndex)) }
+            val shuffled = browser().resolve(listOf(MediaItem.Builder().setMediaId(first.first().mediaId).build()), 0, 0L)
+            assertEquals(long.map { it.videoId }.toSet(), shuffled.mediaItems.map { it.mediaId }.toSet())
+            // Played as the phone's own shuffle: the button shows on, and off puts the list's order back.
+            val service = Robolectric.buildService(PlaybackService::class.java).create()
+            try {
+                val session = service.get().onGetSession(MediaSession.ControllerInfo.createTestOnlyControllerInfo("car", 0, 0, 0, 0, true, Bundle.EMPTY, true))!!
+                val player = session.player
+                val ids = long.map { it.videoId }
+                fun order() = player.upcomingPlayOrder().map { player.getMediaItemAt(it).mediaId }
+                fun button() = session.mediaButtonPreferences.any { it.icon == androidx.media3.session.CommandButton.ICON_SHUFFLE_ON }
+                suspend fun start(queue: MediaSession.MediaItemsWithStartPosition, all: Boolean) =
+                    CarQueue.start(player, queue, all).let { player.setMediaItems(it.mediaItems, it.startIndex, it.startPositionMs) }
+                fun list(songs: List<Song>, at: Int) = MediaSession.MediaItemsWithStartPosition(songs.map { it.toMediaItem() }, at, 0L)
+                start(shuffled, true)
+                org.robolectric.shadows.ShadowLooper.idleMainLooper()
+                assertTrue(button() && !player.shuffleModeEnabled)
+                assertTrue(order() != ids)
+                assertEquals(ids.toSet(), order().toSet())
+                // A song picked while it's on plays first, and every other one after it.
+                start(list(long, 100), false)
+                assertEquals(ids[100], order().first())
+                assertTrue(order() != ids.drop(100))
+                assertEquals(ids.toSet(), order().toSet())
+                // Pressed twice more in a row: on again, then off, with nothing lost or played twice.
+                val button = PlayerConnection(context)
+                button.toggleShuffle(player)
+                assertEquals(listOf(ids[100]) + (ids - ids[100]), order())
+                button.toggleShuffle(player)
+                assertTrue(CarQueue.shuffling(player) && order() != listOf(ids[100]) + (ids - ids[100]))
+                button.toggleShuffle(player)
+                org.robolectric.shadows.ShadowLooper.idleMainLooper()
+                assertEquals(listOf(ids[100]) + (ids - ids[100]), order())
+                assertTrue(!button())
+                // Songs queued by hand on the phone still come next, shuffled or not.
+                player.addMediaItem(1, Song("byhand00001", "Queued", "Artist", null, queueTier = com.opentune.data.model.QueueTier.USER).toMediaItem())
+                start(list(long, 5), false)
+                assertEquals(listOf(ids[5], "byhand00001", ids[6]), order().take(3))
+                button.toggleShuffle(player)
+                start(list(long, 5), false)
+                assertEquals(listOf(ids[5], "byhand00001"), order().take(2))
+                assertTrue(order().drop(2) != ids - ids[5])
+                // One handed over with no song picked stays shuffled too.
+                start(list(long, 100), true)
+                CarQueue.start(player, list(long, -1), false).let { q ->
+                    assertEquals(0, q.startIndex)
+                    assertEquals("byhand00001", q.mediaItems[1].mediaId)
+                    assertTrue(q.mediaItems.map { it.mediaId }.minus("byhand00001").let { it != ids && it.toSet() == ids.toSet() })
+                }
+                player.clearMediaItems()
+                // One started on an episode still shuffles, and a queue put back from last time stays shuffled.
+                val mixed = listOf(Song("book:first/1.mp3", "Chapter", "Reader", null)) + long.take(60)
+                start(list(mixed, 0), true)
+                assertTrue(CarQueue.shuffling(player) && order() != mixed.map { it.videoId })
+                val kept = CarQueue.order()
+                assertEquals(mixed.map { it.videoId }.toSet() - order().first(), kept!!.toSet())
+                SingleSongPlayback.reset(null, null)
+                val back = mixed.map { it.toMediaItem() }
+                val byId = back.associateBy { it.mediaId }
+                val playing = order()
+                player.setMediaItems(playing.map(byId::getValue), 0, 0L)
+                CarQueue.restored(back, 0, kept)
+                assertTrue(CarQueue.shuffling(player))
+                // Off, it goes back to the list's own order, though the app was closed in between.
+                button.toggleShuffle(player)
+                assertEquals(playing.take(1) + (mixed.map { it.videoId } - playing.first()), order())
+                // Radio stations stay in the order they're listed in.
+                start(shuffled, true)
+                val stations = (1..5).map { Song("radio:$it", "Station $it", "", null) }
+                start(list(stations, 1), false)
+                assertEquals(stations.drop(1).map { it.videoId }, order())
+                // A book's chapters keep their order, and shuffle goes off.
+                start(shuffled, true)
+                val chapters = (1..3).map { Song("book:shuffled/$it.mp3", "Chapter $it", "Reader", null) }
+                start(list(chapters, 1), false)
+                assertEquals(chapters.drop(1).map { it.videoId }, order())
+                org.robolectric.shadows.ShadowLooper.idleMainLooper()
+                assertTrue(!button())
+            } finally {
+                SingleSongPlayback.reset(null, null)
+                service.destroy()
+            }
+        } finally {
+            LibraryStore.deletePlaylist(id)
+        }
+    }
+
+    @Test
     fun releaseAndMoodShelvesKeepItemsBeyondEightAndPageBeyondOneHundred() = runBlocking {
         val rows = (1..101).map { ShelfItem("Track $it", "Artist", null, "track$it", null) }
         val shelf = com.opentune.data.model.HomeShelf("New", rows)
@@ -533,8 +638,20 @@ class CarLibraryTest {
                 val restored = car.resolve(listOf(offline), 0, 0L)
                 assertEquals(songs.map { it.videoId }, restored.mediaItems.map { it.mediaId })
                 assertEquals(1, restored.startIndex)
+                // Shuffle goes by the connection there is now, not the one the list was opened on.
+                fun shuffle(parent: String) = MediaItem.Builder().setMediaId(CarLibrary.SHUFFLE + android.net.Uri.encode(parent)).build()
+                for (parent in listOf("collection:VLcar", CarLibrary.LIKED)) {
+                    car.online = { false }
+                    car.children(parent, null)
+                    car.online = { true }
+                    assertEquals(3, car.resolve(listOf(shuffle(parent)), 0, 0L).mediaItems.size)
+                    car.children(parent, null)
+                    car.online = { false }
+                    assertEquals(songs[1].videoId, car.resolve(listOf(shuffle(parent)), 0, 0L).mediaItems.single().mediaId)
+                }
+                car.online = { true }
             }
-            val row = car.children("collection:VLcar", null)[1]
+            val row = car.children("collection:VLcar", null)[2] // after Shuffle and the first song
             val resolved = kotlinx.coroutines.withTimeout(2_000) { car.resolve(listOf(row), 0, 0L) }
             assertEquals(songs.map { it.videoId }, resolved.mediaItems.map { it.mediaId })
             assertEquals(1, resolved.startIndex)
@@ -897,8 +1014,9 @@ class CarLibraryTest {
         com.opentune.data.download.DownloadedLists.save(listId, "Big list", "", null, ids)
         try {
             val pages = car.children(CarLibrary.DOWNLOADED_LIST + listId, null)
-            assertEquals(2, pages.size)
-            assertTrue(pages.all { it.mediaMetadata.isBrowsable == true })
+            // Shuffle, a hundred songs and the next page.
+            assertEquals(102, pages.size)
+            assertTrue(pages.last().mediaMetadata.isBrowsable == true)
             val item = car.children(pages.last().mediaId, null).single()
             val restored = CarLibrary(context).resolve(listOf(item), 0, 0)
             assertEquals(100, restored.startIndex)
@@ -1428,7 +1546,10 @@ class CarLibraryTest {
     @Test
     fun libraryOpensLiked() = runBlocking {
         val library = car.children(CarLibrary.LIBRARY, null)
-        val liked = car.children(library.single { it.mediaId == CarLibrary.LIKED }.mediaId, null)
+        val rows = car.children(library.single { it.mediaId == CarLibrary.LIKED }.mediaId, null)
+        assertEquals("Shuffle", rows.first().mediaMetadata.title)
+        assertTrue(rows.first().mediaMetadata.isPlayable == true)
+        val liked = rows.drop(1)
         assertEquals(songs.map { "${CarLibrary.LIKED}|${it.videoId}" }, liked.map { it.mediaId })
         assertTrue(liked.all { it.mediaMetadata.isPlayable == true })
         // Artwork goes through the app's content provider, which Android Auto can read.
@@ -1437,7 +1558,7 @@ class CarLibraryTest {
 
     @Test
     fun tappingASongQueuesItsListFromThere() = runBlocking {
-        val tapped = car.children(CarLibrary.LIKED, null)[1]
+        val tapped = car.children(CarLibrary.LIKED, null)[2] // after Shuffle and the first song
         val queue = car.resolve(listOf(tapped), 0, 0L)
         assertEquals(songs.map { it.videoId }, queue.mediaItems.map { it.mediaId })
         assertEquals(1, queue.startIndex)

@@ -263,6 +263,10 @@ class CarLibrary(
             }
             parentId == DOWNLOADS -> downloadedItems()
             parentId.startsWith(DOWNLOAD_PAGE) -> downloadPage(parentId)
+            parentId.startsWith(SONG_PAGE) -> pageId(parentId, SONG_PAGE)?.let { (parent, page) ->
+                // Shorter than when its page was listed (offline by now, say): the last page there is.
+                wholeList(parent, browser).let { longList(parent, it, minOf(page, (it.size - 1).coerceAtLeast(0) / MAX_SONGS)) }
+            }.orEmpty()
             isDownloadNode(parentId) -> downloadRows(parentId)
             parentId == DOWNLOAD_PLAYLISTS -> downloadedLists(BrowseType.PLAYLIST)
             parentId == DOWNLOAD_ALBUMS -> downloadedAlbums()
@@ -350,6 +354,13 @@ class CarLibrary(
                     return MediaSession.MediaItemsWithStartPosition(listOf(keepQueue), 0, C.TIME_UNSET)
                 }
                 return resumeQueue() ?: throw UnsupportedOperationException("Nothing to resume")
+            }
+            if (single.mediaId.startsWith(SHUFFLE)) {
+                val parent = Uri.decode(single.mediaId.removePrefix(SHUFFLE))
+                val songs = wholeList(parent, null)
+                if (songs.isEmpty()) throw UnsupportedOperationException("Nothing to shuffle")
+                // In the list's order: [CarQueue] shuffles it.
+                return queue(songs, 0, 0L, download = isDownloadNode(parent))
             }
             val query = single.requestMetadata.searchQuery
             if (single.mediaId.isEmpty() && query != null) return voice(query)
@@ -993,12 +1004,15 @@ class CarLibrary(
             else -> emptyList()
         }
         listed[parent] = list
-        if (page == null && list.size > MAX_SONGS) return pageFolders(DOWNLOAD_PAGE, parent, list, CarIcons.Download)
+        if (page == null && list.size > MAX_SONGS) {
+            return if (parent.startsWith(DOWNLOAD_SHOW) || parent.startsWith(DOWNLOAD_BOOK)) pageFolders(DOWNLOAD_PAGE, parent, list, CarIcons.Download)
+            else longList(parent, list, 0)
+        }
         val rows = pageRows(list, page ?: 0)
         return when {
             parent.startsWith(DOWNLOAD_SHOW) -> episodes(parent, downloadedEpisodes(rows), null, rememberList = false)
             parent.startsWith(DOWNLOAD_BOOK) -> chapterRows(parent, rows)
-            else -> rows.map { song(parent, it, fallbackIcon = CarIcons.Download) }
+            else -> listOfNotNull(shuffleRow(parent, list).takeIf { page == null }) + listRows(parent, rows)
         }
     }
 
@@ -1248,7 +1262,9 @@ class CarLibrary(
         val page = pageRows(parentId, artistPages, canList(local, requestedId) { it.videoId }) {
             listOf(MusicRepository.artist(id))
         }.firstOrNull()
-        if (page == null) return songs(parentId, local)
+        // Online the artist's own page takes its place, so there's no paging through this one.
+        if (page == null) return if (!online()) songs(parentId, local)
+            else songs(parentId, local.take(MAX_SONGS)).also { listed[parentId] = available(local) }
         val top = songs(parentId, page.songs.take(MAX_SONGS), group = "Top songs")
         val more = ContentFilter.shelves(page.sections, hideExplicit()).flatMap { section ->
             section.items.take(PER_SHELF).mapNotNull { item ->
@@ -1263,7 +1279,50 @@ class CarLibrary(
     private fun songs(parent: String, songs: List<Song>, group: String? = null): List<MediaItem> {
         val rows = if (parent == RADIO) songs else available(songs)
         listed[parent] = rows
-        return rows.take(MAX_SONGS).map { song(parent, it, group) }
+        if (rows.size > MAX_SONGS) return longList(parent, rows, 0)
+        return listOfNotNull(shuffleRow(parent, rows)) + rows.map { song(parent, it, group) }
+    }
+
+    /**
+     * A list too long for one page: its songs a hundred at a time in their own order, and the next
+     * hundred after the last. Each song is still the list's own, so one tapped plays on through all of it.
+     */
+    private fun longList(parent: String, list: List<Song>, page: Int): List<MediaItem> = buildList {
+        if (page == 0) shuffleRow(parent, list)?.let(::add)
+        addAll(listRows(parent, pageRows(list, page)))
+        val first = (page + 1L) * MAX_SONGS + 1
+        if (first <= list.size) add(folder("$SONG_PAGE${Uri.encode(parent)}:${page + 1}", "Next", "$first–${minOf(first + MAX_SONGS - 1, list.size.toLong())}",
+            fallbackIcon = CarIcons.ArrowForward))
+    }
+
+    /** Plays the whole of a playlist, Liked songs or the downloaded songs in a random order; not an album, which has its own. */
+    private fun shuffleRow(parent: String, list: List<Song>): MediaItem? {
+        val shuffles = parent == LIKED || parent == DOWNLOAD_TRACKS || parent.startsWith(PLAYLIST) || parent.startsWith(SERVER_PLAYLIST) ||
+            listOf(COLLECTION, DOWNLOADED_LIST).any { parent.startsWith(it) && MusicRepository.typeOf(parent.removePrefix(it)) != BrowseType.ALBUM }
+        // A podcast's page is a list too, and so are episodes saved for later.
+        if (!shuffles || list.size < 2 || parent.startsWith(COLLECTION + "MPSP") || list.none(::isMusic)) return null
+        val id = SHUFFLE + Uri.encode(parent)
+        return MediaItem.Builder().setMediaId(id).setMediaMetadata(
+            MediaMetadata.Builder().setTitle(Tr.t("Shuffle")).setSubtitle(Tr.f("{0} songs", list.size)).setArtworkUri(drawableUri(CarIcons.Shuffle))
+                .setIsPlayable(true).setIsBrowsable(false).setMediaType(MediaMetadata.MEDIA_TYPE_PLAYLIST).build(),
+        ).build().also { known[id] = it }
+    }
+
+    private fun listRows(parent: String, rows: List<Song>) =
+        rows.map { song(parent, it, fallbackIcon = CarIcons.Download.takeIf { isDownloadNode(parent) }) }
+
+    /** The whole of the list [parent], as far as it plays now: a page of it or Shuffle can come after a restart, or a change of connection. */
+    private suspend fun wholeList(parent: String, browser: MediaSession.ControllerInfo?): List<Song> {
+        if (parent.startsWith(SONG_PAGE)) return emptyList()
+        // On the phone, it's quickly read again as it is now.
+        if (isDownloadNode(parent) || parent == LIKED || parent.startsWith(PLAYLIST) || listed[parent] == null ||
+            (online() && parent in fallbackPages)) children(parent, browser)
+        // A server's list and a mix are cut to what's on the phone while there's no connection, without a note of it.
+        // One already here does if the server can't be reached.
+        else if (online() && listOf(SERVER_PLAYLIST, SERVER_ALBUM, MIX).any(parent::startsWith)) loadOr(emptyList()) { children(parent, browser) }
+        // Still only the downloaded part of it, shown while the rest is on its way: asking for a song it doesn't have waits for all of it.
+        if (online() && parent in fallbackPages) loadOr(emptyList()) { children(parent, browser, requestedId = "") }
+        return available(listed[parent].orEmpty())
     }
 
     private fun song(
@@ -1419,6 +1478,8 @@ class CarLibrary(
         internal const val DOWNLOAD_BOOKS = "downloads-books"
         internal const val DOWNLOAD_TRACKS = "downloads-tracks"
         private const val DOWNLOAD_PAGE = "download-page:"
+        internal const val SHUFFLE = "song-shuffle:"
+        private const val SONG_PAGE = "song-page:"
         private const val DOWNLOAD_ALBUM = "download-album:"
         private const val DOWNLOAD_ARTIST = "download-artist:"
         private const val DOWNLOAD_SHOW = "download-show:"
