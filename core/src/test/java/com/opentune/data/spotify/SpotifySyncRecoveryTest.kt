@@ -54,28 +54,34 @@ class SpotifySyncRecoveryTest {
     @Test fun aSongNotFoundIsNotSearchedForAgainForAWeek() = runBlocking {
         val asked = java.util.Collections.synchronizedList(mutableListOf<String>())
         val before = SpotifySync.search
+        var given = 20
         var fails = false
-        SpotifySync.search = { track ->
+        SpotifySync.search = { track, answered ->
             asked += track.title
-            if (fails) throw IOException("refused")
+            if (fails && track.title != "Known") throw IOException("refused")
+            answered(given)
             if (track.title.startsWith("Known")) com.opentune.data.model.Song("yt-${track.title}", track.title, "Artist", null) else null
         }
-        fun items(vararg titles: String) = titles.map { SpotifyLibrary.Item("spotify:track:miss-$it", Spotify.Track(it, listOf("Artist"), null, 1_000)) }
-        try {
-            // None found at all may be YouTube Music not answering: asked again.
-            assertTrue(SpotifySync.matchAll(items("Alone")).isEmpty())
-            SpotifySync.matchAll(items("Alone"))
-            assertEquals(listOf("Alone", "Alone"), asked)
-            // A search that fails is no answer either.
-            asked.clear(); fails = true
-            SpotifySync.matchAll(items("Known", "Missing"))
-            fails = false
-            assertEquals(listOf("yt-Known"), SpotifySync.matchAll(items("Known", "Missing")).map { it.videoId })
-            assertEquals(4, asked.size)
-            // Answered: neither is searched for again, and a song new to the list is.
+        suspend fun match(vararg titles: String, force: Boolean = false): List<String> {
             asked.clear()
-            assertEquals(listOf("yt-Known", "yt-Known 2"), SpotifySync.matchAll(items("Known", "Missing", "Known 2")).map { it.videoId })
+            return SpotifySync.matchAll(titles.map { SpotifyLibrary.Item("spotify:track:miss-$it", Spotify.Track(it, listOf("Artist"), null, 1_000)) }, force).map { it.videoId }
+        }
+        try {
+            // A search that fails, or answers with nothing at all, says nothing of the song.
+            fails = true
+            assertEquals(listOf("yt-Known"), match("Known", "Missing"))
+            fails = false; given = 0
+            match("Known", "Missing")
+            assertEquals(listOf("Missing"), asked)
+            // Songs came back and none was it: not searched for again, while one new to the list is.
+            given = 20
+            match("Known", "Missing")
+            assertEquals(listOf("Missing"), asked)
+            assertEquals(listOf("yt-Known", "yt-Known 2"), match("Known", "Missing", "Known 2"))
             assertEquals(listOf("Known 2"), asked)
+            // Signing in again asks for everything.
+            match("Known", "Missing", force = true)
+            assertEquals(listOf("Missing"), asked)
         } finally { SpotifySync.search = before }
         val week = 7 * 24 * 60 * 60_000L
         assertTrue(spotifyMissStands(1_000, 1_000 + week - 1))

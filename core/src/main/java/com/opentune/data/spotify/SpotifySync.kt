@@ -489,7 +489,7 @@ object SpotifySync {
         stale.forEachIndexed { i, list ->
             updateStatus(gen) { it.copy(current = list.name, index = i + 1, count = stale.size) }
             val (items, revision) = SpotifyLibrary.tracks(cookie, list.id)
-            val songs = matchAll(items)
+            val songs = matchAll(items, force)
             // Superseded mid-read (disconnect, another account): this
             // account's playlists no longer belong in Library.
             if (!isCurrent(gen)) return
@@ -540,7 +540,7 @@ object SpotifySync {
             // This mix changed and is being read: only now may the sync show.
             beginReading(gen, list.name, i + 1, lists.size)
             val (items, read) = SpotifyLibrary.tracks(cookie, list.id)
-            out += Mix(list.id, list.name, list.owner, list.imageUrl, read, matchAll(items))
+            out += Mix(list.id, list.name, list.owner, list.imageUrl, read, matchAll(items, force))
         }
         if (!isCurrent(gen)) return
         _mixes.value = out.filter { it.songs.size >= MIX_MIN }
@@ -548,18 +548,24 @@ object SpotifySync {
     }
 
     /** A song's search, replaced in tests. */
-    internal var search: suspend (Spotify.Track) -> Song? = { PlaylistImport.match(it) }
+    internal var search: suspend (Spotify.Track, answered: (Int) -> Unit) -> Song? = { track, answered -> PlaylistImport.match(track, answered = answered) }
 
-    /** Each song found on YouTube Music, in order; ones not found are left out, and not searched for again for a while. */
-    internal suspend fun matchAll(items: List<SpotifyLibrary.Item>): List<SongRef> = coroutineScope {
+    /**
+     * Each song found on YouTube Music, in order; ones not found are left out, and not searched
+     * for again for a while unless [force] asks for everything afresh.
+     */
+    internal suspend fun matchAll(items: List<SpotifyLibrary.Item>, force: Boolean): List<SongRef> = coroutineScope {
         val gate = Semaphore(PARALLEL)
         val now = System.currentTimeMillis()
-        val misses = ConcurrentHashMap<String, Long>()
-        val refs = items.map { item ->
+        // Explicit songs are kept out of the answers then: not finding one says nothing of YouTube Music.
+        val hidden = com.opentune.data.settings.AppSettings.library.value.hideExplicit
+        items.map { item ->
             async {
-                val ref = found[item.uri] ?: if (spotifyMissStands(missed[item.uri], now)) null else gate.withPermit {
+                val ref = found[item.uri] ?: if (!force && spotifyMissStands(missed[item.uri], now)) null else gate.withPermit {
                     val matched = try {
-                        search(item.track).also { if (it == null) misses[item.uri] = now }
+                        var given = 0
+                        // An empty answer may be YouTube Music turning searches away, or part of one that failed.
+                        search(item.track) { given = it }.also { if (it == null && given > 0 && !hidden) missed[item.uri] = now }
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
@@ -574,9 +580,6 @@ object SpotifySync {
                 ref?.copy(addedAt = item.addedAt)
             }
         }.awaitAll().filterNotNull()
-        // With none found at all, it's more likely YouTube Music that isn't answering.
-        if (refs.isNotEmpty()) missed.putAll(misses)
-        refs
     }
 
     private fun save(gen: Long, lastSynced: Long) {
@@ -591,8 +594,8 @@ private const val MISS_MS = 7 * 24 * 60 * 60_000L
 
 /**
  * Whether a song not found at [at] is still taken as not on YouTube Music: for a week, after
- * which it's searched for again. A playlist that had changed used to search for all its missing
- * songs each time, hundreds of them in a long one.
+ * which it's searched for again the next time its playlist is read. A playlist that had changed
+ * used to search for all its missing songs each time, hundreds of them in a long one.
  */
 internal fun spotifyMissStands(at: Long?, now: Long): Boolean = at != null && now - at in 0 until MISS_MS
 

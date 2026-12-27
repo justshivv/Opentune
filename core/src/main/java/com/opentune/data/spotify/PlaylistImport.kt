@@ -177,13 +177,14 @@ object PlaylistImport {
         return block()
     }
 
-    /** The YouTube Music song for [track], or null when nothing is close enough. */
-    suspend fun match(track: Spotify.Track, exactLength: Boolean = false, titleOnly: Boolean = false): Song? {
+    /** The YouTube Music song for [track], or null when nothing is close enough; [answered] hears how many songs the search gave. */
+    suspend fun match(track: Spotify.Track, exactLength: Boolean = false, titleOnly: Boolean = false, answered: (Int) -> Unit = {}): Song? {
         val artist = track.artists.firstOrNull().orEmpty()
         // The shop's label on a title is no help to the search, and can keep the song off the first page.
         val query = "${track.title.replace(PACKAGING, "")} $artist".trim()
         val rows = MusicRepository.search(query, SearchFilter.SONGS)
         val candidates = rows.mapNotNull { (it as? SearchResult.Track)?.song ?: (it as? SearchResult.TopTrack)?.song }
+        answered(candidates.size)
         val pick = best(track, candidates, exactLength, titleOnly)
         // How much the search answered with: the page's list says which songs missed, so the
         // log keeps to a count rather than naming titles and artists for every one of them.
