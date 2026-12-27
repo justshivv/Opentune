@@ -7,6 +7,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -46,6 +48,17 @@ fun chapterToPlay(chapters: List<DownloadEntry>): Int? {
     } ?: ids.indexOfFirst { id -> begun.none { it.bookId == Audiobooks.bookOf(id) } }.takeIf { it >= 0 }
 }
 
+/**
+ * What chapter [id] plays with, of those here ([ids]): its book's, up to the first one that isn't
+ * here either way. Going on past a gap, or into the next book, would lose the place kept in it.
+ */
+fun chaptersAround(ids: List<String>, id: String): List<String> {
+    val here = ids.filterTo(HashSet()) { Audiobooks.bookOf(it) == Audiobooks.bookOf(id) }
+    val book = Audiobooks.savedOrder(Audiobooks.bookOf(id)).takeIf { id in it } ?: ids.filter { it in here }
+    val at = book.indexOf(id)
+    return book.take(at).takeLastWhile { it in here } + book.drop(at).takeWhile { it in here }
+}
+
 /** Whether a song's menu can download [id]: not a file already here, nor one on the listener's own server. */
 fun downloadable(id: String) = isYouTubeId(id) || spokenDownload(id)
 
@@ -63,10 +76,11 @@ internal object SpokenDownload {
         dir: File,
         http: OkHttpClient = com.opentune.data.Http.client,
         cover: () -> File? = { null },
+        parts: File = dir,
         progress: (Float) -> Unit,
     ) {
         val id = entry.song.videoId
-        val file = fetch(id, dir, http, progress)
+        val file = fetch(id, dir, http, parts, progress)
         val duration = Downloads.fileDuration(entry.song, file)
         val art = withContext(Dispatchers.IO) { runCatching(cover).getOrNull() }
         currentCoroutineContext().ensureActive()
@@ -78,18 +92,25 @@ internal object SpokenDownload {
         Downloads.measureSoon(id)
     }
 
+    /** A job replaced by another for the same file may still be in a read: the two never write it at once. */
+    private val writing = java.util.concurrent.ConcurrentHashMap<String, Mutex>()
+
     // Enclosures are single HTTP resources. Many podcast hosts redirect or ignore ranges.
+    /** What there is so far stays in [parts] when it's stopped (WorkManager does, with no connection), and the next try goes on from it. */
     suspend fun fetch(
         id: String,
         dir: File,
         http: OkHttpClient = com.opentune.data.Http.client,
+        parts: File = dir,
         progress: (Float) -> Unit,
-    ): File = withContext(Dispatchers.IO) {
+    ): File = withContext(Dispatchers.IO) { writing.getOrPut(downloadKey(id)) { Mutex() }.withLock {
         val url = if (Audiobooks.isChapter(id)) Audiobooks.urlOf(id) else PodcastFeeds.urlOf(id)
         val key = downloadKey(id)
-        val part = File(dir, "$key.part")
+        val part = File(parts, "$key.part")
+        val mark = File(parts, "$key.part.version")
         /** What names this version of the file, so the rest of it can be asked for. */
-        var version: String? = null
+        var version: String? = if (part.length() > 0) runCatching { mark.readText() }.getOrNull()?.ifEmpty { null } else null
+        var startedOver = 0
 
         /** The whole file, or the rest of it after a connection dropped. */
         suspend fun transfer() {
@@ -99,13 +120,21 @@ internal object SpokenDownload {
             if (have > 0) request.header("Range", "bytes=$have-").header("If-Range", version!!)
             http.newCall(request.build()).execute().use { response ->
                 val rest = have > 0 && response.code == 206 && response.header("Content-Range").orEmpty().startsWith("bytes $have-")
+                // Nothing after what's here: not a part of this file, then.
+                if (response.code == 416) version = null
                 // A host that doesn't do ranges, or has another version by now, sends all of it again.
                 if (!rest && response.code != 200) throw IOException("Audio unavailable")
                 if (response.header("Content-Type").orEmpty().substringBefore(';').trim().lowercase() in PAGES) throw IOException("Expected audio")
                 val body = response.body ?: throw IOException("Missing audio")
                 var total = if (rest) have else 0L
                 val length = body.contentLength().let { if (it < 0) it else total + it }
-                if (!rest) version = response.header("ETag")?.takeUnless { it.startsWith("W/") } ?: response.header("Last-Modified")
+                if (!rest) {
+                    if (have > 0) startedOver++
+                    // Before the mark, or the old part could pass for this version's.
+                    part.delete()
+                    version = response.header("ETag")?.takeUnless { it.startsWith("W/") } ?: response.header("Last-Modified")
+                    mark.writeText(version.orEmpty())
+                }
                 val buffer = ByteArray(64 * 1024)
                 val input = body.byteStream()
                 java.io.FileOutputStream(part, rest).use { output ->
@@ -123,9 +152,8 @@ internal object SpokenDownload {
                 if (length >= 0 && total != length) throw IOException("Incomplete audio")
             }
         }
+        var whole = false
         try {
-            part.delete()
-            var drops = 0
             var stuck = 0
             while (true) {
                 val before = part.length()
@@ -137,23 +165,25 @@ internal object SpokenDownload {
                     throw e
                 } catch (e: IOException) {
                     // With a host the rest can be asked of, hours of audio aren't started over for a moment without a connection.
-                    if (version == null || part.length() == 0L || ++drops > MAX_DROPS) throw e
+                    if (version == null || part.length() == 0L || startedOver > MAX_STARTED_OVER) throw e
                     stuck = if (part.length() > before) 0 else stuck + 1
                     if (stuck > MAX_STUCK) throw e
                     kotlinx.coroutines.delay(DROP_WAIT_MS * (1 + 2 * stuck))
                 }
             }
+            whole = true
             // Named by what it is: hosts send all kinds of types, and casting goes by the name.
             val target = File(dir, "$key.${DownloadAudio.validate(part, spoken = true)}")
             currentCoroutineContext().ensureActive()
             if (!part.renameTo(target)) throw IOException("Could not save audio")
             target
         } finally {
-            part.delete()
+            if (whole || version == null) { part.delete(); mark.delete() }
         }
-    }
+    } }
 
-    private const val MAX_DROPS = 10
+    /** Times all of it is fetched again from a host that can't send the rest. */
+    private const val MAX_STARTED_OVER = 3
     /** Tries in a row that brought nothing: some half a minute without a connection. */
     private const val MAX_STUCK = 4
     private const val DROP_WAIT_MS = 2_000L

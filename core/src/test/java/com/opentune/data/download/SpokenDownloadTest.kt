@@ -194,6 +194,13 @@ class SpokenDownloadTest {
                 assertArrayEquals(header, SpokenDownload.fetch("book:drop/$does.mp3", dir, client) {}.readBytes())
                 assertEquals(listOf(null, "bytes=20-"), asked)
             }
+            // Stopped partway, as a job is with no connection: the next one goes on from there.
+            ranges = true; asked.clear()
+            val stopped = runCatching { SpokenDownload.fetch("book:drop/later.mp3", dir, client) { throw SmartDownloadDeferred() } }
+            assertTrue(stopped.exceptionOrNull() is SmartDownloadDeferred)
+            assertArrayEquals(header, SpokenDownload.fetch("book:drop/later.mp3", dir, client) {}.readBytes())
+            assertEquals(listOf(null, "bytes=20-"), asked)
+            assertTrue(dir.listFiles().orEmpty().none { ".part" in it.name })
         } finally { dir.deleteRecursively() }
     }
 
@@ -214,6 +221,17 @@ class SpokenDownloadTest {
             assertTrue(stopped is SmartDownloadDeferred)
             assertEquals(1, asked)
         } finally { dir.deleteRecursively() }
+    }
+
+    // On into the next book, or past a chapter that isn't here, the place kept would be lost.
+    @Test fun aChapterPlaysWithItsOwnBookUpToAGap() {
+        fun ids(book: String, vararg n: Int) = n.map { "book:$book/$it.mp3" }
+        val here = ids("r", 1, 2, 4, 5) + ids("s", 1, 2)
+        com.opentune.data.audiobooks.Audiobooks.rememberChapters("r", (1..5).map { com.opentune.data.audiobooks.Audiobooks.Chapter("book:r/$it.mp3", it, "Chapter", 0L) })
+        assertEquals(ids("r", 1, 2), chaptersAround(here, "book:r/2.mp3"))
+        assertEquals(ids("r", 4, 5), chaptersAround(here, "book:r/4.mp3"))
+        // The book's own order isn't known: the ones here, as listed.
+        assertEquals(ids("s", 1, 2), chaptersAround(here, "book:s/1.mp3"))
     }
 
     @Test fun playInDownloadsGoesOnWithTheBookWhereItWasLeft() {

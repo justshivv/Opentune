@@ -1018,6 +1018,7 @@ object Downloads {
                 entry.workId?.let { File(d, "$key.$it").deleteRecursively() }
                 entry.upgrade?.let { File(d, "$key.${it.workId}").deleteRecursively() }
                 File(d, "$key.part").delete()
+                File(d, "$key.part.version").delete()
                 if (entry.workId == null) File(d, "$key.lyrics.json").delete()
             }
         }
@@ -1271,7 +1272,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                     var last = -1000L
                     SpokenDownload.save(entry, dir, cover = {
                         fetchArt(entry.song.thumbnailUrl.artworkAt(PLAYER_ART_PX), File(dir, "${downloadKey(id)}.jpg"))
-                    }) { progress ->
+                    }, parts = Downloads.directory()) { progress ->
                         checkSmartPolicy()
                         val now = android.os.SystemClock.elapsedRealtime()
                         if (now - last >= 500L || progress >= 1f) {

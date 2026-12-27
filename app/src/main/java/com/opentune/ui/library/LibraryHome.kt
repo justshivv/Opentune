@@ -1469,6 +1469,14 @@ fun DownloadsScreen(contentPadding: PaddingValues, actions: SongActions, onBack:
     val ready = remember(shownSongs) { shownSongs.filter { it.state == DownloadState.DONE }.map { it.song.toSong() } }
     // A name of their own for books and episodes, or Play there would pause the songs playing from here.
     val queueName = group?.title ?: if (spoken != null) tab.label else "Downloads"
+    /** Plays the song or chapter at [at] with the rest of this list, a chapter only with its own book. */
+    fun playFrom(at: Int) {
+        val id = ready.getOrNull(at)?.videoId ?: return
+        if (tab != DownloadsTab.CHAPTERS || group != null) return actions.playAll(ready, at, false, queueName)
+        val byId = ready.associateBy { it.videoId }
+        val ids = com.opentune.data.download.chaptersAround(ready.map { it.videoId }, id)
+        actions.playAll(ids.mapNotNull(byId::get), ids.indexOf(id), false, queueName)
+    }
     // Songs can be picked together, as on a playlist: long-press one and Select, then remove
     // the picked downloads (or add them to a playlist or the queue) at once.
     val selection = com.opentune.ui.components.rememberSongSelection()
@@ -1673,7 +1681,7 @@ fun DownloadsScreen(contentPadding: PaddingValues, actions: SongActions, onBack:
                             if (books) com.opentune.data.download.chapterToPlay(chapters.filter { it.state == DownloadState.DONE }) else 0
                         }
                         if (from != null) PlayButtons(
-                            onPlay = { actions.playAll(ready, from, false, queueName) },
+                            onPlay = { playFrom(from) },
                             onShuffle = if (books) null else ({ actions.playAll(ready, 0, true, queueName) }),
                             showPause = actions.queueSource == queueName && actions.currentVideoId != null && actions.isSounding,
                             onToggle = if (actions.queueSource == queueName && actions.currentVideoId != null) actions.togglePlayPause else null,
@@ -1694,7 +1702,7 @@ fun DownloadsScreen(contentPadding: PaddingValues, actions: SongActions, onBack:
                                         song = if (e.state == DownloadState.FAILED) song.copy(durationText = "Failed · tap to retry") else song,
                                         onClick = {
                                             when (e.state) {
-                                                DownloadState.DONE -> actions.playAll(ready, ready.indexOfFirst { it.videoId == song.videoId }.coerceAtLeast(0), false, queueName)
+                                                DownloadState.DONE -> playFrom(ready.indexOfFirst { it.videoId == song.videoId }.coerceAtLeast(0))
                                                 DownloadState.FAILED -> Downloads.retry(context, song.videoId)
                                                 else -> Unit
                                             }

@@ -5259,6 +5259,9 @@ class PlaybackService : MediaLibraryService() {
     private var addonRetries: Pair<String, Int> = "" to 0
     private var addonRetry: Job? = null
 
+    /** Chapters and episodes whose file was found broken and fetched again, this run. */
+    private val repaired = HashSet<String>()
+
     private fun recover(error: PlaybackException) {
         val player = mediaSession?.player as? ExoPlayer ?: return
         val item = player.currentMediaItem ?: return
@@ -5286,7 +5289,8 @@ class PlaybackService : MediaLibraryService() {
             // of its IDs it was played: left as it was, the next try offline would find it again.
             Downloads.playbackEntry(mediaId)?.song?.let { owner ->
                 Downloads.markBroken(owner.videoId)
-                Downloads.enqueue(this, owner.toSong())
+                // A long file the host itself has broken would come back the same each time: once, then it's streamed.
+                if (!spokenDownload(owner.videoId) || repaired.add(owner.videoId)) Downloads.enqueue(this, owner.toSong())
             }
             val index = player.currentMediaItemIndex
             val position = player.currentPosition
