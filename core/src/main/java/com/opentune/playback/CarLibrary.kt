@@ -1307,8 +1307,9 @@ class CarLibrary(
     private suspend fun wholeList(parent: String, browser: MediaSession.ControllerInfo?): List<Song> {
         if (listOf(SONG_PAGE, LETTERS, LETTER_PAGE).any(parent::startsWith)) return emptyList()
         // On the phone, it's quickly read again as it is now.
-        if (isDownloadNode(parent) || parent == LIKED || parent.startsWith(PLAYLIST) || listed[parent] == null) children(parent, browser)
-        // Only the downloaded part of it, shown while the rest was on its way: asking for a song it doesn't have waits for all of it.
+        if (isDownloadNode(parent) || parent == LIKED || parent.startsWith(PLAYLIST) || listed[parent] == null ||
+            (online() && parent in fallbackPages)) children(parent, browser)
+        // Still only the downloaded part of it, shown while the rest is on its way: asking for a song it doesn't have waits for all of it.
         if (online() && parent in fallbackPages) loadOr(emptyList()) { children(parent, browser, requestedId = "") }
         return available(listed[parent].orEmpty())
     }
