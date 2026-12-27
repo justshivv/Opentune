@@ -66,6 +66,9 @@ class StreamLoudnessTest {
     @Test fun aThinnerHearingNeverReplacesAFullerOne() {
         val whole = StreamLoudness.Measured(-9.0, -0.5, 197.0, StreamLoudness.METHOD)
         assertNull(StreamLoudness.keep(result(150.0, lufs = -12.0), 150_000, false, 200_000, whole))
+        // Kept before the share heard was noted: a play as long takes its place.
+        val old = StreamLoudness.Measured(-12.0, null, 160.0, StreamLoudness.METHOD)
+        assertEquals(0.75, StreamLoudness.keep(result(150.0), 150_000, false, 200_000, old)!!.heard, 0.001)
         val part = StreamLoudness.Measured(-9.0, null, 120.0, StreamLoudness.METHOD)
         assertNull(StreamLoudness.keep(result(110.0, lufs = -12.0), 110_000, false, 200_000, part))
         assertEquals(150.0, StreamLoudness.keep(result(150.0, lufs = -12.0), 150_000, false, 200_000, part)!!.seconds, 0.0)

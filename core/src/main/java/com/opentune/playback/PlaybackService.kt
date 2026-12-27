@@ -2957,7 +2957,10 @@ class PlaybackService : MediaLibraryService() {
         fun whenStill(): () -> Unit = {
             if (player.currentMediaItem?.let { it.mediaId == id && playingRendition(it) == playing } == true) applyLoudness()
         }
-        if (normalizing && youtubeMaster && !pendingSelection && pick == null && id != null) {
+        if (normalizing && youtubeMaster && !pendingSelection && id != null &&
+            // A figure from part of a play gives way to YouTube's for the whole song.
+            (pick == null || (pick.origin == LoudnessOrigin.STREAM && pick.truePeakDb == null && StreamResolver.loudnessDbFor(id) == null &&
+                    (playing as? PlayingRendition.External)?.let { streamKeyFor(item, it) }?.let(StreamLoudness::fromMost) == false))) {
             loudnessRetry = scope.launch {
                 delay(LOUDNESS_RETRY_MS)
                 withContext(Dispatchers.IO) { runCatching { StreamResolver.resolve(id) } }

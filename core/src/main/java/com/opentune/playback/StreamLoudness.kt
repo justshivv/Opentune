@@ -499,6 +499,8 @@ object StreamLoudness {
             else -> return null
         }
         if (before == null || before.method != METHOD) return measured
+        // One kept before the share heard was noted never counts as from most of the song: one that does takes its place.
+        if (before.truePeakDb == null && before.heard == 0.0 && measured.heard >= MOST) return measured
         if (before.truePeakDb != null && measured.truePeakDb == null) return null
         return measured.takeIf { it.truePeakDb != null || it.seconds > before.seconds }
     }
