@@ -86,12 +86,15 @@ final class Player: ObservableObject {
     private var radioTask: Task<Void, Never>?
     /** Bumped whenever a new queue is started, so a radio still loading for the old one is dropped. */
     private var radioRun = 0
+    /** The queue ran out, or Next was pressed on its last song, while the radio was loading: its first song plays once it's here. */
+    private var advanceAfterRadio = false
     private var lyricsTask: Task<Void, Never>?
     private var countedPlay = false
     /** The streams already tried for the song playing now, so a failed one is passed over on a retry. */
     private var triedSources: Set<String> = []
     private var failObserver: NSObjectProtocol?
     private var artworkFor: String?
+    /** The queue's order before Shuffle, to go back to; songs added or removed since are added or removed here too. */
     private var unshuffled: [Song]?
     private var cancellables = Set<AnyCancellable>()
     /** The song's loudness level, and the sleep timer's fade on top of it. */
@@ -155,14 +158,22 @@ final class Player: ObservableObject {
 
     func playNext(_ song: Song) {
         guard current != nil else { return play([song]) }
-        queue.removeAll { $0.videoId == song.videoId && $0.videoId != current?.videoId }
+        if song.videoId != current?.videoId {
+            // Taken from before the song playing, that one moves up.
+            let before = queue[..<index].filter { $0.videoId == song.videoId }.count
+            queue.removeAll { $0.videoId == song.videoId }
+            index -= before
+            unshuffled?.removeAll { $0.videoId == song.videoId }
+        }
         queue.insert(song, at: min(index + 1, queue.count))
+        unshuffled?.append(song)
         origins[song.videoId] = (tier: .user, source: nil)
     }
 
     func addToQueue(_ song: Song) {
         guard current != nil else { return play([song]) }
         queue.append(song)
+        unshuffled?.append(song)
         origins[song.videoId] = (tier: .user, source: nil)
     }
 
@@ -175,6 +186,9 @@ final class Player: ObservableObject {
     func remove(at offsets: IndexSet) {
         // Offsets are within upNext.
         let absolute = IndexSet(offsets.map { $0 + index + 1 })
+        for i in absolute where queue.indices.contains(i) {
+            if let at = unshuffled?.lastIndex(where: { $0.videoId == queue[i].videoId }) { unshuffled?.remove(at: at) }
+        }
         queue.remove(atOffsets: absolute)
     }
 
@@ -205,14 +219,17 @@ final class Player: ObservableObject {
     // MARK: Transport
 
     func toggle() {
-        if isPlaying { player.pause() } else {
+        if isPlaying { pause() } else {
             // A timer that ran out while paused doesn't stop the music the moment it starts again.
             if let sleepAt, sleepAt.timeIntervalSinceNow <= 0 { sleep(inMinutes: nil) }
             if player.currentItem == nil || error != nil { retry() } else { player.play() }
         }
     }
 
-    func pause() { player.pause() }
+    func pause() {
+        advanceAfterRadio = false
+        player.pause()
+    }
 
     /**
      * For the screenshot tests (launched with `-uiTestDemo`): a real song from a
@@ -279,6 +296,7 @@ final class Player: ObservableObject {
             beginListen(song)
         }
         loadTask?.cancel()
+        advanceAfterRadio = false
         error = nil
         countedPlay = false
         position = at ?? 0
@@ -426,7 +444,7 @@ final class Player: ObservableObject {
     private func sleepNow() {
         sleepAt = nil
         sleepAtSongEnd = false
-        player.pause()
+        pause()
         fade = 1
         applyVolume()
     }
@@ -492,11 +510,12 @@ final class Player: ObservableObject {
      * spaced by artist and album (see QueueEngine.upNext).
      */
     private func extendWithRadio(thenAdvance: Bool = false) {
+        if thenAdvance { advanceAfterRadio = true }
         guard let seed = queue.last, radioTask == nil else { return }
         let run = radioRun
         let seeds = reco.seeds(queue)
         radioTask = Task { [weak self] in
-            defer { Task { @MainActor in if self?.radioRun == run { self?.radioTask = nil } } }
+            defer { Task { @MainActor in if self?.radioRun == run { self?.radioTask = nil; self?.advanceAfterRadio = false } } }
             let radios = await withTaskGroup(of: (Int, [Song]).self, returning: [[Song]].self) { group in
                 for (i, song) in seeds.enumerated() {
                     group.addTask { (i, (try? await MusicRepository.radio(after: song)) ?? []) }
@@ -512,7 +531,8 @@ final class Player: ObservableObject {
             let fresh = self.reco.upNext(radios: unheard, queue: self.queue, records: self.library.listens, liked: self.library.liked)
             for song in fresh { self.origins[song.videoId] = (tier: .autoplay, source: nil) }
             self.queue.append(contentsOf: fresh)
-            if thenAdvance { self.next() }
+            self.unshuffled?.append(contentsOf: fresh)
+            if self.advanceAfterRadio { self.next() }
         }
     }
 
