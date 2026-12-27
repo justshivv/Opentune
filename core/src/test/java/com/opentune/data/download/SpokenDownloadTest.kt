@@ -211,8 +211,13 @@ class SpokenDownloadTest {
             // Another version by now, from a host that sends its rest all the same: started over.
             File(dir, "$key.part").writeBytes(ByteArray(20)); File(dir, "$key.part.version").writeText("\"v0\"")
             asked.clear(); asked += "earlier"; careless = true
-            assertTrue(runCatching { SpokenDownload.fetch("book:drop/whole.mp3", dir, client) {} }.isFailure)
             assertArrayEquals(header, SpokenDownload.fetch("book:drop/whole.mp3", dir, client) {}.readBytes())
+            assertEquals(listOf("earlier", "bytes=20-", null), asked.toList())
+            // Named by its date, with an ETag that came only later: gone on with.
+            File(dir, "$key.part").writeBytes(header.copyOf(20)); File(dir, "$key.part.version").writeText("Mon, 28 Dec 2026 00:00:00 GMT")
+            asked.clear(); asked += "earlier"
+            assertArrayEquals(header, SpokenDownload.fetch("book:drop/whole.mp3", dir, client) {}.readBytes())
+            assertEquals(listOf("earlier", "bytes=20-"), asked.toList())
         } finally { dir.deleteRecursively() }
     }
 

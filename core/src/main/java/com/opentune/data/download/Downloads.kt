@@ -1010,7 +1010,7 @@ object Downloads {
         entry.upgrade?.let { runCatching { java.util.UUID.fromString(it.workId) }.getOrNull() }?.let(manager::cancelWorkById)
         val directory = dir
         // At once, not with the rest below: a new download of the same one may be going on from it by then.
-        if (!keepPart) directory?.let { d -> listOf("part", "part.version").forEach { File(d, "${downloadKey(videoId)}.$it").delete() } }
+        if (!keepPart && spokenDownload(videoId)) directory?.let { d -> listOf("part", "part.version").forEach { File(d, "${downloadKey(videoId)}.$it").delete() } }
         scope.launch {
             entry.exportUri?.let { DownloadExport.unpublish(context, it) }
             entry.path?.let { File(it).delete() }

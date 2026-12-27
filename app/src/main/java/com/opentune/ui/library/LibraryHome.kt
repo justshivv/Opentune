@@ -1684,9 +1684,9 @@ fun DownloadsScreen(contentPadding: PaddingValues, actions: SongActions, onBack:
                             onPlay = { playFrom(from) },
                             onShuffle = if (books) null else ({ actions.playAll(ready, 0, true, queueName) }),
                             showPause = actions.queueSource == queueName && actions.currentVideoId != null && actions.isSounding,
-                            // A book that has ended gives way to the one Play starts next.
+                            // A chapter that has ended gives way to the one Play starts next.
                             onToggle = if (actions.queueSource == queueName && actions.currentVideoId != null &&
-                                (!books || actions.isPlaying || actions.currentVideoId == ready.getOrNull(from)?.videoId)) actions.togglePlayPause else null,
+                                !(books && !actions.isPlaying && progress.values.any { it.chapterId == actions.currentVideoId && (it.finished || it.chapterEnded) })) actions.togglePlayPause else null,
                             busy = actions.queueSource == queueName && actions.currentVideoId != null && actions.isPlaying && !actions.isSounding,
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
                         )

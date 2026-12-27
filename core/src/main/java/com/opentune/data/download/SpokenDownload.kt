@@ -7,6 +7,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -121,15 +122,20 @@ internal object SpokenDownload {
             http.newCall(request.build()).execute().use { response ->
                 // Removed meanwhile, its files are gone and stay so.
                 currentCoroutineContext().ensureActive()
-                val sent = listOf("ETag", "Last-Modified").mapNotNull { response.header(it) }
-                if (response.code == 416) {
-                    // Stopped with all of it here, or not a part of this file after all.
-                    if (response.header("Content-Range") == "bytes */$have") return
+                // Stopped with all of it here.
+                if (have > 0 && response.code == 416 && response.header("Content-Range") == "bytes */$have") return
+                // Some hosts don't look at If-Range: the rest of another version is no use. An ETag is in quotes, a date isn't.
+                val now = version?.let { response.header(if (it.startsWith("\"")) "ETag" else "Last-Modified") }
+                val rest = have > 0 && response.code == 206 && (now == null || now == version) &&
+                    response.header("Content-Range").orEmpty().startsWith("bytes $have-")
+                // Asked for the rest, it gave no use of it, and not for being busy: all of it, then.
+                if (have > 0 && !rest && response.code != 200 && response.code < 500 && response.code !in BUSY) {
+                    response.close()
+                    part.delete()
                     version = null
+                    startedOver++
+                    return transfer()
                 }
-                // Some hosts don't look at If-Range: the rest of another version is no use.
-                if (response.code == 206 && sent.isNotEmpty() && version !in sent) version = null
-                val rest = version != null && have > 0 && response.code == 206 && response.header("Content-Range").orEmpty().startsWith("bytes $have-")
                 // A host that doesn't do ranges, or has another version by now, sends all of it again.
                 if (!rest && response.code != 200) throw IOException("Audio unavailable")
                 if (response.header("Content-Type").orEmpty().substringBefore(';').trim().lowercase() in PAGES) throw IOException("Expected audio")
@@ -187,8 +193,9 @@ internal object SpokenDownload {
             if (!part.renameTo(target)) throw IOException("Could not save audio")
             target
         } finally {
-            // Nor kept on a phone that's nearly full: it would hold up its own next try, which waits for room.
-            if (whole || version == null || parts.usableSpace < KEEP_FREE_BYTES) { part.delete(); mark.delete() }
+            // Nor kept on a phone that's nearly full (it would hold up its own next try, which waits for room), or once removed.
+            val removed = !currentCoroutineContext().isActive && id !in Downloads.entries.value
+            if (whole || version == null || removed || Downloads.storageLow(parts.totalSpace, parts.usableSpace)) { part.delete(); mark.delete() }
         }
     } }
 
@@ -196,8 +203,9 @@ internal object SpokenDownload {
     private const val MAX_STARTED_OVER = 3
     /** Tries in a row that brought nothing: some half a minute without a connection. */
     private const val MAX_STUCK = 4
-    private const val KEEP_FREE_BYTES = 1_000_000_000L
     private const val DROP_WAIT_MS = 2_000L
 
+    /** Too slow, or too many requests: the same is asked again. */
+    private val BUSY = setOf(408, 429)
     private val PAGES = setOf("text/html", "application/xhtml+xml")
 }
