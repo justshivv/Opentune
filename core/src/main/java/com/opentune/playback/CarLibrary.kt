@@ -444,9 +444,7 @@ class CarLibrary(
         }
         val start = resumeIndex(saved) ?: return null
         val position = if (start == saved.index.coerceIn(songs.indices)) saved.positionMs.coerceAtLeast(0) else 0L
-        // Whole, from a song that isn't hidden: it's the listener's own queue, which plays on as it
-        // does on the phone, and what's left out of it here would be gone from the one saved.
-        return queue(songs, start, position, explicit = true, whole = true)
+        return queue(songs, start, position, explicit = true)
     }
 
     private fun queue(
@@ -455,11 +453,10 @@ class CarLibrary(
         position: Long,
         explicit: Boolean = false,
         download: Boolean = false,
-        whole: Boolean = false,
     ): MediaSession.MediaItemsWithStartPosition {
         val useLocal = download || !online()
         val items = songs.mapIndexedNotNull { index, song ->
-            if (!whole && hideExplicit() && song.isExplicit == true) return@mapIndexedNotNull null
+            if (hideExplicit() && song.isExplicit == true) return@mapIndexedNotNull null
             // A book is one recording: a chapter on the phone plays from there, whichever others stream.
             val file = if (useLocal || Audiobooks.isChapter(song.videoId)) Downloads.fileFor(song.videoId) else null
             if (download && file == null) return@mapIndexedNotNull null

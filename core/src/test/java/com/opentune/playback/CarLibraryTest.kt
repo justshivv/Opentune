@@ -623,9 +623,8 @@ class CarLibraryTest {
         browser.hideExplicit = { true }
         browser.online = { true }
         val result = requireNotNull(browser.resumeQueue())
-        // The queue stays whole, or the hidden song would be gone from the one saved.
-        assertEquals(songs.map { it.videoId }, result.mediaItems.map { it.mediaId })
-        assertEquals(2, result.startIndex)
+        assertEquals(listOf(songs.first().videoId, songs.last().videoId), result.mediaItems.map { it.mediaId })
+        assertEquals(1, result.startIndex)
         assertEquals(0L, result.startPositionMs)
         assertEquals("Third", browser.homeResumeItems().first().mediaMetadata.subtitle)
         val empty = CarLibrary(context) { QueueStore.Saved(listOf(refs[1]), 0, 35_000L) }
@@ -643,13 +642,13 @@ class CarLibraryTest {
         val tile = browser.homeResumeItems().first()
         assertEquals("First", tile.mediaMetadata.subtitle)
         val resumed = browser.resolve(listOf(tile), 0, 0L, currentItem = hidden.toMediaItem())
-        assertEquals(songs.first().videoId, resumed.mediaItems[resumed.startIndex].mediaId)
+        assertEquals(songs.first().videoId, resumed.mediaItems.single().mediaId)
         assertEquals(0, resumed.startIndex)
         assertEquals(0L, resumed.startPositionMs)
     }
 
     @Test
-    fun phoneRestartPreservesHiddenQueueAndCarResumeStartsPastIt() = runBlocking {
+    fun phoneRestartPreservesHiddenQueueWhileCarResumeSkipsIt() = runBlocking {
         val previous = AppSettings.library.value.hideExplicit
         QueueStore.init(context)
         val hidden = songs.last().copy(isExplicit = true)
@@ -665,8 +664,7 @@ class CarLibraryTest {
                 assertEquals(hidden.videoId, player.currentMediaItem?.mediaId)
                 val tile = MediaItem.Builder().setMediaId(CarLibrary.RESUME_QUEUE).build()
                 val result = car.resolve(listOf(tile), 0, 0L, currentItem = player.currentMediaItem)
-                assertEquals(2, result.mediaItems.size)
-                assertEquals(songs[1].videoId, result.mediaItems[result.startIndex].mediaId)
+                assertEquals(songs[1].videoId, result.mediaItems.single().mediaId)
                 assertEquals(0L, result.startPositionMs)
             } finally {
                 service.destroy()
