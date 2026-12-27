@@ -1638,6 +1638,13 @@ object AppSettings {
     /** On mobile data or another metered network; Wi-Fi under a VPN counts as Wi-Fi. */
     fun onMeteredNetwork(): Boolean = remembered({ meteredAnswer }, { meteredAnswer = it }, ::askMetered)
 
+    /** Whether the connection there is now is Wi-Fi or the like; null with none, where [onMeteredNetwork] says no as well. */
+    fun unmeteredNow(): Boolean? {
+        val cm = connectivity ?: return true
+        cm.getNetworkCapabilities(cm.activeNetwork) ?: return null
+        return com.opentune.data.UnmeteredNetwork.available(cm)
+    }
+
     private fun askMetered(): Boolean {
         val cm = connectivity ?: return false
         cm.getNetworkCapabilities(cm.activeNetwork) ?: return false

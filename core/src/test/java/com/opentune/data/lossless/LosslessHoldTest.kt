@@ -1,0 +1,59 @@
+package com.opentune.data.lossless
+
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+@org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
+@org.robolectric.annotation.Config(sdk = [35], application = android.app.Application::class)
+class LosslessHoldTest {
+    private var now = 0L
+    private val hold = LosslessHold { now }
+    private fun minute(kbps: Long) { now += 60_000; hold.fetched(kbps * 10_000 / 8, 10_000) }
+
+    @Test fun itEndsOnceTheConnectionHasBeenFastForAWhile() {
+        assertFalse(hold.holds { true })
+        hold.begin()
+        repeat(3) { minute(5_000) }
+        assertTrue(hold.holds { true })
+        // One slow stretch starts the wait again.
+        minute(300)
+        repeat(3) { minute(5_000) }
+        assertTrue(hold.holds { true })
+        // A song's last few kilobytes don't.
+        hold.fetched(4_000, 40)
+        minute(5_000)
+        assertFalse(hold.holds { true })
+    }
+
+    @Test fun leavingMobileDataEndsIt() {
+        hold.begin()
+        assertFalse(hold.holds { false })
+        assertFalse("and it's over back on mobile data", hold.holds { true })
+        hold.begin()
+        hold.end()
+        assertFalse(hold.holds { true })
+    }
+
+    @Test fun aHiResFileNeedsAFasterConnection() {
+        hold.begin(kbps = 3_000)
+        repeat(5) { minute(3_000) }
+        assertTrue(hold.holds { true })
+        repeat(4) { minute(5_000) }
+        assertFalse(hold.holds { true })
+    }
+
+    private fun looks(vararg ahead: Long, loading: Boolean = true) = Draining().let { d -> ahead.map { d.look("a", it, loading) }.last() }
+
+    @Test fun aStreamRunningOutIsNoticedBeforeItStops() {
+        assertTrue(looks(18_000, 17_200, 16_400, 15_500, 14_600, 13_700, 12_800, 11_900))
+        assertTrue("slowly too", looks(14_400, 14_050, 13_700, 13_350, 13_000, 12_650, 12_300, 11_950))
+        // Low but filling, as at a song's start; holding its own; or with plenty left.
+        assertFalse(looks(1_000, 2_000, 3_000, 4_000, 5_000, 6_000, 7_000, 8_000))
+        assertFalse(looks(11_000, 11_000, 10_900, 10_900, 10_900, 10_800, 10_800, 10_800))
+        assertFalse(looks(90_000, 89_000, 88_000, 87_000, 86_000, 85_000, 84_000, 83_000))
+        // Nothing being fetched, or a seek past what was ready.
+        assertFalse(looks(18_000, 17_000, 16_000, 15_000, 14_000, 13_000, 12_000, 11_000, loading = false))
+        assertFalse(looks(60_000, 59_000, 58_000, 57_000, 56_000, 55_000, 54_000, 500))
+    }
+}
