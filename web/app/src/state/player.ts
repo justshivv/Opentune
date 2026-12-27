@@ -152,6 +152,10 @@ function getDecks(): Promise<Deck[]> {
         trackLog.e(`stopped: ${message}`, videoId);
         usePlayer.setState({ status: 'error', error: message });
       };
+      engine.onLoudness = (loudnessDb) => {
+        deck.loudnessDb = loudnessDb;
+        applyVolumes();
+      };
       engine.onRecovered = (track) => {
         if (decks?.[active] !== deck) return;
         // Keep YouTube Music's title and artist: without the queue's track the
@@ -190,7 +194,7 @@ function applyVolumes() {
   }
 }
 
-/** Notes the measured loudness of what [deck] now plays (none for add-on and JioSaavn files) and applies it. */
+/** Notes the measured loudness of what [deck] now plays (none for a Telegram song) and applies it. */
 function setLoudness(deck: Deck, track: LoadedTrack) {
   deck.loudnessDb = track.loudnessDb;
   applyVolumes();
