@@ -70,8 +70,9 @@ class EngineRaceTest {
     }
 
     @Test fun theFirstStillWinsIfItAnswersBeforeTheSecond() = runBlocking {
+        val began = CompletableDeferred<Unit>()
         val secondStopped = CompletableDeferred<Unit>()
-        val won = race({ asked.await(); "first" }, { try { awaitCancellation() } finally { secondStopped.complete(Unit) } })
+        val won = race({ began.await(); "first" }, { try { began.complete(Unit); awaitCancellation() } finally { secondStopped.complete(Unit) } })
         assertTrue(won?.value == "first" && won.first)
         withTimeout(2_000) { secondStopped.await() }
     }
@@ -130,12 +131,13 @@ class EngineRaceTest {
     }
 
     @Test fun givingUpStopsBothWays() = runBlocking {
+        val began = CompletableDeferred<Unit>()
         val stopped = AtomicInteger(0)
         val job = launch {
             race({ try { awaitCancellation() } finally { stopped.incrementAndGet() } },
-                { try { awaitCancellation() } finally { stopped.incrementAndGet() } })
+                { try { began.complete(Unit); awaitCancellation() } finally { stopped.incrementAndGet() } })
         }
-        asked.await()
+        began.await()
         job.cancel()
         withTimeout(2_000) { while (stopped.get() < 2) delay(10) }
         assertEquals(2, stopped.get())
