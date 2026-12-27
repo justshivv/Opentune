@@ -38,4 +38,6 @@ internal object NativeAudio {
     /** Frames played, frames waiting, underruns, streaming (1) or failed (0). */
     @JvmStatic external fun usbState(handle: Long): LongArray
     @JvmStatic external fun usbClose(handle: Long)
+    /** Stops and closes the stream, copying the PCM still in its ring into [buffer]; returns bytes copied. */
+    @JvmStatic external fun usbCloseAndDrain(handle: Long, buffer: ByteBuffer, capacity: Int): Int
 }

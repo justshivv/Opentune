@@ -349,4 +349,28 @@ Java_com_opentune_playback_nativeout_NativeAudio_usbClose(JNIEnv*, jclass, jlong
     delete s;
 }
 
+/**
+ * Stops and closes the stream like usbClose, first copying up to [capacity]
+ * bytes of PCM still waiting in its ring into [buffer] and returning the
+ * bytes copied. Pausing uses this to hand the DAC back to Android without
+ * losing the audio already queued for the device.
+ */
+JNIEXPORT jint JNICALL
+Java_com_opentune_playback_nativeout_NativeAudio_usbCloseAndDrain(JNIEnv* env, jclass, jlong handle, jobject buffer, jint capacity) {
+    auto* s = reinterpret_cast<Stream*>(handle);
+    if (s == nullptr) return 0;
+    s->stop();
+    int drained = 0;
+    if (buffer != nullptr && capacity > 0) {
+        auto* data = static_cast<uint8_t*>(env->GetDirectBufferAddress(buffer));
+        if (data != nullptr) {
+            size_t n = std::min(static_cast<size_t>(capacity), s->ring.readable());
+            n = n / static_cast<size_t>(s->frameBytes) * static_cast<size_t>(s->frameBytes);
+            if (n > 0) drained = static_cast<int>(s->ring.read(data, n));
+        }
+    }
+    delete s;
+    return drained;
+}
+
 }  // extern "C"
