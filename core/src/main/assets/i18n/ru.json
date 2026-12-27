@@ -4886,5 +4886,10 @@
   "Up to date": "Обновлено",
   "Update available": "Доступно обновление",
   "Update now": "Обновить сейчас",
-  "The watch isn't on Wi-Fi. Connect it and try again.": "Часы не подключены к Wi-Fi. Подключите их и повторите попытку."
+  "The watch isn't on Wi-Fi. Connect it and try again.": "Часы не подключены к Wi-Fi. Подключите их и повторите попытку.",
+  "1 song appears more than once": "1 трек повторяется",
+  "Remove 1 copy": "Убрать 1 копию",
+  "Remove {0} copies": "Убрать копии ({0})",
+  "Tap a copy to keep or remove it": "Нажмите на копию, чтобы оставить или убрать её",
+  "{0} songs appear more than once": "Повторяющихся треков: {0}"
 }

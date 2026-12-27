@@ -4886,5 +4886,10 @@
   "Up to date": "最新",
   "Update available": "アップデートがあります",
   "Update now": "今すぐ更新",
-  "The watch isn't on Wi-Fi. Connect it and try again.": "ウォッチが Wi-Fi に接続されていません。接続してもう一度お試しください。"
+  "The watch isn't on Wi-Fi. Connect it and try again.": "ウォッチが Wi-Fi に接続されていません。接続してもう一度お試しください。",
+  "1 song appears more than once": "1 曲が重複しています",
+  "Remove 1 copy": "1 件のコピーを削除",
+  "Remove {0} copies": "{0} 件のコピーを削除",
+  "Tap a copy to keep or remove it": "コピーをタップして残すか削除するかを選びます",
+  "{0} songs appear more than once": "{0} 曲が重複しています"
 }
