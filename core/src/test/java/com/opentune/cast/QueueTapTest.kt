@@ -649,6 +649,22 @@ class QueueTapTest {
         assertFalse(phone.playWhenReady)
     }
 
+    // Given up on too soon: it plays what it was sent, and the phone goes on from there.
+    @Test fun aSpeakerThatStartsLateIsFollowed() = casting("a" to CONTEXT, "b" to CONTEXT) {
+        ma.sayMs = 1_500
+        player.setMediaItems(listOf(song("x", CONTEXT), song("y", CONTEXT)), 0, 42_000)
+        settle(500)
+        ShadowLooper.idleMainLooper(MusicAssistantPlayer.HAND_OFF_GIVE_UP_MS + 200, java.util.concurrent.TimeUnit.MILLISECONDS)
+        waitUntil { ma.playing() == "x" && shown() == listOf("x", "y") }
+        settle(300)
+        ma.sayMs = 0
+        tap(1)
+        waitUntil { ma.playing() == "y" && player.currentMediaItemIndex == 1 }
+        settle(300)
+        val phone = takeBack()
+        assertEquals("y", phone.currentMediaItem?.mediaId?.substringBefore('0'))
+    }
+
     // Started from Music Assistant: a song of another of its services, which the phone can't play.
     @Test fun editsComeBackWhileTheSpeakerIsOnAnotherServicesSong() = casting("a" to CONTEXT, "b" to CONTEXT, "c" to CONTEXT, "d" to CONTEXT) {
         player.removeMediaItem(1)

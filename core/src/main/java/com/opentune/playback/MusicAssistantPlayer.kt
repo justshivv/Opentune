@@ -230,20 +230,20 @@ class MusicAssistantPlayer(
         }
         val end = items.size
         items.addAll(rest)
+        if (current.localConfiguration == null) {
+            // Another service's song, which the phone can't play: it goes to the next of its own, on the
+            // speaker or not sent there, or the last before it.
+            val on = shown.indexOfFirst { it.item === current }.takeIf { it >= 0 } ?: shown.indexOfFirst { it.id == queue.itemId }
+            fun here(row: Row) = items.indexOfFirst { it === row.item && it.localConfiguration != null }.takeIf { it >= 0 }
+            val near = shown.drop(on + 1).firstNotNullOfOrNull(::here) ?: end.takeIf { rest.isNotEmpty() }
+                ?: shown.take(on.coerceAtLeast(0)).asReversed().firstNotNullOfOrNull(::here)
+            return onPhone(items, near ?: 0, skipped, placeMs = 0L)
+        }
         val index = items.indexOfFirst { it === current }.takeIf { it >= 0 }
             ?: items.indexOfFirst { received[it] != null && received[it] == queue.itemId }.takeIf { it >= 0 }
             ?: items.indexOfFirst { it.mediaId == current.mediaId }.takeIf { it >= 0 }
-            ?: if (current.localConfiguration != null) {
-                // A speaker-side addition may start while a phone edit is still pending.
-                items.add(end, current)
-                end
-            } else {
-                // Another service's song, which the phone can't play: it goes to the next of its own there, or the last.
-                val on = shown.indexOfFirst { it.id == queue.itemId }
-                fun here(row: Row) = items.indexOfFirst { it === row.item }.takeIf { it >= 0 }
-                val near = shown.drop(on + 1).firstNotNullOfOrNull(::here) ?: shown.take(on.coerceAtLeast(0)).asReversed().firstNotNullOfOrNull(::here)
-                return onPhone(items, near ?: 0, skipped, placeMs = 0L)
-            }
+            // A speaker-side addition may start while a phone edit is still pending.
+            ?: end.also { items.add(it, current) }
         return onPhone(items, index, skipped)
     }
 
@@ -395,6 +395,8 @@ class MusicAssistantPlayer(
             taken = true
             untaken = null
         }
+        // Later than it was given up on, it plays what it was sent after all: the phone follows it again.
+        if (untaken != null && local == null && oursPlaying()) untaken = null
         val l = local?.takeIf { it.sending } ?: return
         val since = l.since ?: return
         val q = ma.queue.value
@@ -692,7 +694,7 @@ class MusicAssistantPlayer(
             else {
                 // It goes nowhere: a drag meant for that song isn't made, and Play is a press to act on.
                 // Nor is one meant for a later step from there, now a song short.
-                if (skipTo == to || skipIsStep) skipTo = null
+                if (skipTo == to || (!stays && skipIsStep)) skipTo = null
                 if (pendingPlayUntil == playing && leftPlaying != true) pendingPlay = null
             }
             if (stays || !plays) {
