@@ -339,6 +339,9 @@ object SpotifySync {
                     )
                 }
             }
+            // Signing in asks for every song afresh, but only once: picking up after a lost
+            // connection doesn't search again for the ones already not found.
+            if (request.force && act.trigger != Trigger.RECONNECT) missed.clear()
             // The attempt is kept before reading, so a failure (or the
             // app dying mid-read) backs automatic looks off instead of
             // re-triggering on every page and tab.
@@ -445,8 +448,6 @@ object SpotifySync {
     }
 
     private suspend fun run(gen: Long, cookie: String, force: Boolean, withMixes: Boolean) {
-        // Signing in asks for every song afresh, in this sync or the one that finishes it after a lost connection.
-        if (force) missed.clear()
         // The saved state was read before the due check in sync(): started
         // before it's read, the one-time re-read below ran again.
         // One-time: playlists stored before credits were kept whole are
@@ -499,7 +500,7 @@ object SpotifySync {
                 // Nothing read or nothing found (a failed read, YouTube Music refusing searches):
                 // the songs kept stay, and no version is kept, so the next sync reads it again
                 // instead of holding an empty playlist as up to date for good.
-                com.opentune.data.DebugLog.i(TAG, "${list.name}: no songs this time (${items.size} read); trying again next sync")
+                com.opentune.data.DebugLog.i(TAG, "${list.name}: no songs this time (${items.size} read); reading it again next sync")
                 LibraryStore.putSpotifyPlaylistRefs(list.id, list.name, have[list.id]?.songs.orEmpty(), null, list.imageUrl)
             } else {
                 LibraryStore.putSpotifyPlaylistRefs(list.id, list.name, songs, revision, list.imageUrl)
