@@ -1140,6 +1140,7 @@ object StreamResolver {
 
             repeat(DOWNLOAD_ATTEMPTS) { attempt ->
                 if (attempt > 0) delay(DOWNLOAD_RETRY_MS)
+                com.opentune.playback.SongFirst.await()
                 // Fresh each time. Responses are only cached once a client has
                 // answered, and re-deriving a URL from a cached response produces
                 // the same URL that just failed to probe — so carrying the map
@@ -1170,6 +1171,8 @@ object StreamResolver {
 
             val format = if (requireM4a) "MP4" else "Opus"
             TrackLog.w(TAG, "no client or InnerTubeX minted a usable $format URL for $videoId; extracting")
+            // One extraction runs at a time: the song being waited for goes first.
+            com.opentune.playback.SongFirst.await()
             runCatching {
                 newPipeStream(videoId) { candidates ->
                     // Capped the same way as the player-response selection, off
