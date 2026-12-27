@@ -27,7 +27,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.materialkolor.PaletteStyle
-import com.materialkolor.rememberDynamicColorScheme
 import com.opentune.data.settings.PaletteStyleOption
 import com.opentune.data.settings.ThemeMode
 import com.opentune.data.settings.ThemeSettings
@@ -60,10 +59,10 @@ fun songAccents(): Pair<Color, Color> {
     val seed = LocalArtworkSeed.current
     val theme = MaterialTheme.colorScheme
     if (seed == null) return theme.primary to theme.tertiary
-    val scheme = rememberDynamicColorScheme(
-        seedColor = seed,
-        isDark = theme.background.red + theme.background.green + theme.background.blue < 1.5f,
-        isAmoled = false,
+    val scheme = rememberScheme(
+        seed = seed,
+        dark = theme.background.red + theme.background.green + theme.background.blue < 1.5f,
+        black = false,
         style = PaletteStyle.Vibrant,
     )
     val primary by animateColorAsState(scheme.primary, tween(600), label = "songPrimary")
@@ -89,12 +88,10 @@ fun OpenTuneTheme(
     val expressive = expressiveLook()
     val context = LocalContext.current
 
-    val generated = rememberDynamicColorScheme(
-        seedColor = seed ?: Color(settings.seedColor),
-        isDark = dark,
-        isAmoled = settings.pureBlack,
-        style = settings.paletteStyle.toPaletteStyle(),
-    )
+    val generatedSeed = seed ?: Color(settings.seedColor)
+    val generated = remember(generatedSeed, dark, settings.pureBlack, settings.paletteStyle) {
+        EarlyScheme.of(generatedSeed, dark, settings.pureBlack, settings.paletteStyle)
+    }
     val wallpaper = if (useWallpaper) wallpaperScheme(context, dark) else null
     val accentSeed = seed ?: wallpaper?.primary ?: Color(settings.seedColor)
     val base = when {
@@ -128,10 +125,10 @@ fun OpenTuneTheme(
 @Composable
 fun PlayerTheme(seed: Color?, settings: ThemeSettings, neutral: Boolean = false, active: Boolean = true, content: @Composable () -> Unit) {
     val expressive = expressiveLook()
-    val scheme = rememberDynamicColorScheme(
-        seedColor = seed ?: Color(settings.seedColor),
-        isDark = true,
-        isAmoled = settings.pureBlack,
+    val scheme = rememberScheme(
+        seed = seed ?: Color(settings.seedColor),
+        dark = true,
+        black = settings.pureBlack,
         // The Material look keeps the cover's own colour in the buttons over near-neutral
         // backgrounds (Content), where Vibrant shifts the hue and tints the whole player.
         style = if (expressive) PaletteStyle.Content else PaletteStyle.Vibrant,

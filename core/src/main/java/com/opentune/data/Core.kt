@@ -1,6 +1,7 @@
 package com.opentune.data
 
 import android.app.Application
+import android.content.Context
 import com.opentune.data.account.AccountStore
 import com.opentune.data.autoeq.AutoEq
 import com.opentune.data.covers.AlbumCovers
@@ -47,7 +48,11 @@ object Core {
         // absence is not a default but a loss (the saved queue would read
         // as none for a service start; Spotify picks would mint an
         // unpersisted device id and miss the kept session).
+        // Asked first: reading the settings may write them.
+        val savedSettings = app.getSharedPreferences("settings", Context.MODE_PRIVATE).all.isNotEmpty()
         AppSettings.init(app)
+        // Before the lane below makes the stores' files, whose absence is what tells a new install.
+        if (phone) Welcome.settleIfNew(app, savedSettings)
         if (phone) com.opentune.data.UpdateLock.init(app)
         QueueStore.init(app)
         com.opentune.data.spotify.SpotifyWebPlayer.init(app)

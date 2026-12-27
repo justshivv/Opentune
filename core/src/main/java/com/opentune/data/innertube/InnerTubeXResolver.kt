@@ -93,7 +93,17 @@ object InnerTubeXResolver {
             )
             // Not in a process started only for a background job: the BotGuard WebView is heavy.
             com.opentune.data.AppInUse.started.first { it }
-            warm(WARM_DELAY_MS)
+            // Android's WebView itself, loaded here on a thread of its own: left to the first
+            // WebView, that's done on the main thread, and right after an install it takes longest.
+            // On a new install that's a quiet moment of the welcome, and the rest waits for Home.
+            val fresh = com.opentune.data.settings.AppSettings.ui.value.welcome == com.opentune.data.settings.WelcomeState.DUE
+            com.opentune.data.Welcome.awaitQuiet()
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                delay(WARM_DELAY_MS / 2)
+                runCatching { android.webkit.WebSettings.getDefaultUserAgent(app) }
+            }
+            com.opentune.data.Welcome.awaitDone()
+            warm(if (fresh) FRESH_WARM_DELAY_MS else WARM_DELAY_MS / 2)
         }
     }
 
@@ -402,6 +412,8 @@ object InnerTubeXResolver {
     private const val EXCLUDE_MS = 10 * 60 * 1000L
     private const val MAX_REMEMBERED = 64
     private const val WARM_DELAY_MS = 2_000L
+    /** After the welcome: Home is loading for the first time, on code that isn't compiled yet. */
+    private const val FRESH_WARM_DELAY_MS = 5_000L
     private const val BOOTSTRAP_KEY = "player_bootstrap"
     private const val CIPHER_DISPATCHER_HOLDER = "com.metrolist.innertubex.cipher.CipherDispatcher_jvmKt"
     private const val CIPHER_DISPATCHER_FIELD = "cipherDispatcher"

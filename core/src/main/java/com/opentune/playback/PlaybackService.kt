@@ -440,7 +440,13 @@ class PlaybackService : MediaLibraryService() {
         // deferred startup work waiting on an opening that is not coming:
         // the resolver and its neighbours are in that queue. When the
         // opening did begin, this does nothing and the gate keeps its hold.
-        com.opentune.data.OpeningGate.openForBackgroundStart()
+        // Nor on a new install: Android's Bluetooth looks into every media app
+        // as it's installed, which starts this service with nothing to play,
+        // and the whole queue then ran over the app's first opening. There the
+        // gate's own fallback opens it seconds later if the app isn't opened.
+        if (com.opentune.data.settings.AppSettings.ui.value.welcome != com.opentune.data.settings.WelcomeState.DUE) {
+            com.opentune.data.OpeningGate.openForBackgroundStart()
+        }
         super.onCreate()
         val context: Context = this
         // What Dolby this device can decode or pass on, before any add-on is asked for it.

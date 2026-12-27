@@ -25,7 +25,6 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
 import com.opentune.data.account.AccountStore
-import androidx.compose.animation.togetherWith
 import com.opentune.data.settings.AppSettings
 import com.opentune.data.settings.WelcomeState
 import com.opentune.ui.AppRoot
@@ -169,11 +168,16 @@ class MainActivity : ComponentActivity(), PipHost {
             window.decorView.post { window.decorView.post { restoreFrameReady = true } }
         }
         splash.setOnExitAnimationListener { provider ->
+            // Leaving, the splash puts the theme's own bar colours back over the page's.
+            com.opentune.ui.theme.splashesGone.intValue++
             // A short fade over the same mark in the same place: only the seam goes.
             provider.view.animate().alpha(0f).setDuration(90).withEndAction { provider.remove(); com.opentune.data.OpeningTrace.mark(com.opentune.data.OpeningTrace.SPLASH_GONE) }.start()
         }
-        com.opentune.data.innertube.Innertube.regionOverride = com.opentune.data.UserCountry.quick(this)
-            ?: android.content.res.Resources.getSystem().configuration.locales[0].country.takeIf { it.length == 2 }
+        // Beside the first frame, not before it: these ask the phone's own service, which on a busy
+        // phone answers late. The language's region is read here, before the next line changes it.
+        val languageRegion = java.util.Locale.getDefault().country
+        Thread({ com.opentune.data.innertube.Innertube.regionOverride = com.opentune.data.UserCountry.quick(applicationContext, languageRegion) }, "startup-country")
+            .apply { isDaemon = true }.start()
         java.util.Locale.setDefault(resources.configuration.locales[0])
         enableEdgeToEdge()
         com.opentune.ui.components.GlassPerformance.init(this)
@@ -190,10 +194,12 @@ class MainActivity : ComponentActivity(), PipHost {
         // welcome skips it: the welcome comes first, with no mark over it. So does
         // a warm relaunch in a process that already played it (back out, tap the
         // icon again): the opening is a cold start's, never a return's.
-        val openingPlays = savedInstanceState == null && !Opening.played && intent?.action == Intent.ACTION_MAIN &&
-                AppSettings.ui.value.openingAnimation && !AppSettings.ui.value.reduceAnimation &&
-                AppSettings.ui.value.welcome != WelcomeState.DUE
-        if (openingPlays) com.opentune.data.OpeningGate.begin() else com.opentune.data.OpeningGate.skip()
+        val opens = savedInstanceState == null && !Opening.played && intent?.action == Intent.ACTION_MAIN &&
+                AppSettings.ui.value.openingAnimation && !AppSettings.ui.value.reduceAnimation
+        // A new install's welcome plays the mark itself, over its own page, and opens the gate as
+        // it lands: the start-up work waits for it there too.
+        val openingPlays = opens && AppSettings.ui.value.welcome != WelcomeState.DUE
+        if (opens) com.opentune.data.OpeningGate.begin() else com.opentune.data.OpeningGate.skip()
         // Watching the small window reads the player view model; when the opening
         // plays that waits until the app has composed under the mark (below), so
         // the first frame is the mark alone.
@@ -233,25 +239,11 @@ class MainActivity : ComponentActivity(), PipHost {
                                 LaunchedEffect(required) { if (required != null && vm.isPlaying.value) vm.togglePlayPause() }
                                 if (required != null) com.opentune.ui.settings.UpdateRequiredScreen(required!!, behind) else {
                                     // A fresh install's welcome comes first; Home, built after it, starts from the picks.
-                                    androidx.compose.animation.AnimatedContent(
-                                        ui.welcome == WelcomeState.DUE,
-                                        transitionSpec = {
-                                            if (ui.reduceAnimation) {
-                                                androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(160)) togetherWith
-                                                        androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(120))
-                                            } else {
-                                                (androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(320, delayMillis = 80)) +
-                                                        androidx.compose.animation.scaleIn(androidx.compose.animation.core.tween(420), initialScale = 0.96f)) togetherWith
-                                                        androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(200))
-                                            }
-                                        },
-                                        label = "welcome",
-                                    ) { welcome ->
-                                        val page: @androidx.compose.runtime.Composable () -> Unit = {
-                                            if (welcome) WelcomeScreen(onDone = {}) else AppRoot(vm, mountStage)
-                                        }
-                                        page()
-                                    }
+                                    com.opentune.ui.welcome.WelcomeThenApp(
+                                        due = ui.welcome == WelcomeState.DUE,
+                                        reduceMotion = ui.reduceAnimation,
+                                        welcome = { onLastStep -> WelcomeScreen(onDone = {}, onLastStep = onLastStep) },
+                                    ) { stage -> AppRoot(vm, minOf(stage, mountStage)) }
                                 }
                                 // The floating hosts mount last, with the
                                 // rest of the final chunk: nothing they show
