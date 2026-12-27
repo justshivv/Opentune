@@ -448,14 +448,18 @@ class CarLibraryTest {
                 val mixed = listOf(Song("book:first/1.mp3", "Chapter", "Reader", null)) + long.take(60)
                 start(list(mixed, 0), true)
                 assertTrue(CarQueue.shuffling(player) && order() != mixed.map { it.videoId })
+                val kept = CarQueue.order()
+                assertEquals(mixed.map { it.videoId }.toSet() - order().first(), kept!!.toSet())
                 SingleSongPlayback.reset(null, null)
                 val back = mixed.map { it.toMediaItem() }
-                player.setMediaItems(back.take(1) + back.drop(1).reversed(), 0, 0L)
-                CarQueue.restored(back, 0, QueueStore.trimmed(QueueStore.Saved(mixed.map(SongRef::of), 0, 0L, order = CarQueue.order() ?: back.drop(1).map { it.mediaId })).order)
+                val byId = back.associateBy { it.mediaId }
+                val playing = order()
+                player.setMediaItems(playing.map(byId::getValue), 0, 0L)
+                CarQueue.restored(back, 0, kept)
                 assertTrue(CarQueue.shuffling(player))
                 // Off, it goes back to the list's own order, though the app was closed in between.
                 button.toggleShuffle(player)
-                assertEquals(mixed.map { it.videoId }, order())
+                assertEquals(playing.take(1) + (mixed.map { it.videoId } - playing.first()), order())
                 // Radio stations stay in the order they're listed in.
                 start(shuffled, true)
                 val stations = (1..5).map { Song("radio:$it", "Station $it", "", null) }

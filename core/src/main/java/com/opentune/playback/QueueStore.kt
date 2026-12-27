@@ -86,7 +86,7 @@ object QueueStore {
         runCatching { file?.delete() }
     }
 
-    private const val MAX_SONGS = 200
+    internal const val MAX_SONGS = 200
     /** Songs already played kept before the current one when a long queue is cut. */
     private const val PLAYED_KEPT = 20
 }
