@@ -55,3 +55,14 @@ describe('Apple motion artwork matching', () => {
     expect(matches(found, 'Husn', 'Anuv Jain', null)).toBe(false);
   });
 });
+
+describe('album names', () => {
+  it("takes Apple's single and EP suffixes for the same release", () => {
+    const found = { title: 'Woman', artist: 'Doja Cat', album: 'Woman - Single' };
+    expect(matches(found, 'Woman', 'Doja Cat', 'Woman')).toBe(true);
+    expect(matches({ ...found, album: 'Woman - EP' }, 'Woman', 'Doja Cat', 'Woman')).toBe(true);
+    expect(matches({ ...found, album: 'Planet Her' }, 'Woman', 'Doja Cat', 'Woman')).toBe(false);
+    // A name that only ends in the word is left as it is.
+    expect(matches({ ...found, album: 'The Single' }, 'Woman', 'Doja Cat', 'The')).toBe(false);
+  });
+});
