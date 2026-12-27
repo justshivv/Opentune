@@ -101,3 +101,10 @@ internal class CollectionLoader(
 }
 
 private fun CachedCollection.filtered() = copy(collection = collection.copy(songs = ContentFilter.songs(collection.songs)))
+
+/** A partial page can be browsed, but only the finished result can start a list queue. */
+internal class CollectionPresentation(preview: Collection?, result: UiState<Collection>) {
+    // The two flows may reach Compose in different frames. Always prefer the finished list.
+    val state: UiState<Collection> = if (result is UiState.Success) result else preview?.let { UiState.Success(it) } ?: result
+    val canStartQueue = result is UiState.Success && result.data.songs.isNotEmpty()
+}

@@ -978,7 +978,11 @@ object MusicRepository {
         val owner = com.opentune.data.library.LibraryCache.owner()
         // A change made here while the pages are read means what's read is already out of date.
         val edits = com.opentune.data.library.LibraryCache.editMark(browseId)
-        loadCollection(browseId, onPage).also { com.opentune.data.library.LibraryCache.save(it, owner, since = edits) }
+        var whole = true
+        loadCollection(browseId, onPage, onIncomplete = { whole = false }).also {
+            // Part of a playlist is shown, but not kept as if it were all of it.
+            if (whole) com.opentune.data.library.LibraryCache.save(it, owner, since = edits)
+        }
     }
 
     private val bareRadioId = Regex("^RD[A-Za-z0-9_-]{11}$")
@@ -1012,6 +1016,8 @@ object MusicRepository {
         browse: suspend (String) -> JsonObject = { Innertube.browse(it) },
         browseContinuation: suspend (String) -> JsonObject = { Innertube.browseContinuation(it) },
         mixQueue: suspend (String) -> JsonObject = { Innertube.mixQueue(it) },
+        /** The playlist goes on, but no more of it could be read. */
+        onIncomplete: () -> Unit = {},
     ): Collection {
         val mixId = endlessMixId(browseId)
         if (mixId != null) {
@@ -1061,6 +1067,8 @@ object MusicRepository {
             onPage?.invoke(snapshot())
             token = next.continuation
         }
+        // A repeated token or the page limit can leave a usable but incomplete playlist.
+        if (token != null) onIncomplete()
         return snapshot()
     }
 

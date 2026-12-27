@@ -6,6 +6,14 @@ import org.junit.Assert.assertNotEquals
 import org.junit.Test
 
 class QueueShuffleTest {
+    @Test fun all1400Tracks() {
+        val songs = (1..1400).toList()
+        val a = QueueShuffle.uniform(songs, Random(1))
+        val b = QueueShuffle.uniform(songs, Random(2))
+        assertEquals(songs, a.sorted())
+        assertEquals(songs, b.sorted())
+        assertNotEquals(a.take(20), b.take(20))
+    }
     /** A queue entry: its id, and whether it's the list's own song (not queued by hand, not AutoPlay's). */
     private data class Q(val id: String, val list: Boolean = true)
 
