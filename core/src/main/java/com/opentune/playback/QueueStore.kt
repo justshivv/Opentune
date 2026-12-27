@@ -25,6 +25,8 @@ object QueueStore {
         val shuffle: Boolean = false,
         /** With [shuffle], the songs are in the order they play in; else the player mixes them itself, as every queue saved before this was. */
         val mixed: Boolean = false,
+        /** With [mixed], the ids of the songs shuffle moved, in the order turning it off puts them back in. */
+        val order: List<String>? = null,
         val repeat: Int = 0,
     )
 
@@ -62,6 +64,7 @@ object QueueStore {
             songs = saved.songs.subList(start, start + max).toList(),
             index = index - start,
             tiers = saved.tiers?.drop(start)?.take(max),
+            order = saved.order?.let { ids -> saved.songs.subList(start, start + max).mapTo(HashSet()) { it.videoId }.let { kept -> ids.filter { it in kept } } },
         )
     }
 

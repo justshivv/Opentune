@@ -1217,7 +1217,7 @@ class PlaybackService : MediaLibraryService() {
         if (items.isEmpty()) return
         player.setMediaItems(items, saved.index.coerceIn(items.indices), saved.positionMs.coerceAtLeast(0))
         restoredEpisode = items[saved.index.coerceIn(items.indices)].mediaId
-        if (saved.shuffle && saved.mixed) CarQueue.restored(items, player.currentMediaItemIndex)
+        if (saved.shuffle && saved.mixed) CarQueue.restored(items, player.currentMediaItemIndex, saved.order)
         else player.shuffleModeEnabled = saved.shuffle
         player.repeatMode = saved.repeat
     }
@@ -1291,6 +1291,7 @@ class PlaybackService : MediaLibraryService() {
             tiers = tiers.takeIf { t -> t.any { it != QueueTier.CONTEXT } },
             shuffle = player.shuffleModeEnabled || CarQueue.shuffling(player),
             mixed = !player.shuffleModeEnabled && CarQueue.shuffling(player),
+            order = CarQueue.order(),
             repeat = player.repeatMode,
         )
     }
@@ -1783,7 +1784,10 @@ class PlaybackService : MediaLibraryService() {
             controller: MediaSession.ControllerInfo,
             mediaItems: MutableList<MediaItem>,
         ): ListenableFuture<MutableList<MediaItem>> = scope.future {
-            withContext(Dispatchers.IO) { mediaItems.map { car.toQueueItem(it) }.toMutableList() }
+            withContext(Dispatchers.IO) { mediaItems.flatMap {
+                // The car's Shuffle row stands for its whole list.
+                if (it.mediaId.startsWith(CarLibrary.SHUFFLE)) car.resolve(listOf(it), 0, 0L).mediaItems.shuffled() else listOf(car.toQueueItem(it))
+            }.toMutableList() }
         }
 
         override fun onSetMediaItems(
@@ -2079,6 +2083,7 @@ class PlaybackService : MediaLibraryService() {
         if (songs.isNotEmpty()) {
             // A new queue: a shuffle of the last one goes with it.
             SingleSongPlayback.reset(null, null)
+            if (player !is MusicAssistantPlayer && player.shuffleModeEnabled) player.shuffleModeEnabled = false
             player.setMediaItems(songs.map { it.toMediaItem() }, 0, 0L)
             player.prepare()
         }

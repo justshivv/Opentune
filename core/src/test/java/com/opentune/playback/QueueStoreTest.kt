@@ -17,6 +17,13 @@ class QueueStoreTest {
     }
 
     @Test
+    fun aLongQueueKeepsTheOrderBeforeShuffleOfTheSongsItKeeps() {
+        val saved = QueueStore.Saved(songs(500), index = 300, positionMs = 0, shuffle = true, mixed = true, order = List(500) { "id${499 - it}" })
+        val kept = QueueStore.trimmed(saved, max = 200)
+        assertEquals(kept.songs.map { it.videoId }.reversed(), kept.order)
+    }
+
+    @Test
     fun aLongQueueKeepsTheSongPlaying() {
         val saved = QueueStore.Saved(songs(500), index = 300, positionMs = 42_000)
         val kept = QueueStore.trimmed(saved, max = 200)

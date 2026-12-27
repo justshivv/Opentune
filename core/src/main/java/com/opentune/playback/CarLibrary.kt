@@ -1319,7 +1319,7 @@ class CarLibrary(
             (online() && parent in fallbackPages)) children(parent, browser)
         // A server's list and a mix are cut to what's on the phone while there's no connection, without a note of it.
         // One already here does if the server can't be reached.
-        else if (online() && (parent.startsWith(SERVER_PLAYLIST) || parent.startsWith(MIX))) loadOr(emptyList()) { children(parent, browser) }
+        else if (online() && listOf(SERVER_PLAYLIST, SERVER_ALBUM, MIX).any(parent::startsWith)) loadOr(emptyList()) { children(parent, browser) }
         // Still only the downloaded part of it, shown while the rest is on its way: asking for a song it doesn't have waits for all of it.
         if (online() && parent in fallbackPages) loadOr(emptyList()) { children(parent, browser, requestedId = "") }
         return available(listed[parent].orEmpty())

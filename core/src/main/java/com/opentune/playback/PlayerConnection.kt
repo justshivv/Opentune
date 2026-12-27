@@ -868,7 +868,7 @@ class PlayerConnection(private val context: Context) {
         beforeShuffle = null
         shuffleKnown.clear()
         beforeSmart = before?.let { b ->
-            val from = shownIndex(controller) + 1
+            val from = controller.currentMediaItemIndex + 1
             val items = (from until controller.mediaItemCount).map(controller::getMediaItemAt)
             QueueShuffle.restore(items, ::restorable, b) { it.mediaId }
         }
@@ -1289,7 +1289,7 @@ internal object CarQueue {
     /**
      * A queue the car starts, in the order the phone would play it: all of it shuffled for the car's
      * Shuffle ([shuffleAll]), and with shuffle on, a song picked in a list first and the rest
-     * shuffled after it. Anything else, a book's chapters too, plays in its order with shuffle off.
+     * shuffled after it. Anything else, a book's chapters and radio stations too, plays in its order with shuffle off.
      * Songs queued by hand still come next.
      */
     suspend fun start(player: Player, queue: MediaSession.MediaItemsWithStartPosition, shuffleAll: Boolean): MediaSession.MediaItemsWithStartPosition {
@@ -1299,7 +1299,7 @@ internal object CarQueue {
         val on = ShuffleMemory.on.value || player.shuffleModeEnabled
         // None from a controller that only hands over a list.
         val picked = queue.startIndex.takeIf { !shuffleAll && it in items.indices }
-        val order = if (items.size < 2 || !(shuffleAll || (on && player !is MusicAssistantPlayer && !CarSeekControls.isSpokenAudio(items[picked ?: 0])))) null
+        val order = if (items.size < 2 || !(shuffleAll || (on && player !is MusicAssistantPlayer && !items[picked ?: 0].let { CarSeekControls.isSpokenAudio(it) || com.opentune.data.radio.Radio.isRadio(it.mediaId) }))) null
         else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
             val songs = items.map { it.toSong() }
             val profile = com.opentune.data.reco.ListenerProfile.current(com.opentune.data.history.History.records.value, LibraryStore.liked.value)
@@ -1320,11 +1320,16 @@ internal object CarQueue {
         return MediaSession.MediaItemsWithStartPosition(ordered.take(next) + kept + ordered.drop(next), start, queue.startPositionMs)
     }
 
-    /** The queue put back from last time was shuffled: it still is, though the order before that is gone. */
-    fun restored(items: List<MediaItem>, current: Int) {
+    /** The queue put back from last time was shuffled: it still is, and turning that off puts back [order] (see [order]). */
+    fun restored(items: List<MediaItem>, current: Int, order: List<String>?) {
         // Unless only the player was built again.
-        if (!ShuffleMemory.on.value && !SmartShuffle.on.value) remember(items, items.drop(current + 1))
+        if (ShuffleMemory.on.value || SmartShuffle.on.value) return
+        val byId = items.associateBy { it.mediaId }
+        remember(items, order?.mapNotNull(byId::get) ?: items.drop(current + 1))
     }
+
+    /** The ids of the songs shuffle or smart shuffle moved, in the order turning it off puts them back in. */
+    fun order(): List<String>? = (ShuffleMemory.before ?: ShuffleMemory.beforeSmart)?.map { it.mediaId }
 
     private fun remember(items: List<MediaItem>, before: List<MediaItem>) {
         ShuffleMemory.shuffled = { it.queueTier == QueueTier.CONTEXT }
