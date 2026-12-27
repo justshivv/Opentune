@@ -34,6 +34,7 @@ object DownloadedCopy {
         "wav" -> "wav"
         "webm", "opus", "ogg" -> "opus"
         "mp3" -> "mp3"
+        "aac" -> "aac"
         // ALAC and AAC share the M4A box; only an add-on's lossless file records a bit depth.
         "m4a", "mp4" -> if (entry.bits != null) "alac" else "aac"
         else -> null

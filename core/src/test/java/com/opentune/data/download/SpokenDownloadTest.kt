@@ -155,9 +155,13 @@ class SpokenDownloadTest {
         val id = "book:long/ch1.mp3"
         val file = File(context.filesDir, "long.mp3").apply { writeText("audio") }
         try {
-            Downloads.put(id) { DownloadEntry(com.opentune.data.library.SongRef(id, "One", "Reader"), state = DownloadState.DONE,
-                path = file.path, bytes = file.length(), fileDurationMs = 2 * 3_600_000L) }
-            assertFalse(Downloads.measureLoudness(id))
+            // Nor one whose length can't be told.
+            for (ms in listOf(2 * 3_600_000L, 0L, null)) {
+                Downloads.put(id) { DownloadEntry(com.opentune.data.library.SongRef(id, "One", "Reader"), state = DownloadState.DONE,
+                    path = file.path, bytes = file.length(), fileDurationMs = ms) }
+                assertFalse(Downloads.measureLoudness(id))
+            }
+            assertEquals("AAC", DownloadedCopy.describe(Downloads.entryNow(id)!!.copy(path = "/d/x.aac")))
             val tried = Downloads::class.java.getDeclaredField("unmeasurable").apply { isAccessible = true }.get(Downloads) as Map<*, *>
             assertTrue("never opened", tried.keys.none { it.toString().startsWith(file.path) })
         } finally {

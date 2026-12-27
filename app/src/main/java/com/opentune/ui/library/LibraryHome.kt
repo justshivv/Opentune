@@ -1496,7 +1496,7 @@ fun DownloadsScreen(contentPadding: PaddingValues, actions: SongActions, onBack:
     }
     val band = com.opentune.ui.components.rememberRubberBand()
     com.opentune.ui.browse.ListPageTint(coverUrl = list.firstOrNull()?.song?.thumbnailUrl, seed = LIKED_SEED) {
-        if (moreOpen) DownloadsMoreSheet(ready, list.firstOrNull()?.song?.thumbnailUrl, actions, reordering, { reordering = it }) { moreOpen = false }
+        if (moreOpen) DownloadsMoreSheet(ready, (spoken ?: list).firstOrNull()?.song?.thumbnailUrl, actions, reordering, { on: Boolean -> reordering = on }.takeIf { spoken == null }) { moreOpen = false }
         androidx.compose.runtime.CompositionLocalProvider(com.opentune.ui.components.LocalSongSelection provides selection) { com.opentune.ui.components.PageBackdropScope {
             com.opentune.ui.components.GlassPage(Modifier.fillMaxSize(), overlay = {
                 if (group == null) com.opentune.ui.browse.PlaylistSearchHeader(search) {
@@ -1716,7 +1716,7 @@ fun DownloadsScreen(contentPadding: PaddingValues, actions: SongActions, onBack:
 
 
 @Composable
-private fun DownloadsMoreSheet(songs: List<Song>, cover: String?, actions: SongActions, reordering: Boolean, onReordering: (Boolean) -> Unit, onDismiss: () -> Unit) {
+private fun DownloadsMoreSheet(songs: List<Song>, cover: String?, actions: SongActions, reordering: Boolean, onReordering: ((Boolean) -> Unit)?, onDismiss: () -> Unit) {
     com.opentune.ui.components.FloatingCard(
         onDismiss = onDismiss,
         contentPadding = PaddingValues(0.dp),
@@ -1740,7 +1740,8 @@ private fun DownloadsMoreSheet(songs: List<Song>, cover: String?, actions: SongA
         Column {
             com.opentune.ui.components.MenuRow(ImageVector.vectorResource(AppIcons.PlaylistPlay), "Play next") { close(); songs.asReversed().forEach(actions.playNext) }
             com.opentune.ui.components.MenuRow(ImageVector.vectorResource(AppIcons.QueueMusic), "Add to queue") { close(); songs.forEach(actions.addToQueue) }
-            com.opentune.ui.components.MenuRow(
+            // Books and episodes keep their own order.
+            if (onReordering != null) com.opentune.ui.components.MenuRow(
                 ImageVector.vectorResource(AppIcons.DragHandle),
                 if (reordering) "Done reordering" else "Reorder songs",
             ) { onReordering(!reordering); close() }

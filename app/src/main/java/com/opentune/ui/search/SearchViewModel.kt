@@ -203,7 +203,7 @@ class SearchViewModel(application: android.app.Application) : androidx.lifecycle
         val store = com.opentune.data.library.LibraryStore
         val all = store.liked.value.map { it.toSong() } +
             store.playlists.value.flatMap { p -> p.songs.map { it.toSong() } } +
-            com.opentune.data.download.Downloads.doneNow().filterNot { com.opentune.data.download.isSpoken(it) }.map { it.song.toSong() } + local
+            com.opentune.data.download.Downloads.doneNow().map { it.song.toSong() } + local
         val words = q.lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
         val title = q.lowercase()
         all.distinctBy { it.videoId }
