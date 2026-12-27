@@ -4,7 +4,6 @@ import android.content.Context
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
-import android.webkit.WebViewClient
 import com.opentune.data.DebugLog
 import java.io.ByteArrayInputStream
 
@@ -14,15 +13,12 @@ import java.io.ByteArrayInputStream
  * A client wires it in four places: [intercept] from `shouldInterceptRequest`, [started] and
  * [finished] from `onPageStarted` / `onPageFinished`, and [failed] from the main-frame error
  * callbacks. When one of the page's own failure signs shows up while trackers are blocked, the page
- * is loaded again once with blocking off, and later sign-ins to the same site stay unblocked for a while.
+ * is loaded again once with blocking off. If it then loads, later sign-ins to the same site stay
+ * unblocked for a while; a lost connection alone never does that.
  *
  * Everything but [intercept] runs on the main thread.
  */
-class WebTrackerGuard(
-    context: Context,
-    site: String,
-    private val online: () -> Boolean = { com.opentune.data.settings.AppSettings.isOnline() },
-) {
+class WebTrackerGuard(context: Context, site: String) {
     private val guard = TrackerGuard(
         site = site,
         memory = Prefs(context.applicationContext),
@@ -30,6 +26,8 @@ class WebTrackerGuard(
     )
 
     private var pageDone = true
+    /** This load failed or was given up on: its finishing says nothing. */
+    private var spoilt = false
     private var pending: Runnable? = null
 
     /** The answer for a tracker request, or null to let the request through. */
@@ -53,6 +51,7 @@ class WebTrackerGuard(
     fun started(view: WebView) {
         cancel(view)
         pageDone = false
+        spoilt = false
         if (!guard.blocking) return
         schedule(view, STALL_MS) { if (!pageDone) recover(view, "page still loading after ${STALL_MS / 1000} s") }
     }
@@ -61,6 +60,7 @@ class WebTrackerGuard(
     fun finished(view: WebView) {
         cancel(view)
         pageDone = true
+        if (!spoilt) guard.loaded()
         if (!guard.blocking || guard.blockedCount == 0) return
         schedule(view, BLANK_AFTER_MS) {
             view.evaluateJavascript("(document.body && document.body.innerText || '').trim().length") { n ->
@@ -73,11 +73,11 @@ class WebTrackerGuard(
     fun failed(view: WebView, why: String): Boolean = recover(view, why)
 
     /** The page itself (main frame) couldn't be loaded, with a `WebViewClient.ERROR_*` code. True as for [failed]. */
-    fun failed(view: WebView, error: Int): Boolean = error !in CONNECTION && recover(view, "load error $error")
+    fun failed(view: WebView, error: Int): Boolean = recover(view, "load error $error", connection = true)
 
-    private fun recover(view: WebView, why: String): Boolean {
-        // With no connection nothing loads: that's no sign of a missing tracker, to be remembered for a month.
-        if (!online() || !guard.broke(why)) return false
+    private fun recover(view: WebView, why: String, connection: Boolean = false): Boolean {
+        spoilt = true
+        if (!guard.broke(why, connection)) return false
         cancel(view)
         view.post {
             view.stopLoading()
@@ -106,8 +106,6 @@ class WebTrackerGuard(
 
     private companion object {
         const val TAG = "WebTrackerGuard"
-        /** The server was never reached, or the connection to it was lost: no blocked script does that. */
-        val CONNECTION = setOf(WebViewClient.ERROR_HOST_LOOKUP, WebViewClient.ERROR_CONNECT, WebViewClient.ERROR_IO, WebViewClient.ERROR_TIMEOUT)
         const val STALL_MS = 20_000L
         const val BLANK_AFTER_MS = 6_000L
     }

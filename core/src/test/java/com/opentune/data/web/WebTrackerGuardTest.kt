@@ -46,27 +46,38 @@ class WebTrackerGuardTest {
         assertNull(guard.intercept(request("https://music.youtube.com/")))
     }
 
-    @Test fun aLostConnectionDoesNotTurnBlockingOff() {
+    @Test fun aLostConnectionIsntRememberedAsABrokenPage() {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         val view = android.webkit.WebView(context)
-        var online = true
-        fun guard() = WebTrackerGuard(context, "lost-connection") { online }
         val tag = request("https://www.googletagmanager.com/gtag/js?id=G-ABC")
+        fun guard() = WebTrackerGuard(context, "lost-connection")
+        fun WebTrackerGuard.loads() { started(view); finished(view) }
+        // The connection went, and came back for the second try.
         guard().run {
+            started(view)
             assertNotNull(intercept(tag))
+            assertTrue(failed(view, android.webkit.WebViewClient.ERROR_UNKNOWN))
+            finished(view)
+            loads()
+        }
+        // A page that broke, then never loaded without blocking either.
+        guard().run {
+            started(view)
+            assertNotNull("still blocked at the next sign-in", intercept(tag))
+            assertTrue(failed(view, "HTTP 500"))
+            finished(view)
+            started(view)
             assertFalse(failed(view, android.webkit.WebViewClient.ERROR_HOST_LOOKUP))
-            assertFalse(failed(view, android.webkit.WebViewClient.ERROR_TIMEOUT))
-            // The page stalling, or anything else, while there's no connection.
-            online = false
-            assertFalse(failed(view, "page still loading"))
-            online = true
-            assertNotNull("still blocked", intercept(tag))
+            finished(view)
         }
-        assertNotNull("and at the next sign-in", guard().intercept(tag))
+        // One that broke, then loaded.
         guard().run {
-            assertNotNull(intercept(tag))
-            assertTrue("a page that broke is loaded again without", failed(view, "HTTP 500"))
+            started(view)
+            assertNotNull("still blocked", intercept(tag))
+            assertTrue(failed(view, "HTTP 500"))
+            finished(view)
+            loads()
         }
-        assertNull("which is remembered", guard().intercept(tag))
+        assertNull("remembered", guard().intercept(tag))
     }
 }

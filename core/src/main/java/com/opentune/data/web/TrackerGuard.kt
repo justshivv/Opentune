@@ -37,8 +37,8 @@ object TrackerHosts {
  * Decides whether a sign-in page's trackers are blocked, and when to give up blocking.
  *
  * Blocking is the default. If the page then fails in a way that could be down to a missing tracker
- * (see [broke]), it is switched off for this [site] and remembered, so the next sign-in doesn't first
- * wait out the same failure. The memory runs out after [REMEMBER_MS], so blocking is tried again
+ * (see [broke]), it is switched off for this [site], and if that helped (see [loaded]) remembered, so
+ * the next sign-in doesn't first wait out the same failure. The memory runs out after [REMEMBER_MS], so blocking is tried again
  * once the site has had time to change.
  */
 class TrackerGuard(
@@ -59,6 +59,7 @@ class TrackerGuard(
         private set
 
     private val blocked = AtomicInteger()
+    private var suspected = false
 
     /** How many requests were answered without reaching the network. */
     val blockedCount: Int get() = blocked.get()
@@ -84,15 +85,24 @@ class TrackerGuard(
     /**
      * The page failed (blank, stalled, error on the page itself). Returns true when this is the
      * moment to load it again without blocking. Only when something was actually blocked: a failure
-     * with nothing blocked is not ours to fix, and loading again would change nothing.
+     * with nothing blocked is not ours to fix, and loading again would change nothing. [connection]
+     * for a page that was never reached: no missing tracker does that, so it's never remembered.
      */
     @Synchronized
-    fun broke(reason: String): Boolean {
+    fun broke(reason: String, connection: Boolean = false): Boolean {
         if (!blocking || blocked.get() == 0) return false
         blocking = false
-        memory.switchedOff(site, now())
+        suspected = !connection
         log("Tracker blocking switched off for $site after ${blocked.get()} blocked request(s): $reason")
         return true
+    }
+
+    /** A page loaded: if that took switching blocking off, the next sign-ins start without it. */
+    @Synchronized
+    fun loaded() {
+        if (!suspected) return
+        suspected = false
+        memory.switchedOff(site, now())
     }
 
     companion object {
