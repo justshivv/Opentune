@@ -181,4 +181,26 @@ class CollectionMixTest {
         assertEquals(listOf("t1", "t2"), tokens)
         assertEquals(3, pages)
     }
+
+    /** YouTube handing back the same token: what was read is shown, and said to be only part, so it isn't kept as the whole. */
+    @Test fun aPlaylistThatStopsShortIsSaidToBePartOfOne() = runBlocking {
+        var incomplete = 0
+        val part = MusicRepository.loadCollection(
+            browseId = "VLPLplain",
+            browse = { shelfPage("a", "t1") },
+            browseContinuation = { continuationPage("b", "t1") },
+            mixQueue = { error("not a mix") },
+            onIncomplete = { incomplete++ },
+        )
+        assertEquals(listOf("a", "b"), part.songs.map { it.videoId })
+        assertEquals(1, incomplete)
+        MusicRepository.loadCollection(
+            browseId = "VLPLplain",
+            browse = { shelfPage("a", "t1") },
+            browseContinuation = { continuationPage("b", null) },
+            mixQueue = { error("not a mix") },
+            onIncomplete = { incomplete++ },
+        )
+        assertEquals(1, incomplete)
+    }
 }

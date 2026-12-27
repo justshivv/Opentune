@@ -138,21 +138,23 @@ object QueueEngine {
     /**
      * A shuffled order for [songs] that doesn't bunch artists: each artist's songs are spread
      * evenly through the list from a random start, with a little jitter so it doesn't feel
-     * like a pattern. With a [profile], what the listener does with each song moves it: songs
-     * heard in the last few hours and songs they usually skip go further back, songs they play
-     * again and again come a little sooner. Then, where how the songs sound is known, a song
-     * that would jar after the one before swaps with its neighbour when that flows better.
+     * like a pattern. With a [profile], songs heard in the last few hours and songs the listener
+     * usually skips go further back. Every other song is as likely to come early as the next.
      * Different every time, by [random].
+     *
+     * [smart] is Smart Shuffle's order: songs they play again and again come a little sooner, and
+     * where how the songs sound is known, a song that would jar after the one before swaps with
+     * its neighbour when that flows better. Plain shuffle leaves both out: the same favourites
+     * kept opening a long playlist, and the same pairs kept following each other (#213, #264).
      */
-    fun <T> shuffle(songs: List<T>, random: Random, profile: ListenerProfile?, song: (T) -> Song): List<T> {
+    fun <T> shuffle(songs: List<T>, random: Random, profile: ListenerProfile?, smart: Boolean = false, song: (T) -> Song): List<T> {
         if (songs.size < 2) return songs
         fun push(item: T): Double {
             val p = profile ?: return 0.0
             val id = song(item).videoId
             val affinity = p.songAffinity(id)
-            return p.fatigue(id) * FATIGUE_PUSH +
-                (if (affinity < 0) -affinity * SKIPPED_PUSH else -affinity * LOVED_PULL) -
-                p.repeats(id) * LOVED_PULL
+            val back = p.fatigue(id) * FATIGUE_PUSH + (-affinity).coerceAtLeast(0.0) * SKIPPED_PUSH
+            return if (smart) back - (affinity.coerceAtLeast(0.0) + p.repeats(id)) * LOVED_PULL else back
         }
         val placed = songs.groupBy { artistOf(song(it)) }.values.flatMap { group ->
             val n = group.size
@@ -165,7 +167,7 @@ object QueueEngine {
                 }
         }
         val spread = spaced(placed.sortedBy { it.second }.map { it.first }) { artistOf(song(it)) }
-        return if (profile == null) spread else smoothed(spread, { artistOf(song(it)) }) { profile.traits(song(it).videoId) }
+        return if (profile == null || !smart) spread else smoothed(spread, { artistOf(song(it)) }) { profile.traits(song(it).videoId) }
     }
 
     /**

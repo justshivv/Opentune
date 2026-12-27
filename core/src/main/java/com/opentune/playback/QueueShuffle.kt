@@ -10,7 +10,6 @@ import kotlin.random.Random
  * among AutoPlay's ([placeAdded]).
  */
 internal object QueueShuffle {
-    fun <T> uniform(items: List<T>, random: Random = Random): List<T> = items.shuffled(random)
     /**
      * Which of [items] shuffle moves: the list's own songs, or, when fewer than two of those are
      * still to come (a single song playing on into AutoPlay), AutoPlay's as well, so the button
@@ -26,7 +25,7 @@ internal object QueueShuffle {
         isList: (T) -> Boolean,
         random: Random = Random,
         /** How the list's songs are put in a new order; plainly shuffled unless given (see [QueueEngine.shuffle]). */
-        order: (List<T>) -> List<T> = { uniform(it, random) },
+        order: (List<T>) -> List<T> = { it.shuffled(random) },
     ): Pair<List<T>, List<T>> {
         val slots = items.indices.filter { isList(items[it]) }
         val before = slots.map { items[it] }

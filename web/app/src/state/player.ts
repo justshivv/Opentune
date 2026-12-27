@@ -608,8 +608,7 @@ function positions(queue: readonly QueueEntry[]): Map<string, number> {
 
 /**
  * Shuffle's order (reco/queueEngine.ts shuffle): artists spread out, songs
- * heard in the last few hours and songs usually skipped further back, songs
- * played again and again a little sooner.
+ * heard in the last few hours and songs usually skipped further back.
  */
 export function smartOrder<T extends QueueEntry | { entry: QueueEntry }>(items: readonly T[], random: () => number = Math.random): T[] {
   return engineShuffle(items, random, profileNow(), (x) => songOfEntry('entry' in x ? x.entry : x));

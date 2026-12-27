@@ -39,10 +39,12 @@ class CollectionLoaderTest {
         assertSame(all, (ready.state as UiState.Success).data)
     }
 
-    @Test fun failedContinuationLeavesThePreviewVisibleForRetry() {
+    @Test fun failedContinuationLeavesThePreviewToPlayAndRetry() {
         val page = CollectionPresentation(first, UiState.Error("Timed out"))
         assertSame(first, (page.state as UiState.Success).data)
-        assertFalse(page.canStartQueue)
+        assertTrue(page.canStartQueue)
+        // Nothing read at all: there's only the error to show.
+        assertFalse(CollectionPresentation(null, UiState.Error("Timed out")).canStartQueue)
     }
 
     @Test fun firstTracksAreUsableWhileLaterPagesArePending() {

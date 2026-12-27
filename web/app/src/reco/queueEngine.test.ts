@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { QueueTier } from '@/playback/queue/timeline';
 import type { PlayRecord } from './listenLog';
 import { ListenerProfile } from './profile';
-import { MAX_SEEDS, queueSeeds, seeds, sequence, shuffle, smoothed, steer, upNext } from './queueEngine';
+import { MAX_SEEDS, queueSeeds, seeds, sequence, shuffle, steer, upNext } from './queueEngine';
 import { ListeningSession } from './session';
 import type { RecoSong } from './song';
 import { Taste, TasteModel } from './tasteModel';
@@ -197,18 +197,18 @@ describe('shuffle', () => {
     expect(skipPlace / 40).toBeGreaterThan(10);
   });
 
-  it('eases a jarring step by swapping neighbours', () => {
-    const calm = traitsOf({ bpm: 80, energy: 0.2 });
-    const loud = traitsOf({ bpm: 140, energy: 0.95 });
-    const t = new Map([
-      ['c1', calm],
-      ['l1', loud],
-      ['c2', calm],
-      ['l2', loud],
-    ]);
-    const ordered = [song('c1', 'A'), song('l1', 'B'), song('c2', 'C'), song('l2', 'D')];
-    expect(ids(smoothed(ordered, (s) => s.artist, (s) => t.get(s.videoId) ?? null))).toEqual(['c1', 'c2', 'l1', 'l2']);
-    // Unknown songs stay as they are.
-    expect(smoothed(ordered, (s) => s.artist, () => null)).toEqual(ordered);
+  it('gives a favourite no better place than any other song', () => {
+    const now = 100 * 24 * 60 * 60_000;
+    const songs = Array.from({ length: 200 }, (_, i) => song(`s${i}`, `A${i}`));
+    // Twenty songs played to the end on each of ten days, none of them today.
+    const records = Array.from({ length: 200 }, (_, i) => record(`s${i % 20}`, `A${i % 20}`, 178_000, now - (2 + Math.floor(i / 20)) * 86_400_000));
+    const profile = new ListenerProfile(records, { now });
+    expect(profile.songAffinity('s0')).toBeGreaterThan(0);
+    let early = 0;
+    const runs = 400;
+    for (let seed = 0; seed < runs; seed++) early += ids(shuffle(songs, seeded(seed), profile, (s) => s)).slice(0, 20).filter((id) => Number(id.slice(1)) < 20).length;
+    // Two of the first twenty by chance alone.
+    expect(early / runs).toBeGreaterThan(1.7);
+    expect(early / runs).toBeLessThan(2.3);
   });
 });
