@@ -137,7 +137,6 @@ fun SongMenuSheet(
     val fromList = com.opentune.ui.library.LocalDownloadList.current
     val context = LocalContext.current
     val liked by LibraryStore.liked.collectAsState()
-    val downloads by Downloads.entries.collectAsState()
     val isLiked = liked.any { it.videoId == song.videoId }
     val hidden by LibraryStore.hidden.collectAsState()
     val playlists by LibraryStore.playlists.collectAsState()
@@ -149,7 +148,7 @@ fun SongMenuSheet(
     val keepIn = origin?.playlistId?.takeIf { song.smartShuffle }
         ?.let { id -> playlists.firstOrNull { it.id == id } }
         ?.takeIf { p -> p.spotifyId == null && p.songs.none { it.videoId == song.videoId } }
-    val download = downloads[song.videoId]
+    val download = remember(song) { Downloads.entry(song) }.collectAsState(Downloads.copyOf(song)).value
     // Lite three-dot menu (Settings): the menu is a plain page, there at once, instead of a rising card.
     val menuAsPage = asPage || com.opentune.data.settings.AppSettings.ui.collectAsState().value.liteThreeDotMenu
     // Files on this phone and songs on your server: no YouTube actions.
@@ -209,7 +208,7 @@ fun SongMenuSheet(
                 }
                 QuickAction(icon, label, active = download?.state == DownloadState.DONE, tint = tint, progress = ring) {
                     when (download?.state) {
-                        DownloadState.DONE, DownloadState.QUEUED, DownloadState.DOWNLOADING -> Downloads.remove(context, song.videoId)
+                        DownloadState.DONE, DownloadState.QUEUED, DownloadState.DOWNLOADING -> Downloads.remove(context, download.song.videoId)
                         DownloadState.FAILED -> Downloads.retry(context, song.videoId)
                         null -> { Downloads.enqueue(context, song); fromList?.keepPicked(listOf(song)) }
                     }
@@ -244,12 +243,12 @@ fun SongMenuSheet(
                 }
                 MenuRow(if (downloading) ImageVector.vectorResource(AppIcons.Close) else ImageVector.vectorResource(AppIcons.DeleteOutline),
                     if (downloading) "Cancel download" else "Remove download", summary = summary) {
-                    Downloads.remove(context, song.videoId)
+                    Downloads.remove(context, download.song.videoId)
                     close()
                 }
                 if (com.opentune.data.download.DownloadedCopy.canRedownloadLossless(download, com.opentune.data.download.DownloadedCopy.addonCanDownload())) {
                     MenuRow(ImageVector.vectorResource(AppIcons.HighQuality), "Download again in lossless") {
-                        if (Downloads.downloadAgainLossless(context, song.videoId))
+                        if (Downloads.downloadAgainLossless(context, download.song.videoId))
                             com.opentune.data.Pills.info(com.opentune.i18n.Tr.f("Looking for a lossless copy of {0}", song.title), context)
                         close()
                     }

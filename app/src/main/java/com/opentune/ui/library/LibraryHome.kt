@@ -229,8 +229,7 @@ private val ARTIST_TILE_WIDTH = 104.dp
 private fun rememberPlaylistRows(nav: LibraryNav): List<LibraryPlaylistRow> {
     val records by History.records.collectAsState()
     val playlists by LibraryStore.playlists.collectAsState()
-    // Without progress ticks: each one had every song of every playlist counted again.
-    val downloadEntries by remember { Downloads.settled }.collectAsState(remember { Downloads.entries.value })
+    val downloadedCounts by remember(playlists) { Downloads.playlistCounts(playlists) }.collectAsState(Downloads.lastPlaylistCounts)
     val hearted by LibraryStore.savedLists.collectAsState()
     val signedIn by AccountStore.signedIn.collectAsState()
     val pinned = AppSettings.ui.collectAsState().value.pinnedPlaylists
@@ -246,15 +245,15 @@ private fun rememberPlaylistRows(nav: LibraryNav): List<LibraryPlaylistRow> {
     // Kept until what they're made from changes: made afresh on every recomposition of Library
     // (a swipe between its faces, a refresh), each row a new one, so everything sorted or
     // filtered from them below was worked out again each time too.
-    return remember(playlists, downloadEntries, hearted, ytPlaylists, pinned, playCounts, spotifyConnected, nav) {
-        playlistRows(nav, playlists, downloadEntries, hearted, ytPlaylists, pinned, playCounts, spotifyConnected)
+    return remember(playlists, downloadedCounts, hearted, ytPlaylists, pinned, playCounts, spotifyConnected, nav) {
+        playlistRows(nav, playlists, downloadedCounts, hearted, ytPlaylists, pinned, playCounts, spotifyConnected)
     }
 }
 
 private fun playlistRows(
     nav: LibraryNav,
     playlists: List<com.opentune.data.library.LocalPlaylist>,
-    downloadEntries: Map<String, com.opentune.data.download.DownloadEntry>,
+    downloadedCounts: Map<String, Int>,
     hearted: List<com.opentune.data.library.SavedList>,
     ytPlaylists: List<ShelfItem>,
     pinned: List<String>,
@@ -268,7 +267,7 @@ private fun playlistRows(
             p.spotifyId == null && p.synced -> "YouTube Music"
             else -> "On this phone"
         }
-        val saved = p.songs.count { downloadEntries[it.videoId]?.state == DownloadState.DONE }
+        val saved = downloadedCounts[p.id] ?: 0
         rows += LibraryPlaylistRow(p.id, p.name,
             (if (p.songs.size == 1) "1 song" else com.opentune.i18n.Tr.f("{0} songs", p.songs.size)) + if (saved > 0) com.opentune.i18n.Tr.f(" · {0} downloaded", saved) else "",
             p.coverUrl, p, pin = p.id, source = source,
@@ -442,7 +441,8 @@ fun LibraryScreen(contentPadding: PaddingValues, actions: SongActions, nav: Libr
     // Library's Recently played shelf: the merged history — this app's
     // own listens and the ones synced in from the account together, each
     // track once, latest first.
-    val recentSongs = remember(records) { History.recents(records, 12) }
+    val hideExplicit = AppSettings.library.collectAsState().value.hideExplicit
+    val recentSongs = remember(records, hideExplicit) { History.recents(com.opentune.data.ContentFilter.records(records, hideExplicit), 12) }
     LaunchedEffect(tab) { if (tab == 1) YtmSync.check(); if (tab == 2) com.opentune.data.releases.ArtistSync.sync() }
     // In the list, which sources show all their playlists rather than the first few.
     val openGroups = remember { androidx.compose.runtime.mutableStateMapOf<String, Boolean>() }
@@ -1378,17 +1378,19 @@ fun DownloadsScreen(contentPadding: PaddingValues, actions: SongActions, onBack:
     val downloadedLists by com.opentune.data.download.DownloadedLists.lists.collectAsState()
     LaunchedEffect(Unit) { com.opentune.data.download.DownloadOrder.init(context) }
     val songOrder by com.opentune.data.download.DownloadOrder.order.collectAsState()
-    val list = remember(entries, songOrder) {
+    val hideExplicit = AppSettings.library.collectAsState().value.hideExplicit
+    val wholeList = remember(entries, songOrder) {
         val newest = entries.values.sortedByDescending { it.addedAt }
         val byId = newest.associateBy { it.song.videoId }
         com.opentune.data.download.DownloadOrder.apply(newest.map { it.song.videoId }).mapNotNull { byId[it] }
     }
+    val list = remember(wholeList, hideExplicit) { wholeList.filterNot { hideExplicit && it.song.explicit == true } }
     // Lists downloaded whole with something of theirs still here, and playlists more than five
     // of whose songs were downloaded one by one; with how many are on the phone.
     val lists = remember(downloadedLists, entries) {
         downloadedLists.mapNotNull { l ->
-            val have = l.songIds.count { entries[it]?.state == DownloadState.DONE }
-            val kept = l.songIds.count { it in entries }
+            val have = l.songIds.count { l.entryOf(it, entries)?.state == DownloadState.DONE }
+            val kept = l.songIds.count { l.entryOf(it, entries) != null }
             if (com.opentune.data.download.DownloadedLists.shows(l, if (l.whole) kept else have)) l to have else null
         }
     }
@@ -1465,7 +1467,7 @@ fun DownloadsScreen(contentPadding: PaddingValues, actions: SongActions, onBack:
     }
     LaunchedEffect(reorderableState.isAnyItemDragging) {
         if (!reorderableState.isAnyItemDragging) localOrder?.let {
-            com.opentune.data.download.DownloadOrder.pin(it)
+            com.opentune.data.download.DownloadOrder.pin(com.opentune.data.download.DownloadOrder.merge(wholeList.map { e -> e.song.videoId }, it.filter { id -> id in entries }))
             localOrder = null
         }
     }
@@ -1599,7 +1601,8 @@ fun DownloadsScreen(contentPadding: PaddingValues, actions: SongActions, onBack:
                 ) {
                     if (group == null && list.isEmpty()) {
                         item {
-                            MessageState(ImageVector.vectorResource(AppIcons.Download), "No downloads yet", Modifier.padding(top = 32.dp), message = "Pick Download from any song's menu to keep it for offline listening.")
+                            if (wholeList.isNotEmpty()) MessageState(ImageVector.vectorResource(AppIcons.Download), "Explicit songs are hidden", Modifier.padding(top = 32.dp))
+                            else MessageState(ImageVector.vectorResource(AppIcons.Download), "No downloads yet", Modifier.padding(top = 32.dp), message = "Pick Download from any song's menu to keep it for offline listening.")
                         }
                         return@ListPageList
                     }
@@ -1958,7 +1961,8 @@ fun LikedScreen(contentPadding: PaddingValues, actions: SongActions, onBack: () 
     val storeReady by LibraryStore.ready.collectAsState()
     val signedIn by AccountStore.signedIn.collectAsState()
     LaunchedEffect(signedIn) { if (signedIn) LikedSync.sync() }
-    val songs = remember(liked) { liked.map { it.toSong() } }
+    val hideExplicit = AppSettings.library.collectAsState().value.hideExplicit
+    val songs = remember(liked, hideExplicit) { com.opentune.data.ContentFilter.allowed(liked.map { it.toSong() }, hideExplicit) }
     // The library's whole length, from the same durations the rows show.
     val totalSeconds = remember(songs) {
         songs.sumOf { song ->
@@ -2093,7 +2097,8 @@ fun LikedScreen(contentPadding: PaddingValues, actions: SongActions, onBack: () 
                         }
                         if (songs.isEmpty()) {
                             item {
-                                MessageState(ImageVector.vectorResource(AppIcons.Favorite), "No liked songs", Modifier.padding(top = 32.dp), message = "Tap the heart in the player, or Like in a song's menu.")
+                                if (liked.isNotEmpty()) MessageState(ImageVector.vectorResource(AppIcons.Favorite), "Explicit songs are hidden", Modifier.padding(top = 32.dp))
+                                else MessageState(ImageVector.vectorResource(AppIcons.Favorite), "No liked songs", Modifier.padding(top = 32.dp), message = "Tap the heart in the player, or Like in a song's menu.")
                             }
                             return@ListPageList
                         }
@@ -2354,9 +2359,12 @@ fun LocalPlaylistScreen(id: String, contentPadding: PaddingValues, actions: Song
         return
     }
     // Tagged with the playlist, so smart shuffle can offer to keep a song it mixed in.
-    val songs = remember(playlist) { playlist.songs.map { it.toSong().copy(playbackSourceId = playlist.id) } }
+    // Every song, in the playlist's own places, which removing goes by; [songs] are those not hidden.
+    val everySong = remember(playlist) { playlist.songs.map { it.toSong().copy(playbackSourceId = playlist.id) } }
+    val hideExplicit = AppSettings.library.collectAsState().value.hideExplicit
+    val songs = remember(everySong, hideExplicit) { com.opentune.data.ContentFilter.allowed(everySong, hideExplicit) }
     // The rows' keys, worked out once per change of the list rather than on every pass over it.
-    val songRowKeys = remember(songs) { songKeys(songs) }
+    val songRowKeys = remember(everySong) { songKeys(everySong) }
     val search = remember(id) { com.opentune.ui.browse.PlaylistSearch() }
     val query = search.query
     val searching = search.open
@@ -2371,8 +2379,9 @@ fun LocalPlaylistScreen(id: String, contentPadding: PaddingValues, actions: Song
         if (searching) listState.scrollToItem(0)
     }
     val years = com.opentune.ui.browse.rememberReleaseYears(order, songs)
-    val matching = remember(songs, query, order, years.takeIf { order == com.opentune.ui.browse.ListOrder.RELEASE }) {
-        val found = songs.indices.filter { songs[it].title.contains(query.trim(), true) || songs[it].artist.contains(query.trim(), true) }
+    val matching = remember(everySong, query, order, hideExplicit, years.takeIf { order == com.opentune.ui.browse.ListOrder.RELEASE }) {
+        val found = everySong.indices.filterNot { hideExplicit && everySong[it].isExplicit == true }
+            .filter { everySong[it].title.contains(query.trim(), true) || everySong[it].artist.contains(query.trim(), true) }
         when (order) {
             com.opentune.ui.browse.ListOrder.DEFAULT -> found
             // A Spotify list's songs carry when they were added there: newest first by that stamp.
@@ -2380,12 +2389,12 @@ fun LocalPlaylistScreen(id: String, contentPadding: PaddingValues, actions: Song
             com.opentune.ui.browse.ListOrder.RECENT ->
                 if (playlist.spotifyId != null) found.sortedByDescending { playlist.songs[it].addedAt }
                 else found.asReversed()
-            com.opentune.ui.browse.ListOrder.A_TO_Z -> found.sortedBy { songs[it].title.lowercase() }
-            com.opentune.ui.browse.ListOrder.Z_TO_A -> found.sortedByDescending { songs[it].title.lowercase() }
-            else -> order.grouped(found, years) { songs[it] }
+            com.opentune.ui.browse.ListOrder.A_TO_Z -> found.sortedBy { everySong[it].title.lowercase() }
+            com.opentune.ui.browse.ListOrder.Z_TO_A -> found.sortedByDescending { everySong[it].title.lowercase() }
+            else -> order.grouped(found, years) { everySong[it] }
         }
     }
-    val shown = matching.map(songs::get)
+    val shown = matching.map(everySong::get)
     val online = signedIn && playlist.synced
     if (renaming) NameDialog("Rename playlist", playlist.name, onDismiss = { renaming = false }) { LibraryStore.renamePlaylist(id, it); renaming = false }
     if (deleting) {
@@ -2543,7 +2552,7 @@ fun LocalPlaylistScreen(id: String, contentPadding: PaddingValues, actions: Song
                         modifier = Modifier.align(Alignment.TopCenter),
                         // Out of this playlist, from the bottom up so each place still points at its song.
                         onRemove = if (playlist.spotifyId == null) ({ keys ->
-                            val at = songs.indices.filter { selectKeys[it] in keys }.sortedDescending()
+                            val at = everySong.indices.filter { selectKeys[it] in keys }.sortedDescending()
                             at.forEach { LibraryStore.removeFromPlaylist(id, it) }
                             com.opentune.data.Pills.done(com.opentune.i18n.Tr.f("Removed {0} from {1}", at.size, playlist.name), context)
                         }) else null,
@@ -2591,7 +2600,8 @@ fun LocalPlaylistScreen(id: String, contentPadding: PaddingValues, actions: Song
                     ) {
                         if (songs.isEmpty()) {
                             item {
-                                MessageState(ImageVector.vectorResource(AppIcons.QueueMusic), "Nothing here yet", Modifier.padding(top = 32.dp), message = if (playlist.spotifyId != null) "Songs added in Spotify appear after the next sync." else "Add songs here, or use Add to playlist in any song's menu.")
+                                if (everySong.isNotEmpty()) MessageState(ImageVector.vectorResource(AppIcons.QueueMusic), "Explicit songs are hidden", Modifier.padding(top = 32.dp))
+                                else MessageState(ImageVector.vectorResource(AppIcons.QueueMusic), "Nothing here yet", Modifier.padding(top = 32.dp), message = if (playlist.spotifyId != null) "Songs added in Spotify appear after the next sync." else "Add songs here, or use Add to playlist in any song's menu.")
                             }
                             return@ListPageList
                         }

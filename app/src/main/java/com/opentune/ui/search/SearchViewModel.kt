@@ -206,7 +206,7 @@ class SearchViewModel(application: android.app.Application) : androidx.lifecycle
             com.opentune.data.download.Downloads.doneNow().map { it.song.toSong() } + local
         val words = q.lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
         val title = q.lowercase()
-        all.distinctBy { it.videoId }
+        com.opentune.data.ContentFilter.allowed(all).distinctBy { it.videoId }
             .filter { s -> "${s.title} ${s.artist} ${s.albumName.orEmpty()}".lowercase().let { text -> words.all { it in text } } }
             .sortedBy { s ->
                 val t = s.title.lowercase()

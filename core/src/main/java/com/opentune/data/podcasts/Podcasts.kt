@@ -24,8 +24,8 @@ import kotlinx.serialization.json.JsonElement
 /**
  * Podcasts from YouTube Music: what's popular, shows to start with, search
  * by show or episode, show pages, and topics. Shows you subscribe to and
- * where you stopped in each episode are kept on the phone, so both work
- * without an account.
+ * where you stopped in each episode are kept locally. Connect can share
+ * them with other devices when the listener opts in.
  */
 object Podcasts {
     private const val TAG = "Podcasts"
@@ -81,12 +81,25 @@ object Podcasts {
         generation++
         if (f.isFile) runCatching { json.decodeFromString(PodcastBackup.serializer(), f.readText()) }
             .onSuccess { applyBackup(it) }
+            // Unreadable isn't empty: it's kept aside, and nothing is shared this run, or the relays'
+            // copies, which bring the library back next time, would go to one that only looks empty.
+            .onFailure {
+                Log.w(TAG, "the saved podcasts can't be read; kept aside")
+                f.renameTo(File(f.path + ".unreadable"))
+                return
+            }
+        _loaded.value = true
     }
+
+    private val _loaded = MutableStateFlow(false)
+    /** Whether the saved podcasts have been read: before that, none here means not read, not none. */
+    internal val loaded: StateFlow<Boolean> = _loaded.asStateFlow()
 
     /** Lets go of the file and forgets everything, so a test's podcasts don't reach the next test. */
     @Synchronized
     internal fun reset() {
         file = null
+        _loaded.value = false
         generation++
         applyBackup(PodcastBackup())
     }
@@ -105,9 +118,21 @@ object Podcasts {
     }
 
     @Synchronized
-    internal fun snapshot() = PodcastBackup(_subscriptions.value, _progress.value.values.toList(), _topicUse.value)
+    internal fun snapshot() = PodcastBackup(
+        _subscriptions.value, _progress.value.values.toList(), _topicUse.value, followedAt, removedAt,
+    )
 
-    fun exportJson(): JsonElement = json.encodeToJsonElement(PodcastBackup.serializer(), snapshot())
+    private var followedAt: Map<String, Long> = emptyMap()
+    private var removedAt: Map<String, Long> = emptyMap()
+    private val revision = MutableStateFlow(0L)
+    internal val changes = revision.asStateFlow()
+    /** Positions saved while an episode plays: shared now and then, not with each save (see PodcastSync). */
+    private val playingRevision = MutableStateFlow(0L)
+    internal val playingChanges = playingRevision.asStateFlow()
+    /** A position saved while playing is waiting to be shared (see [playingChanges]). */
+    @Volatile private var positionWaiting = false
+
+    fun exportJson(): JsonElement = json.encodeToJsonElement(PodcastBackup.serializer(), snapshot().copy(removedAt = emptyMap()))
 
     /**
      * Merges [backup] in, and returns once it's on disk. The merged file is written first: if
@@ -117,12 +142,51 @@ object Podcasts {
     suspend fun restore(backup: PodcastBackup) = withContext(Dispatchers.IO) {
         writes.withLock {
             val f = checkNotNull(file) { "Podcasts not initialised" }
-            writeFile(f, synchronized(this@Podcasts) { snapshot().mergedWith(backup) })
-            synchronized(this@Podcasts) { applyBackup(snapshot().mergedWith(backup)) }
+            val before = snapshot()
+            val imported = backup.asImport(before, System.currentTimeMillis())
+            writeFile(f, before.mergedWith(imported))
+            // Keep the same follow dates if a concurrent local edit occurred during the write.
+            synchronized(this@Podcasts) { applyBackup(snapshot().mergedWith(imported)) }
         }
+        // An import is the person's own change: shared with their other devices (see PodcastSync).
+        synchronized(this@Podcasts) { revision.value++ }
     }
 
+    @Synchronized
+    internal fun mergeShared(data: PodcastBackup) {
+        // Compared in the order a merge leaves them: a relay replaying parts already here changes nothing.
+        val before = snapshot().mergedWith(PodcastBackup())
+        val after = before.mergedWith(data)
+        if (before == after) return
+        applyBackup(after)
+        val old = before.progress.associateBy { it.episode.videoId }
+        for (row in after.progress) if (row != old[row.episode.videoId]) movedElsewhere[row.episode.videoId] = row.updatedAt
+        save(notifySync = false)
+    }
+
+    /** Episodes listened to on another device since they were here, and when: see [placeFromElsewhere]. */
+    private val movedElsewhere = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    /**
+     * Where another device has got to in [videoId], if that's newer than its place here: an episode
+     * left paused in the player carries on from there, rather than from (and as) the older place.
+     * Said once.
+     */
+    internal fun placeFromElsewhere(videoId: String): Long? {
+        val at = movedElsewhere.remove(videoId) ?: return null
+        return if (_progress.value[videoId]?.updatedAt == at) placeKept(videoId) else null
+    }
+
+    /** Where [videoId] was left, its first moments too (taken back to its start, maybe on another device); null if finished or not begun. */
+    internal fun placeKept(videoId: String): Long? =
+        resumeAt(videoId) ?: _progress.value[videoId]?.takeIf { !it.finished && it.positionMs in 1 until RESUME_MIN_MS }?.positionMs
+
+    /** The listener picked a place in [videoId] here: another device's no longer matters. */
+    internal fun placePicked(videoId: String) { movedElsewhere.remove(videoId) }
+
     private fun applyBackup(saved: PodcastBackup) {
+        followedAt = saved.followedAt
+        removedAt = saved.removedAt
         _subscriptions.value = saved.shows
         _topicUse.value = saved.topics
         _progress.value = saved.progress.associateBy { it.episode.videoId }
@@ -138,7 +202,7 @@ object Podcasts {
     fun pickedTopic(topic: String) {
         if (topic !in TOPICS) return
         _topicUse.value = _topicUse.value + (topic to (_topicUse.value[topic] ?: 0) + 1)
-        save()
+        save(notifySync = false)
     }
 
     /** The topics, the listener's first: those picked most and those their listening falls under (see [PodcastInterests]). */
@@ -151,8 +215,7 @@ object Podcasts {
 
     @Synchronized
     fun setSubscribed(show: PodcastShow, on: Boolean) {
-        _subscriptions.value = if (on) listOf(show.copy(description = null)) + _subscriptions.value.filterNot { it.browseId == show.browseId }
-        else _subscriptions.value.filterNot { it.browseId == show.browseId }
+        applyBackup(snapshot().subscription(show, on, System.currentTimeMillis()))
         save()
     }
 
@@ -163,7 +226,7 @@ object Podcasts {
     fun starting(episode: PodcastEpisode) {
         if (_progress.value.containsKey(episode.videoId)) return
         _progress.value = _progress.value + (episode.videoId to Progress(episode.copy(description = null), 0, 0, System.currentTimeMillis()))
-        save()
+        save(notifySync = false)
     }
 
     fun isEpisode(videoId: String) = _progress.value.containsKey(videoId)
@@ -176,21 +239,55 @@ object Podcasts {
         return p.positionMs
     }
 
+    /** [playing]: saved as the episode plays on, not as it stops (see [playingChanges]). */
     @Synchronized
-    fun savePosition(videoId: String, positionMs: Long, durationMs: Long) {
+    fun savePosition(videoId: String, positionMs: Long, durationMs: Long, playing: Boolean = false) {
         val p = _progress.value[videoId] ?: return
+        // Nothing heard yet (paused while still loading, its length maybe known): nothing to say.
+        // Saved, it would be the newest place everywhere, and a finished episode tapped by
+        // mistake would be marked unplayed.
+        if (positionMs <= 0) return
         val finished = durationMs > 0 && positionMs >= durationMs - RESUME_MIN_MS
-        val rows = _progress.value + (videoId to p.copy(positionMs = positionMs, durationMs = durationMs.coerceAtLeast(p.durationMs), updatedAt = System.currentTimeMillis(), finished = finished, markedUnplayed = false))
-        // The same caps as a merge (see PodcastBackup.retainedProgress): history and a queue's episodes apart.
-        _progress.value = PodcastBackup.retainedProgress(rows.values).associateBy { it.episode.videoId }
-        save()
+        // The same place said again (a stop after a pause): not a newer change, which would beat
+        // one made on another device meanwhile. Said as a stop after a stall's save that's waiting
+        // to be shared, it's shared now.
+        if (positionMs == p.positionMs && finished == p.finished && durationMs <= p.durationMs && !p.markedUnplayed) {
+            if (!playing && positionWaiting) {
+                positionWaiting = false
+                revision.value++
+            }
+            return
+        }
+        val updated = p.copy(
+            positionMs = positionMs.coerceAtLeast(0),
+            durationMs = durationMs.coerceAtLeast(p.durationMs),
+            updatedAt = maxOf(System.currentTimeMillis(), p.updatedAt + 1),
+            finished = finished,
+            markedUnplayed = false,
+        )
+        // Finished, first listened to (again, after being marked unplayed), or far enough in to
+        // resume: news for the other devices at once, playing or not.
+        val news = finished != p.finished || !p.hasProgress || p.markedUnplayed ||
+            (p.positionMs < RESUME_MIN_MS) != (updated.positionMs < RESUME_MIN_MS)
+        updateProgress(updated, playing && !news)
     }
 
     @Synchronized
     fun markPlayed(videoId: String, played: Boolean) {
         val p = _progress.value[videoId] ?: return
-        _progress.value = _progress.value + (videoId to p.copy(finished = played, markedUnplayed = !played, positionMs = if (played) p.positionMs else 0, updatedAt = System.currentTimeMillis()))
-        save()
+        updateProgress(p.copy(
+            finished = played,
+            markedUnplayed = !played,
+            positionMs = if (played) p.positionMs else 0,
+            updatedAt = maxOf(System.currentTimeMillis(), p.updatedAt + 1),
+        ))
+    }
+
+    private fun updateProgress(row: Progress, playing: Boolean = false) {
+        // The same caps as a merge (see PodcastBackup.retainedProgress): history and a queue's episodes apart.
+        val rows = _progress.value + (row.episode.videoId to row)
+        _progress.value = PodcastBackup.retainedProgress(rows.values, keep = row.episode.videoId).associateBy { it.episode.videoId }
+        save(playing = playing)
     }
 
     /** Episodes started and not finished, most recent first. */
@@ -361,7 +458,12 @@ object Podcasts {
     /** A save is waiting to start: later changes ride on it, as it writes what's there when it starts. */
     private val saveWaiting = java.util.concurrent.atomic.AtomicBoolean(false)
 
-    private fun save() {
+    private fun save(notifySync: Boolean = true, playing: Boolean = false) {
+        // Before any early return: a change riding on a waiting save is still shared.
+        if (notifySync) {
+            positionWaiting = playing
+            (if (playing) playingRevision else revision).value++
+        }
         val f = file ?: return
         val g = generation
         // A queue of a thousand episodes registers each one: one write covers them all.
