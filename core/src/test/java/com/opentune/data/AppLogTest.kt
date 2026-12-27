@@ -15,4 +15,21 @@ class AppLogTest {
         assertTrue(lines.last().contains("E PlaybackService: Playback error"))
         assertTrue(lines.last().contains("IllegalStateException: no stream"))
     }
+
+    @Test
+    fun linesFromBeforeTheAppWasClosedAreStillThere() {
+        val folder = java.nio.file.Files.createTempDirectory("log").toFile()
+        java.io.File(folder, "app-log.txt").writeText("12-27 14:42:00.000 W PlaybackService: Better stream stalled\n")
+        AppLog.keepIn(folder)
+        AppLog.add('I', "Test", "opened again")
+        val all = AppLog.all()
+        assertEquals(2, all.size)
+        assertTrue(all.first().endsWith("Better stream stalled"))
+        val noise = (1..2_000).map { "12-27 15:00:00.000 D OpenTune: TIMING something or other $it" }
+        val failed = listOf("12-27 14:50:00.000 W OpenTune: failed", "    java.io.IOException: no route")
+        val (earlier, recent) = LogExport.split(all + failed + noise)
+        assertTrue("Better stream stalled" in earlier && "TIMING" !in earlier && "no route" !in earlier)
+        assertTrue(recent.endsWith("other 2000"))
+        folder.deleteRecursively()
+    }
 }

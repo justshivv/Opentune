@@ -164,6 +164,12 @@ object ExternalStreams {
     /** Lossless is held back: sound is on the phone's speaker and the setting asks for that. */
     fun speakerHold(): Boolean = AppSettings.playback.value.losslessOffSpeaker && AppSettings.onPhoneSpeaker()
 
+    /** The connection couldn't keep up with lossless lately: no song is started on it or moved to it. One already on it isn't cut off. */
+    fun slowHold(): Boolean = LosslessHold.now.holds(::onMobileData)
+
+    /** Without a signal too: that's no sign of having reached Wi-Fi. */
+    fun onMobileData(): Boolean = !AppSettings.reachedUnmetered()
+
     private val losslessInFlight = ConcurrentHashMap<String, kotlinx.coroutines.Deferred<Rendition?>>()
 
     /** Whether [videoId]'s first FLAC search is still out, with nothing found for it yet; songs readied ahead wait for it. */

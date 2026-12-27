@@ -24,7 +24,7 @@ object LogExport {
             appendLine("Signed in: ${AccountStore.signedIn.value}")
             appendLine("Settings: ${AppSettings.playback.value}")
         }
-        val own = AppLog.snapshot().joinToString("\n").takeLast(OWN_CHARS)
+        val (earlier, own) = split(AppLog.all().map(::clean))
         val system = runCatching {
             val process = ProcessBuilder(
                 "logcat", "-d", "-t", "400", "--pid", Process.myPid().toString(), "*:W",
@@ -32,14 +32,33 @@ object LogExport {
             process.inputStream.bufferedReader().use { it.readText() }.takeLast(SYSTEM_CHARS)
         }.getOrElse { "Couldn't read logcat: ${it.message}" }
         val crash = CrashLog.last()?.let { "\n\n== Last crash ==\n$it" }.orEmpty()
-        val text = "$header\n== App log ==\n$own\n\n== System warnings and errors ==\n$system$crash"
-        STREAM_QUERY.replace(text, "googlevideo.com/…").replace(SERVER_SECRET, "$1…")
+        val text = "$header\n== Earlier, playback only ==\n$earlier\n\n== App log ==\n$own\n\n== System warnings and errors ==\n$system$crash"
+        clean(text)
     }
+
+    private fun clean(text: String) = STREAM_QUERY.replace(text, "googlevideo.com/…").replace(SERVER_SECRET, "$1…")
 
     private val STREAM_QUERY = Regex("""googlevideo\.com/\S*""")
     /** A music server URL's token, salt and password, which let anyone sign in to it. */
     private val SERVER_SECRET = Regex("""([?&](?:t|s|p)=)[^&\s]+""")
-    // Clipboard and share intents travel through a 1 MB binder buffer.
-    private const val OWN_CHARS = 80_000
+    // Clipboard and share intents travel through a 1 MB binder buffer, two bytes a character.
+    private const val OWN_CHARS = 40_000
+    private const val EARLIER_CHARS = 50_000
+
+    /** Tags that say a lot, and little of what was heard. */
+    private val CHATTY = listOf("OpenTune", "InnerTubeX", "Connect", "RelayPool", "Opening", "Home", "PoTokenGenerator", "PoTokenWebView")
+
+    /** The newest [lines] whole, and what of those before them tells how songs played: a drive an hour ago, not only the last minutes. */
+    internal fun split(lines: List<String>): Pair<String, String> {
+        var chars = 0
+        val recent = lines.takeLastWhile { chars += it.length + 1; chars <= OWN_CHARS }
+        // An error's own lines go with the one that names it.
+        var chatty = false
+        val earlier = lines.dropLast(recent.size).filter { line ->
+            if (!line.startsWith("    ")) chatty = CHATTY.any { tag -> " $tag: " in line.take(40) && " E $tag: " !in line.take(40) }
+            !chatty
+        }
+        return earlier.joinToString("\n").takeLast(EARLIER_CHARS) to recent.joinToString("\n")
+    }
     private const val SYSTEM_CHARS = 20_000
 }

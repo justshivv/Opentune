@@ -40,6 +40,8 @@ internal class StartupSelection(
      * or JioSaavn, and its FLAC is fetched once it plays.
      */
     private val losslessNow: () -> Boolean = { true },
+    /** Whether the connection was too slow for lossless lately. */
+    private val tooSlow: () -> Boolean = ExternalStreams::slowHold,
     private val cached: (String) -> ExternalStreams.Rendition? = ExternalStreams::cached,
 ) {
     private val mutex = Mutex()
@@ -53,7 +55,7 @@ internal class StartupSelection(
             // A stream picked by hand in Search starts the song whatever the quality setting.
             val now = losslessNow()
             val ready = picked(song.videoId)?.takeIf { it.mimeType == null && (now || !it.lossless) }
-                ?: if (now && (maximum() || losslessWanted())) cached(song.videoId)?.takeIf { it.mimeType == null && it.lossless } else null
+                ?: if (now && !tooSlow() && (maximum() || losslessWanted())) cached(song.videoId)?.takeIf { it.mimeType == null && it.lossless } else null
             // The song starts on YouTube only if JioSaavn has no match or is slower than the budget; the lookup itself
             // carries on (see ExternalStreams.findJioSaavn) and the upgrade switches to it when it answers.
             val rendition = ready ?: if (maximum() || saavnWanted()) try {

@@ -57,6 +57,14 @@ class StartupSelectionTest {
         assertEquals(42L, chosen.position)
     }
 
+    @Test fun aSongStartsInNormalQualityWhileTheConnectionIsTooSlowForLossless() = runBlocking {
+        val slow = StartupSelection(song, original, { true }, findJioSaavn = { _, _ -> null }, tooSlow = { true }) { flac }
+        assertEquals(original, slow.resolve(spec).uri)
+        // One picked by hand is what was asked for.
+        val picked = StartupSelection(song, original, { true }, picked = { flac.copy(picked = true) }, findJioSaavn = { _, _ -> null }, tooSlow = { true }) { flac }
+        assertEquals("flac", externalStreamKeyOf(picked.resolve(spec).uri))
+    }
+
     @Test fun seeksKeepTheSelectedRenditionEvenIfSettingsChange() = runBlocking {
         var maximum = true
         var calls = 0
