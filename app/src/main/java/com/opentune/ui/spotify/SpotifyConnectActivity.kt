@@ -134,7 +134,7 @@ class SpotifyConnectActivity : ComponentActivity() {
         override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest) = trackers.intercept(request)
 
         override fun onReceivedError(view: WebView, request: WebResourceRequest, error: android.webkit.WebResourceError) {
-            if (request.isForMainFrame) trackers.failed(view, "load error ${error.errorCode}")
+            if (request.isForMainFrame) trackers.failed(view, error.errorCode)
         }
 
         override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: android.webkit.WebResourceResponse) {

@@ -4,6 +4,7 @@ import android.content.Context
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
+import android.webkit.WebViewClient
 import com.opentune.data.DebugLog
 import java.io.ByteArrayInputStream
 
@@ -17,7 +18,11 @@ import java.io.ByteArrayInputStream
  *
  * Everything but [intercept] runs on the main thread.
  */
-class WebTrackerGuard(context: Context, site: String) {
+class WebTrackerGuard(
+    context: Context,
+    site: String,
+    private val online: () -> Boolean = { com.opentune.data.settings.AppSettings.isOnline() },
+) {
     private val guard = TrackerGuard(
         site = site,
         memory = Prefs(context.applicationContext),
@@ -64,11 +69,15 @@ class WebTrackerGuard(context: Context, site: String) {
         }
     }
 
-    /** The page itself (main frame) failed to load. True when it is being loaded again without blocking. */
+    /** The page itself (main frame) answered with an error. True when it is being loaded again without blocking. */
     fun failed(view: WebView, why: String): Boolean = recover(view, why)
 
+    /** The page itself (main frame) couldn't be loaded, with a `WebViewClient.ERROR_*` code. True as for [failed]. */
+    fun failed(view: WebView, error: Int): Boolean = error !in CONNECTION && recover(view, "load error $error")
+
     private fun recover(view: WebView, why: String): Boolean {
-        if (!guard.broke(why)) return false
+        // With no connection nothing loads: that's no sign of a missing tracker, to be remembered for a month.
+        if (!online() || !guard.broke(why)) return false
         cancel(view)
         view.post {
             view.stopLoading()
@@ -97,6 +106,8 @@ class WebTrackerGuard(context: Context, site: String) {
 
     private companion object {
         const val TAG = "WebTrackerGuard"
+        /** The server was never reached, or the connection to it was lost: no blocked script does that. */
+        val CONNECTION = setOf(WebViewClient.ERROR_HOST_LOOKUP, WebViewClient.ERROR_CONNECT, WebViewClient.ERROR_IO, WebViewClient.ERROR_TIMEOUT)
         const val STALL_MS = 20_000L
         const val BLANK_AFTER_MS = 6_000L
     }

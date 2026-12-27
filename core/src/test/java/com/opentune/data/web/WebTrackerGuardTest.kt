@@ -4,6 +4,7 @@ import android.net.Uri
 import android.webkit.WebResourceRequest
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -43,5 +44,29 @@ class WebTrackerGuardTest {
         assertNull(guard.intercept(request("https://accounts.google.com/v3/signin/identifier")))
         assertNull(guard.intercept(request("https://www.gstatic.com/_/mss/boq-identity/_/js/k=boq.js")))
         assertNull(guard.intercept(request("https://music.youtube.com/")))
+    }
+
+    @Test fun aLostConnectionDoesNotTurnBlockingOff() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val view = android.webkit.WebView(context)
+        var online = true
+        fun guard() = WebTrackerGuard(context, "lost-connection") { online }
+        val tag = request("https://www.googletagmanager.com/gtag/js?id=G-ABC")
+        guard().run {
+            assertNotNull(intercept(tag))
+            assertFalse(failed(view, android.webkit.WebViewClient.ERROR_HOST_LOOKUP))
+            assertFalse(failed(view, android.webkit.WebViewClient.ERROR_TIMEOUT))
+            // The page stalling, or anything else, while there's no connection.
+            online = false
+            assertFalse(failed(view, "page still loading"))
+            online = true
+            assertNotNull("still blocked", intercept(tag))
+        }
+        assertNotNull("and at the next sign-in", guard().intercept(tag))
+        guard().run {
+            assertNotNull(intercept(tag))
+            assertTrue("a page that broke is loaded again without", failed(view, "HTTP 500"))
+        }
+        assertNull("which is remembered", guard().intercept(tag))
     }
 }
