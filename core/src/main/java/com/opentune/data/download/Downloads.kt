@@ -994,7 +994,7 @@ object Downloads {
 
     @Synchronized
     private fun remove(context: Context, videoId: String, onlyActive: Boolean, onlySmart: Boolean = false,
-                       onlyPending: Boolean = false, refill: Boolean = true, keepPart: Boolean = false) {
+                       onlyPending: Boolean = false, refill: Boolean = true) {
         // Withdraw ownership first: progress, failure and completion callbacks can
         // never resurrect the row while WorkManager stops its coroutine.
         // Recheck ownership in the atomic update: a manual save can promote an
@@ -1009,8 +1009,6 @@ object Downloads {
         if (workId != null) manager.cancelWorkById(workId) else manager.cancelUniqueWork(workName(videoId))
         entry.upgrade?.let { runCatching { java.util.UUID.fromString(it.workId) }.getOrNull() }?.let(manager::cancelWorkById)
         val directory = dir
-        // At once, not with the rest below: a new download of the same one may be going on from it by then.
-        if (!keepPart && spokenDownload(videoId)) directory?.let { SpokenDownload.drop(videoId, it) }
         scope.launch {
             entry.exportUri?.let { DownloadExport.unpublish(context, it) }
             entry.path?.let { File(it).delete() }
@@ -1019,6 +1017,7 @@ object Downloads {
                 val key = downloadKey(videoId)
                 entry.workId?.let { File(d, "$key.$it").deleteRecursively() }
                 entry.upgrade?.let { File(d, "$key.${it.workId}").deleteRecursively() }
+                File(d, "$key.part").delete()
                 if (entry.workId == null) File(d, "$key.lyrics.json").delete()
             }
         }
@@ -1092,7 +1091,7 @@ object Downloads {
     @Synchronized
     fun retry(context: Context, videoId: String) {
         val e = _entries.value[videoId]?.takeIf { it.state == DownloadState.FAILED } ?: return
-        remove(context, videoId, onlyActive = false, refill = false, keepPart = true) // replaces the failed row below
+        remove(context, videoId, onlyActive = false, refill = false) // replaces the failed row below
         val preferred = if (spokenDownload(videoId)) null else com.opentune.data.lossless.ExternalStreams.downloadPreference(videoId)
         put(videoId) {
             DownloadEntry(e.song, workId = null, preferLossless = e.preferLossless || preferred != null,
@@ -1251,10 +1250,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         }
         val jobDir = File(Downloads.directory(), "${downloadKey(id)}.${this.id}")
         val rules = DownloadRules.device
-        fun noRoom() = DeviceDownloadCheck.verdict(rules, Downloads.directory().usableSpace) == DeviceDownloadCheck.Verdict.NO_SPACE
-        // What came of it before may be what takes the room.
-        if (noRoom() && spokenDownload(id)) SpokenDownload.drop(id, Downloads.directory())
-        if (noRoom()) {
+        if (DeviceDownloadCheck.verdict(rules, Downloads.directory().usableSpace) == DeviceDownloadCheck.Verdict.NO_SPACE) {
             publish { it.copy(state = DownloadState.FAILED, progress = 0f, error = rules?.noSpaceMessage) }
             Downloads.refill(applicationContext)
             return Result.failure()
@@ -1275,7 +1271,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                     var last = -1000L
                     SpokenDownload.save(entry, dir, cover = {
                         fetchArt(entry.song.thumbnailUrl.artworkAt(PLAYER_ART_PX), File(dir, "${downloadKey(id)}.jpg"))
-                    }, parts = Downloads.directory()) { progress ->
+                    }) { progress ->
                         checkSmartPolicy()
                         val now = android.os.SystemClock.elapsedRealtime()
                         if (now - last >= 500L || progress >= 1f) {

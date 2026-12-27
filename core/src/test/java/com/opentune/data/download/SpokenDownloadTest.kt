@@ -168,90 +168,29 @@ class SpokenDownloadTest {
         }
     }
 
-    @Test fun aDroppedConnectionGoesOnFromWhereItWas() = runBlocking {
+    @Test fun aFileCutOffIsNeverSavedAsWhole() = runBlocking {
         val header = "524946462400000057415645666d74201000000001000100401f0000803e0000020010006461746100000000"
             .chunked(2).map { it.toInt(16).toByte() }.toByteArray()
-        val asked = java.util.Collections.synchronizedList(mutableListOf<String?>())
-        var ranges = true
-        var careless = false
-        var refused: (String?) -> Boolean = { false }
-        var page = false
-        var dated: String? = null
-        var piece = Int.MAX_VALUE
+        var asked = 0
         val client = OkHttpClient.Builder().addInterceptor { chain ->
-            val range = chain.request().header("Range")
-            asked += range
-            if (refused(range)) return@addInterceptor okhttp3.Response.Builder().request(chain.request()).protocol(okhttp3.Protocol.HTTP_1_1)
-                .message("No").code(if (page && range == null) 200 else 403)
-                .apply { if (page) header("Content-Type", "text/html") }.body(okhttp3.ResponseBody.create(null, "")).build()
-            val from = if (ranges && (careless && range != null || chain.request().header("If-Range") == "\"v1\"")) range?.removePrefix("bytes=")?.removeSuffix("-")?.toInt() ?: 0 else 0
-            if (from >= header.size) return@addInterceptor okhttp3.Response.Builder().request(chain.request()).protocol(okhttp3.Protocol.HTTP_1_1)
-                .message("Range").code(416).header("Content-Range", "bytes */${header.size}").body(okhttp3.ResponseBody.create(null, "")).build()
             // The first time it stops partway.
-            val sent = header.drop(from).take(if (asked.size == 1) 20 else header.size).take(piece).toByteArray()
-            val body = object : okhttp3.ResponseBody() {
-                override fun contentType() = null
-                override fun contentLength() = minOf(header.size - from, piece).toLong()
-                override fun source() = okio.Buffer().write(sent)
-            }
-            okhttp3.Response.Builder().request(chain.request()).protocol(okhttp3.Protocol.HTTP_1_1).message("OK")
-                .code(if (from > 0) 206 else 200).header("ETag", "\"v1\"").header("Content-Range", "bytes $from-${header.size - 1}/${header.size}")
-                .apply { dated?.let { header("Last-Modified", it) } }.body(body).build()
+            val sent = if (asked++ == 0) header.copyOf(20) else header
+            okhttp3.Response.Builder().request(chain.request()).protocol(okhttp3.Protocol.HTTP_1_1).message("OK").code(200)
+                .body(object : okhttp3.ResponseBody() {
+                    override fun contentType() = null
+                    override fun contentLength() = header.size.toLong()
+                    override fun source() = okio.Buffer().write(sent)
+                }).build()
         }.build()
         val dir = File(context.cacheDir, "spoken-drop").apply { mkdirs() }
         try {
-            for (does in listOf(true, false)) {
-                ranges = does; asked.clear()
-                assertArrayEquals(header, SpokenDownload.fetch("book:drop/$does.mp3", dir, client) {}.readBytes())
-                assertEquals(listOf(null, "bytes=20-"), asked)
-            }
-            // Stopped partway, as a job is with no connection: the next one goes on from there.
-            ranges = true; asked.clear()
-            val stopped = runCatching { SpokenDownload.fetch("book:drop/later.mp3", dir, client) { throw SmartDownloadDeferred() } }
-            assertTrue(stopped.exceptionOrNull() is SmartDownloadDeferred)
-            assertArrayEquals(header, SpokenDownload.fetch("book:drop/later.mp3", dir, client) {}.readBytes())
-            assertEquals(listOf(null, "bytes=20-"), asked)
-            assertTrue(dir.listFiles().orEmpty().none { ".part" in it.name })
-            val id = "book:drop/whole.mp3"
-            val part = File(dir, "${downloadKey(id)}.part")
-            /** What's asked for with [had] here of the version [mark] says. */
-            suspend fun goingOn(had: ByteArray, mark: String): List<String?> {
-                part.writeBytes(had); File(dir, "${part.name}.version").writeText(mark)
-                asked.clear(); asked += "earlier"
-                assertArrayEquals(header, SpokenDownload.fetch(id, dir, client) {}.readBytes())
-                return asked.drop(1)
-            }
-            val size = header.size
-            val date = "Mon, 28 Dec 2026 00:00:00 GMT"
-            assertEquals("all of it was here already", listOf<String?>("bytes=$size-"), goingOn(header, "\"v1\"\n\n$size"))
-            // From here on the host sends the rest of whatever it has.
-            careless = true
-            val old = ByteArray(20)
-            assertEquals("another ETag", listOf("bytes=20-", null), goingOn(old, "\"v0\"\n\n$size"))
-            assertEquals("another size", listOf("bytes=20-", null), goingOn(old, "\n$date\n${size + 1}"))
-            assertEquals("a label only one of them gives", listOf<String?>("bytes=20-"), goingOn(header.copyOf(20), "\n$date\n$size"))
-            assertEquals("the same ETag, called weak", listOf<String?>("bytes=20-"), goingOn(header.copyOf(20), "W/\"v1\"\n$date\n$size"))
-            dated = "Tue, 29 Dec 2026 00:00:00 GMT"
-            assertEquals("the same ETag on a copy of another date", listOf<String?>("bytes=20-"), goingOn(header.copyOf(20), "\"v1\"\n$date\n$size"))
-            assertEquals("another date", listOf("bytes=20-", null), goingOn(old, "\n$date\n$size"))
-            piece = size - 21
-            assertEquals("the rest a piece at a time", listOf<String?>("bytes=20-", "bytes=${size - 1}-"), goingOn(header.copyOf(20), "\"v1\"\n\n$size"))
-            piece = Int.MAX_VALUE
-            refused = { it != null }
-            assertEquals("won't send the rest", listOf("bytes=20-", null), goingOn(header.copyOf(20), "\"v1\"\n\n$size"))
-            // Nothing at all for now: what's here is kept for the next time.
-            refused = { true }
-            part.writeBytes(header.copyOf(20)); File(dir, "${part.name}.version").writeText("\"v1\"\n\n$size")
-            assertTrue(runCatching { SpokenDownload.fetch(id, dir, client) {} }.isFailure)
-            assertEquals(20L, part.length())
-            // Nor is a sign-in page asked for over and over.
-            page = true; asked.clear()
-            assertTrue(runCatching { SpokenDownload.fetch(id, dir, client) {} }.isFailure)
-            assertEquals(listOf("bytes=20-", null), asked.toList())
+            assertTrue(runCatching { SpokenDownload.fetch("book:drop/1.mp3", dir, client) {} }.exceptionOrNull() is java.io.IOException)
+            assertTrue(dir.listFiles().orEmpty().isEmpty())
+            assertArrayEquals(header, SpokenDownload.fetch("book:drop/1.mp3", dir, client) {}.readBytes())
         } finally { dir.deleteRecursively() }
     }
 
-    @Test fun waitingForWifiIsNotADroppedConnection() = runBlocking {
+    @Test fun waitingForWifiStopsIt() = runBlocking {
         var asked = 0
         val client = OkHttpClient.Builder().addInterceptor { chain ->
             asked++
