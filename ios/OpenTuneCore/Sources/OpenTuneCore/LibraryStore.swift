@@ -118,6 +118,11 @@ public final class LibraryStore: @unchecked Sendable {
         if let data = try? Data(contentsOf: file), let d = try? JSONDecoder().decode(Document.self, from: data) {
             doc = d
         } else {
+            // There but unreadable: moved aside, as the next save would write an empty library over it.
+            if FileManager.default.fileExists(atPath: file.path) {
+                let aside = directory.appendingPathComponent("library-unreadable-\(Int(Date().timeIntervalSince1970 * 1000)).json")
+                try? FileManager.default.moveItem(at: file, to: aside)
+            }
             doc = Document()
         }
     }
