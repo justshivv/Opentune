@@ -64,18 +64,25 @@ class TrackerGuardTest {
         g.shouldBlock("www.googletagmanager.com")
         assertTrue(g.broke("page blank"))
         assertFalse(g.blocking)
-        // Not before the page has loaded without it: with no connection it never does.
-        assertTrue(memory.off.isEmpty())
-        g.loaded()
         assertEquals(clock, memory.off["google"])
         // Loaded again without blocking: nothing is blocked now, and a second failure doesn't loop.
         assertFalse(g.shouldBlock("www.googletagmanager.com"))
         assertFalse(g.broke("page blank"))
     }
 
+    @Test fun aFailureThatMayBeTheConnectionsIsntRemembered() {
+        val memory = Memory()
+        val g = guard(memory)
+        g.shouldBlock("www.googletagmanager.com")
+        assertTrue(g.broke("load error -2", remember = false))
+        assertFalse(g.blocking)
+        assertTrue(memory.off.isEmpty())
+        assertTrue(guard(memory).blocking)
+    }
+
     @Test fun theNextSignInStartsWithoutBlockingWhileTheMemoryHolds() {
         val memory = Memory()
-        guard(memory).apply { shouldBlock("www.googletagmanager.com"); broke("page blank"); loaded() }
+        guard(memory).apply { shouldBlock("www.googletagmanager.com"); broke("page blank") }
         clock += TrackerGuard.REMEMBER_MS - 1
         val later = guard(memory)
         assertFalse(later.blocking)
@@ -84,7 +91,7 @@ class TrackerGuardTest {
 
     @Test fun blockingIsTriedAgainOnceTheMemoryHasRunOut() {
         val memory = Memory()
-        guard(memory).apply { shouldBlock("www.googletagmanager.com"); broke("page blank"); loaded() }
+        guard(memory).apply { shouldBlock("www.googletagmanager.com"); broke("page blank") }
         clock += TrackerGuard.REMEMBER_MS + 1
         val later = guard(memory)
         assertTrue(later.blocking)
@@ -93,7 +100,7 @@ class TrackerGuardTest {
 
     @Test fun eachSiteKeepsItsOwnMemory() {
         val memory = Memory()
-        guard(memory, "discord").apply { shouldBlock("www.googletagmanager.com"); broke("page blank"); loaded() }
+        guard(memory, "discord").apply { shouldBlock("www.googletagmanager.com"); broke("page blank") }
         assertTrue(guard(memory, "google").blocking)
         assertFalse(guard(memory, "discord").blocking)
     }

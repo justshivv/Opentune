@@ -195,7 +195,7 @@ class ExportifyActivity : ComponentActivity() {
 
         override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
             if (request.isForMainFrame) Log.w(TAG, "page error ${error.errorCode} ${error.description} at ${request.url.host}")
-            if (request.isForMainFrame) trackers.failed(view, error.errorCode)
+            if (request.isForMainFrame) trackers.failed(view, "load error ${error.errorCode}")
         }
 
         override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {

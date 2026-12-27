@@ -13,8 +13,8 @@ import java.io.ByteArrayInputStream
  * A client wires it in four places: [intercept] from `shouldInterceptRequest`, [started] and
  * [finished] from `onPageStarted` / `onPageFinished`, and [failed] from the main-frame error
  * callbacks. When one of the page's own failure signs shows up while trackers are blocked, the page
- * is loaded again once with blocking off. If it then loads, later sign-ins to the same site stay
- * unblocked for a while; a lost connection alone never does that.
+ * is loaded again once with blocking off. After a page that loaded and stayed blank, later sign-ins to
+ * the same site stay unblocked for a while; an error or a slow page can be the connection's or the server's doing.
  *
  * Everything but [intercept] runs on the main thread.
  */
@@ -26,8 +26,6 @@ class WebTrackerGuard(context: Context, site: String) {
     )
 
     private var pageDone = true
-    /** This load failed or was given up on: its finishing says nothing. */
-    private var spoilt = false
     private var pending: Runnable? = null
 
     /** The answer for a tracker request, or null to let the request through. */
@@ -51,7 +49,6 @@ class WebTrackerGuard(context: Context, site: String) {
     fun started(view: WebView) {
         cancel(view)
         pageDone = false
-        spoilt = false
         if (!guard.blocking) return
         schedule(view, STALL_MS) { if (!pageDone) recover(view, "page still loading after ${STALL_MS / 1000} s") }
     }
@@ -60,24 +57,19 @@ class WebTrackerGuard(context: Context, site: String) {
     fun finished(view: WebView) {
         cancel(view)
         pageDone = true
-        if (!spoilt) guard.loaded()
         if (!guard.blocking || guard.blockedCount == 0) return
         schedule(view, BLANK_AFTER_MS) {
             view.evaluateJavascript("(document.body && document.body.innerText || '').trim().length") { n ->
-                if (n?.trim()?.removeSurrounding("\"") == "0") recover(view, "page blank")
+                if (n?.trim()?.removeSurrounding("\"") == "0") recover(view, "page blank", remember = true)
             }
         }
     }
 
-    /** The page itself (main frame) answered with an error. True when it is being loaded again without blocking. */
+    /** The page itself (main frame) failed to load. True when it is being loaded again without blocking. */
     fun failed(view: WebView, why: String): Boolean = recover(view, why)
 
-    /** The page itself (main frame) couldn't be loaded, with a `WebViewClient.ERROR_*` code. True as for [failed]. */
-    fun failed(view: WebView, error: Int): Boolean = recover(view, "load error $error", connection = true)
-
-    private fun recover(view: WebView, why: String, connection: Boolean = false): Boolean {
-        spoilt = true
-        if (!guard.broke(why, connection)) return false
+    private fun recover(view: WebView, why: String, remember: Boolean = false): Boolean {
+        if (!guard.broke(why, remember)) return false
         cancel(view)
         view.post {
             view.stopLoading()

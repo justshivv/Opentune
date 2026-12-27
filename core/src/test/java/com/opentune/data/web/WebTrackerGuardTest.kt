@@ -4,7 +4,6 @@ import android.net.Uri
 import android.webkit.WebResourceRequest
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -46,38 +45,16 @@ class WebTrackerGuardTest {
         assertNull(guard.intercept(request("https://music.youtube.com/")))
     }
 
-    @Test fun aLostConnectionIsntRememberedAsABrokenPage() {
+    @Test fun aPageThatFailedOrStalledIsBlockedAgainNextTime() {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         val view = android.webkit.WebView(context)
         val tag = request("https://www.googletagmanager.com/gtag/js?id=G-ABC")
-        fun guard() = WebTrackerGuard(context, "lost-connection")
-        fun WebTrackerGuard.loads() { started(view); finished(view) }
-        // The connection went, and came back for the second try.
-        guard().run {
-            started(view)
-            assertNotNull(intercept(tag))
-            assertTrue(failed(view, android.webkit.WebViewClient.ERROR_UNKNOWN))
-            finished(view)
-            loads()
+        repeat(2) {
+            val guard = WebTrackerGuard(context, "lost-connection")
+            guard.started(view)
+            assertNotNull("blocked at each sign-in", guard.intercept(tag))
+            assertTrue(guard.failed(view, "load error -2"))
+            assertNull("not for the rest of this one", guard.intercept(tag))
         }
-        // A page that broke, then never loaded without blocking either.
-        guard().run {
-            started(view)
-            assertNotNull("still blocked at the next sign-in", intercept(tag))
-            assertTrue(failed(view, "HTTP 500"))
-            finished(view)
-            started(view)
-            assertFalse(failed(view, android.webkit.WebViewClient.ERROR_HOST_LOOKUP))
-            finished(view)
-        }
-        // One that broke, then loaded.
-        guard().run {
-            started(view)
-            assertNotNull("still blocked", intercept(tag))
-            assertTrue(failed(view, "HTTP 500"))
-            finished(view)
-            loads()
-        }
-        assertNull("remembered", guard().intercept(tag))
     }
 }

@@ -143,7 +143,7 @@ fun LoginScreen(onDone: () -> Unit) {
                         override fun shouldInterceptRequest(view: WebView, request: android.webkit.WebResourceRequest) = trackers.intercept(request)
 
                         override fun onReceivedError(view: WebView, request: android.webkit.WebResourceRequest, error: android.webkit.WebResourceError) {
-                            if (request.isForMainFrame) trackers.failed(view, error.errorCode)
+                            if (request.isForMainFrame) trackers.failed(view, "load error ${error.errorCode}")
                         }
 
                         override fun onReceivedHttpError(view: WebView, request: android.webkit.WebResourceRequest, response: android.webkit.WebResourceResponse) {

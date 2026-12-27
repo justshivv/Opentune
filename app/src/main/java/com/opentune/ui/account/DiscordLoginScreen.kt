@@ -181,7 +181,7 @@ private fun DiscordWebPageView(
                         return scheme != "https" && scheme != "http"
                     }
                     override fun onReceivedError(view: WebView, request: android.webkit.WebResourceRequest, error: android.webkit.WebResourceError) {
-                        if (request.isForMainFrame && trackers.failed(view, error.errorCode)) return
+                        if (request.isForMainFrame && trackers.failed(view, "load error ${error.errorCode}")) return
                         if (request.isForMainFrame && !gone.get()) {
                             onLoading(false)
                             onProblem("Discord's page couldn't load. Check your connection and tap Retry page.")
