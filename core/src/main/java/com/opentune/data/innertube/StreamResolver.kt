@@ -14,6 +14,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -846,11 +847,20 @@ object StreamResolver {
     private var switchedAt = 0L
 
     private fun onEngineWorked(e: Engine, videoId: String) {
+        lead(e)
+        served(e, videoId)
+    }
+
+    /** The next track starts on [e]. */
+    private fun lead(e: Engine) {
         if (engine != e) {
             TrackLog.d(TAG, "switching to ${e.label}")
             switchedAt = SystemClock.elapsedRealtime()
         }
         engine = e
+    }
+
+    private fun served(e: Engine, videoId: String) {
         sourceEngines[videoId] = e.label
         NerdStats.onEngine(e.label)
     }
@@ -906,7 +916,7 @@ object StreamResolver {
             // the other is the fallback, and NewPipe's extraction is the last resort.
             // A first engine with no stream after [ENGINE_HEDGE_MS] gets the other asked
             // beside it, rather than only once it has given up. Whichever serves the track
-            // leads the next ones, as the fallback did when it took over.
+            // leads the next ones, but InnerTubeX that was only slow keeps its lead.
             val firstEngine = engine
             val secondEngine = if (firstEngine == Engine.INNERTUBEX) Engine.OWN else Engine.INNERTUBEX
             fun ask(e: Engine) = if (e == Engine.INNERTUBEX) itx else own
@@ -914,7 +924,16 @@ object StreamResolver {
                 resolverScope, TrackLog.about(videoId), ENGINE_HEDGE_MS, ask(firstEngine), ask(secondEngine),
                 started = { TrackLog.d(TAG, "${firstEngine.label} has no stream for $videoId after ${ENGINE_HEDGE_MS}ms; asking ${secondEngine.label} beside it") },
             )?.let { won ->
-                onEngineWorked(if (won.first) firstEngine else secondEngine, videoId)
+                val late = won.late
+                if (late != null && firstEngine == Engine.INNERTUBEX) {
+                    // Left to finish, so a slow phone gets its set-up done once rather than
+                    // stopped and started again each time. Its own timeout ends it.
+                    served(secondEngine, videoId)
+                    resolverScope.launch { if (late.await().getOrNull() == null) lead(secondEngine) }
+                } else {
+                    late?.cancel()
+                    onEngineWorked(if (won.first) firstEngine else secondEngine, videoId)
+                }
                 won.value
             }
                 ?: run {

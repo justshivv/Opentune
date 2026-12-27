@@ -39,26 +39,28 @@ class EngineRaceTest {
     @Test fun aQuickFirstAnswerNeverAsksTheSecond() = runBlocking {
         val second = AtomicBoolean(false)
         val won = race({ "first" }, { second.set(true); "second" })
-        assertEquals(EngineRace.Won("first", first = true), won)
+        assertTrue(won?.value == "first" && won.first)
         assertFalse(second.get())
     }
 
     @Test fun aQuickNothingAsksTheSecondAfterIt() = runBlocking {
         val won = race({ null }, { "second" })
-        assertEquals(EngineRace.Won("second", first = false, beside = false), won)
+        assertTrue(won?.value == "second" && !won.first && won.late == null)
         // Asked after the first, not beside it.
         assertFalse(asked.isCompleted)
     }
 
-    @Test fun aSlowFirstGetsTheSecondAskedBesideItAndTheQuickerWinsAndStopsIt() = runBlocking {
-        val firstStopped = CompletableDeferred<Unit>()
+    @Test fun aSlowFirstGetsTheSecondAskedBesideItAndTheQuickerWins() = runBlocking {
+        val gate = CompletableDeferred<String?>()
         val t0 = System.nanoTime()
-        val won = race({ try { awaitCancellation() } finally { firstStopped.complete(Unit) } }, { "second" })
+        val won = race({ gate.await() }, { "second" })
         val tookMs = (System.nanoTime() - t0) / 1_000_000
-        assertEquals(EngineRace.Won("second", first = false, beside = true), won)
+        assertTrue(won?.value == "second" && !won.first)
         // Not the first's whole wait: the second was asked at the mark and answered.
         assertTrue("took $tookMs ms", tookMs in after until after + 2_000)
-        withTimeout(2_000) { firstStopped.await() }
+        // The slow one goes on, and says how it ended.
+        gate.complete("late")
+        assertEquals("late", withTimeout(2_000) { won?.late?.await()?.getOrNull() })
     }
 
     @Test fun aSlowFirstWithNothingLeavesItToTheSecondBesideIt() = runBlocking {
@@ -70,7 +72,7 @@ class EngineRaceTest {
     @Test fun theFirstStillWinsIfItAnswersBeforeTheSecond() = runBlocking {
         val secondStopped = CompletableDeferred<Unit>()
         val won = race({ asked.await(); "first" }, { try { awaitCancellation() } finally { secondStopped.complete(Unit) } })
-        assertEquals(EngineRace.Won("first", first = true), won)
+        assertTrue(won?.value == "first" && won.first)
         withTimeout(2_000) { secondStopped.await() }
     }
 
@@ -101,15 +103,30 @@ class EngineRaceTest {
         }
     }
 
-    @Test fun theFirstsFailureEndsTheRace() = runBlocking {
-        val secondStopped = CompletableDeferred<Unit>()
+    @Test fun theFirstsFailureLeavesItToTheSecondAlreadyAsked() = runBlocking {
+        val failed = CompletableDeferred<Unit>()
+        val won = race({ asked.await(); try { throw IOException("broken") } finally { failed.complete(Unit) } }, { failed.await(); delay(50); "second" })
+        assertEquals("second", won?.value)
         try {
-            race({ asked.await(); throw IOException("broken") }, { try { awaitCancellation() } finally { secondStopped.complete(Unit) } })
+            EngineRace.run(detached, EmptyCoroutineContext, after, { delay(400); throw IOException("broken") }, { null })
             fail("expected the first's failure")
         } catch (e: IOException) {
             assertEquals("broken", e.message)
         }
-        withTimeout(2_000) { secondStopped.await() }
+        // Asked alone, its failure still ends it.
+        val second = AtomicBoolean(false)
+        try {
+            race({ throw IOException("broken") }, { second.set(true); "second" })
+            fail("expected the first's failure")
+        } catch (e: IOException) {
+            assertFalse(second.get())
+        }
+    }
+
+    @Test fun aTimeoutInsideTheSecondDoesntStopTheFirst() = runBlocking {
+        val timedOut = CompletableDeferred<Unit>()
+        val won = race({ timedOut.await(); delay(50); "first" }, { try { withTimeout(20) { awaitCancellation() } } finally { timedOut.complete(Unit) } })
+        assertEquals("first", won?.value)
     }
 
     @Test fun givingUpStopsBothWays() = runBlocking {
