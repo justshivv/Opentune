@@ -695,8 +695,8 @@ class PlaybackService : MediaLibraryService() {
         player.addAnalyticsListener(PipelineTelemetry)
         player.addAnalyticsListener(object : androidx.media3.exoplayer.analytics.AnalyticsListener {
             override fun onBandwidthEstimate(eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, totalLoadTimeMs: Int, totalBytesLoaded: Long, bitrateEstimate: Long) {
-                // A switch's own player shares the meter, and holds its connection open with nothing left to fetch.
-                if (!PlaybackRequests.switchingStream) LosslessHold.now.fetched(totalBytesLoaded, totalLoadTimeMs.toLong())
+                // A switch's own player and a blend's share the meter, and hold its connection open with nothing left to fetch.
+                if (!PlaybackRequests.switchingStream && crossfade?.blending != true) LosslessHold.now.fetched(totalBytesLoaded, totalLoadTimeMs.toLong())
             }
         })
         // Where the song is being heard, for pictures that move with
@@ -5133,7 +5133,10 @@ class PlaybackService : MediaLibraryService() {
     }
 
     /** Whether all of the stream [uri] is in the song cache. */
-    private fun keptWhole(uri: Uri): Boolean = preloadCache?.cache?.let { cache -> cacheKeyOf(uri)?.let { AudioCache.holdsWhole(cache, it) } } == true
+    private fun keptWhole(uri: Uri): Boolean = preloadCache?.cache?.let { cache ->
+        // A song opened on its FLAC from the start is there under its whole address.
+        listOfNotNull(cacheKeyOf(uri), uri.toString()).any { AudioCache.holdsWhole(cache, it) }
+    } == true
 
     /** Whether a song may be started on lossless, or moved to it. */
     private fun losslessWanted() = ExternalStreams.allowed(true) && !ExternalStreams.slowHold()
@@ -5146,6 +5149,8 @@ class PlaybackService : MediaLibraryService() {
             delay(1_000)
             val player = mediaSession?.player as? ExoPlayer ?: continue
             if (!player.playWhenReady) playWhenReadyFlow(player).first { it }
+            // Asked each time, so it's known which it was on when the signal goes.
+            val mobile = ExternalStreams.onMobileData()
             if (!player.isPlaying || PlaybackRequests.switchingStream || swapRamping || crossfade?.blending == true) continue
             val item = player.currentMediaItem ?: continue
             val id = item.mediaId
@@ -5154,7 +5159,7 @@ class PlaybackService : MediaLibraryService() {
             if (id == tooSlowFor) continue
             val rendition = externalStreamKeyOf(uri)?.let { ExternalStreams.get(id, it) }?.takeIf { it.lossless && !it.picked } ?: continue
             // On Wi-Fi it's more likely that file's server: another's is tried once it stops (see [watchStall]).
-            if (!ExternalStreams.onMobileData()) continue
+            if (!mobile) continue
             // All of it is in already.
             if (player.duration > 0 && player.bufferedPosition >= player.duration - 1_000) continue
             if (!draining.look(uri.toString(), player.bufferedPosition - player.currentPosition, player.isLoading)) continue
