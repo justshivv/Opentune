@@ -133,7 +133,7 @@ class CarLibraryTest {
             assertEquals(listOf(CarLibrary.DOWNLOAD_TRACKS, "${CarLibrary.DOWNLOADED_LIST}PLmix"), tiles.map { it.mediaId })
             assertTrue(tiles.all { it.mediaMetadata.isBrowsable == true && it.mediaMetadata.artworkUri != null })
             // A list opens to its downloaded songs, in its own order.
-            val list = car.children("${CarLibrary.DOWNLOADED_LIST}PLmix", null)
+            val list = car.children("${CarLibrary.DOWNLOADED_LIST}PLmix", null).drop(1) // Shuffle
             assertEquals(listOf(songs[0], songs[2]).map { "${CarLibrary.DOWNLOADED_LIST}PLmix|${it.videoId}" }, list.map { it.mediaId })
             // An id from before the tab (`downloads|<id>`) still plays on through every download, newest first.
             val legacy = MediaItem.Builder().setMediaId("${CarLibrary.DOWNLOADS}|${songs[0].videoId}").build()
@@ -373,6 +373,40 @@ class CarLibraryTest {
     }
 
     @Test
+    fun aLongPlaylistShowsItsSongsThenTheRestByPageOrLetter() = runBlocking {
+        val long = (1..250).map { Song("long%07d".format(it), (if (it <= 120) "Émile " else if (it <= 248) "“Søng " else if (it == 250) "Łza " else "99 ") + "%03d".format(251 - it), "Artist", null) }
+        val id = LibraryStore.createPlaylist("Long")
+        LibraryStore.addAllToPlaylist(id, long)
+        fun titles(rows: List<MediaItem>) = rows.map { it.mediaMetadata.title.toString() }
+        fun browser() = CarLibrary(context).apply { online = { true } }
+        try {
+            car.online = { true }
+            val first = car.children("playlist:$id", null)
+            assertEquals(listOf("Shuffle", "A to Z", "Émile 250"), titles(first.take(3)))
+            assertEquals(listOf(103, "Next", "101–200"), listOf(first.size, titles(first).last(), first.last().mediaMetadata.subtitle))
+            // Each on its own, as after the app was closed.
+            val second = browser().children(first.last().mediaId, null)
+            assertEquals(listOf(101, "Émile 150", "201–250"), listOf(second.size, titles(second).first(), second.last().mediaMetadata.subtitle))
+            assertEquals(50, browser().children(second.last().mediaId, null).size)
+            // By letter, in order of title and whatever accents and quotes are ahead.
+            val letters = browser().children(first[1].mediaId, null)
+            assertEquals(listOf("D–F", "J–L", "P–S", "#"), titles(letters))
+            assertEquals(listOf("120 songs", "1 song", "128 songs", "1 song"), letters.map { it.mediaMetadata.subtitle.toString() })
+            val e = browser().children(letters.first().mediaId, null)
+            assertEquals(listOf("Émile 131", "Next"), listOf(titles(e).first(), titles(e).last()))
+            assertEquals(listOf("Émile 231", 20), browser().children(e.last().mediaId, null).let { listOf(titles(it).first(), it.size) })
+            // A song from any of them plays on through the whole list, and Shuffle plays all of it.
+            val tapped = MediaItem.Builder().setMediaId(second.first().mediaId).build()
+            for (b in listOf(car, browser())) b.resolve(listOf(tapped), 0, 0L).let { assertEquals(listOf(250, 100), listOf(it.mediaItems.size, it.startIndex)) }
+            val shuffled = browser().resolve(listOf(MediaItem.Builder().setMediaId(first.first().mediaId).build()), 0, 0L)
+            assertEquals(long.map { it.videoId }.toSet(), shuffled.mediaItems.map { it.mediaId }.toSet())
+            assertTrue(shuffled.mediaItems.map { it.mediaId } != long.map { it.videoId })
+        } finally {
+            LibraryStore.deletePlaylist(id)
+        }
+    }
+
+    @Test
     fun releaseAndMoodShelvesKeepItemsBeyondEightAndPageBeyondOneHundred() = runBlocking {
         val rows = (1..101).map { ShelfItem("Track $it", "Artist", null, "track$it", null) }
         val shelf = com.opentune.data.model.HomeShelf("New", rows)
@@ -529,8 +563,20 @@ class CarLibraryTest {
                 val restored = car.resolve(listOf(offline), 0, 0L)
                 assertEquals(songs.map { it.videoId }, restored.mediaItems.map { it.mediaId })
                 assertEquals(1, restored.startIndex)
+                // Shuffle goes by the connection there is now, not the one the list was opened on.
+                fun shuffle(parent: String) = MediaItem.Builder().setMediaId(CarLibrary.SHUFFLE + android.net.Uri.encode(parent)).build()
+                for (parent in listOf("collection:VLcar", CarLibrary.LIKED)) {
+                    car.online = { false }
+                    car.children(parent, null)
+                    car.online = { true }
+                    assertEquals(3, car.resolve(listOf(shuffle(parent)), 0, 0L).mediaItems.size)
+                    car.children(parent, null)
+                    car.online = { false }
+                    assertEquals(songs[1].videoId, car.resolve(listOf(shuffle(parent)), 0, 0L).mediaItems.single().mediaId)
+                }
+                car.online = { true }
             }
-            val row = car.children("collection:VLcar", null)[1]
+            val row = car.children("collection:VLcar", null)[2] // after Shuffle and the first song
             val resolved = kotlinx.coroutines.withTimeout(2_000) { car.resolve(listOf(row), 0, 0L) }
             assertEquals(songs.map { it.videoId }, resolved.mediaItems.map { it.mediaId })
             assertEquals(1, resolved.startIndex)
@@ -880,8 +926,9 @@ class CarLibraryTest {
         com.opentune.data.download.DownloadedLists.save(listId, "Big list", "", null, ids)
         try {
             val pages = car.children(CarLibrary.DOWNLOADED_LIST + listId, null)
-            assertEquals(2, pages.size)
-            assertTrue(pages.all { it.mediaMetadata.isBrowsable == true })
+            // Shuffle, a way in by letter, a hundred songs and the next page.
+            assertEquals(103, pages.size)
+            assertTrue(pages.last().mediaMetadata.isBrowsable == true)
             val item = car.children(pages.last().mediaId, null).single()
             val restored = CarLibrary(context).resolve(listOf(item), 0, 0)
             assertEquals(100, restored.startIndex)
@@ -1348,7 +1395,10 @@ class CarLibraryTest {
     @Test
     fun libraryOpensLiked() = runBlocking {
         val library = car.children(CarLibrary.LIBRARY, null)
-        val liked = car.children(library.single { it.mediaId == CarLibrary.LIKED }.mediaId, null)
+        val rows = car.children(library.single { it.mediaId == CarLibrary.LIKED }.mediaId, null)
+        assertEquals("Shuffle", rows.first().mediaMetadata.title)
+        assertTrue(rows.first().mediaMetadata.isPlayable == true)
+        val liked = rows.drop(1)
         assertEquals(songs.map { "${CarLibrary.LIKED}|${it.videoId}" }, liked.map { it.mediaId })
         assertTrue(liked.all { it.mediaMetadata.isPlayable == true })
         // Artwork goes through the app's content provider, which Android Auto can read.
@@ -1357,7 +1407,7 @@ class CarLibraryTest {
 
     @Test
     fun tappingASongQueuesItsListFromThere() = runBlocking {
-        val tapped = car.children(CarLibrary.LIKED, null)[1]
+        val tapped = car.children(CarLibrary.LIKED, null)[2] // after Shuffle and the first song
         val queue = car.resolve(listOf(tapped), 0, 0L)
         assertEquals(songs.map { it.videoId }, queue.mediaItems.map { it.mediaId })
         assertEquals(1, queue.startIndex)

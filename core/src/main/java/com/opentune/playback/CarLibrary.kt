@@ -263,6 +263,9 @@ class CarLibrary(
             }
             parentId == DOWNLOADS -> downloadedItems()
             parentId.startsWith(DOWNLOAD_PAGE) -> downloadPage(parentId)
+            parentId.startsWith(SONG_PAGE) -> pageId(parentId, SONG_PAGE)?.let { (parent, page) -> longList(parent, wholeList(parent, browser), page) }.orEmpty()
+            parentId.startsWith(LETTERS) -> pageId(parentId, LETTERS)?.let { (parent, _) -> letters(parent, wholeList(parent, browser)) }.orEmpty()
+            parentId.startsWith(LETTER_PAGE) -> pageId(parentId, LETTER_PAGE)?.let { (parent, at) -> letterPage(parent, wholeList(parent, browser), at) }.orEmpty()
             isDownloadNode(parentId) -> downloadRows(parentId)
             parentId == DOWNLOAD_PLAYLISTS -> downloadedLists(BrowseType.PLAYLIST)
             parentId == DOWNLOAD_ALBUMS -> downloadedAlbums()
@@ -350,6 +353,12 @@ class CarLibrary(
                     return MediaSession.MediaItemsWithStartPosition(listOf(keepQueue), 0, C.TIME_UNSET)
                 }
                 return resumeQueue() ?: throw UnsupportedOperationException("Nothing to resume")
+            }
+            if (single.mediaId.startsWith(SHUFFLE)) {
+                val parent = Uri.decode(single.mediaId.removePrefix(SHUFFLE))
+                val songs = wholeList(parent, null).shuffled()
+                if (songs.isEmpty()) throw UnsupportedOperationException("Nothing to shuffle")
+                return queue(songs, 0, 0L, download = isDownloadNode(parent))
             }
             val query = single.requestMetadata.searchQuery
             if (single.mediaId.isEmpty() && query != null) return voice(query)
@@ -966,12 +975,15 @@ class CarLibrary(
             else -> emptyList()
         }
         listed[parent] = list
-        if (page == null && list.size > MAX_SONGS) return pageFolders(DOWNLOAD_PAGE, parent, list, CarIcons.Download)
+        if (page == null && list.size > MAX_SONGS) {
+            return if (parent.startsWith(DOWNLOAD_SHOW) || parent.startsWith(DOWNLOAD_BOOK)) pageFolders(DOWNLOAD_PAGE, parent, list, CarIcons.Download)
+            else longList(parent, list, 0)
+        }
         val rows = pageRows(list, page ?: 0)
         return when {
             parent.startsWith(DOWNLOAD_SHOW) -> episodes(parent, downloadedEpisodes(rows), null, rememberList = false)
             parent.startsWith(DOWNLOAD_BOOK) -> chapterRows(parent, rows)
-            else -> rows.map { song(parent, it, fallbackIcon = CarIcons.Download) }
+            else -> listOfNotNull(shuffleRow(parent, list).takeIf { page == null }) + listRows(parent, rows)
         }
     }
 
@@ -1236,7 +1248,81 @@ class CarLibrary(
     private fun songs(parent: String, songs: List<Song>, group: String? = null): List<MediaItem> {
         val rows = if (parent == RADIO) songs else available(songs)
         listed[parent] = rows
-        return rows.take(MAX_SONGS).map { song(parent, it, group) }
+        if (rows.size > MAX_SONGS) return longList(parent, rows, 0)
+        return listOfNotNull(shuffleRow(parent, rows)) + rows.map { song(parent, it, group) }
+    }
+
+    /**
+     * A list too long for one page: its songs a hundred at a time in their own order, a way to the
+     * rest by letter ahead of the first, and the next hundred after the last. Each song is still the
+     * list's own, so one tapped plays on through all of it.
+     */
+    private fun longList(parent: String, list: List<Song>, page: Int): List<MediaItem> = buildList {
+        if (page == 0) shuffleRow(parent, list)?.let(::add)
+        // Of little use in a library whose titles are mostly in another script.
+        if (page == 0 && list.count { letterOf(it) < LETTER_RANGES.size } * 2 >= list.size) {
+            add(folder("$LETTERS${Uri.encode(parent)}:0", "A to Z", fallbackIcon = CarIcons.SortByAlpha))
+        }
+        addAll(listRows(parent, pageRows(list, page)))
+        nextPage(SONG_PAGE, parent, list.size, page, page + 1)?.let(::add)
+    }
+
+    /** Plays the whole of a playlist, Liked songs or the downloaded songs in a random order; not an album, which has its own. */
+    private fun shuffleRow(parent: String, list: List<Song>): MediaItem? {
+        val shuffles = parent == LIKED || parent == DOWNLOAD_TRACKS || parent.startsWith(PLAYLIST) || parent.startsWith(SERVER_PLAYLIST) ||
+            listOf(COLLECTION, DOWNLOADED_LIST).any { parent.startsWith(it) && MusicRepository.typeOf(parent.removePrefix(it)) != BrowseType.ALBUM }
+        // A podcast's page is a list too.
+        if (!shuffles || list.size < 2 || parent.startsWith(COLLECTION + "MPSP")) return null
+        val id = SHUFFLE + Uri.encode(parent)
+        return MediaItem.Builder().setMediaId(id).setMediaMetadata(
+            MediaMetadata.Builder().setTitle(Tr.t("Shuffle")).setSubtitle(Tr.f("{0} songs", list.size)).setArtworkUri(drawableUri(CarIcons.Shuffle))
+                .setIsPlayable(true).setIsBrowsable(false).setMediaType(MediaMetadata.MEDIA_TYPE_PLAYLIST).build(),
+        ).build().also { known[id] = it }
+    }
+
+    private fun letters(parent: String, list: List<Song>): List<MediaItem> =
+        list.groupBy(::letterOf).toSortedMap().map { (at, songs) ->
+            folder("$LETTER_PAGE${Uri.encode(parent)}:$at", LETTER_RANGES.getOrNull(at)?.let { "${it.first}–${it.last}" } ?: "#",
+                if (songs.size == 1) Tr.t("1 song") else Tr.f("{0} songs", songs.size), artwork = songs.firstNotNullOfOrNull { it.thumbnailUrl }, artworkId = downloadCover(songs),
+                fallbackIcon = CarIcons.QueueMusic)
+        }
+
+    /** The songs under one range of letters, by title. [at] is the range, plus the number of ranges for each page on. */
+    private fun letterPage(parent: String, list: List<Song>, at: Int): List<MediaItem> {
+        val ranges = LETTER_RANGES.size + 1
+        val songs = list.filter { letterOf(it) == at % ranges }.sortedBy { plainTitle(it) }
+        return listRows(parent, pageRows(songs, at / ranges)) + listOfNotNull(nextPage(LETTER_PAGE, parent, songs.size, at / ranges, at + ranges))
+    }
+
+    private fun listRows(parent: String, rows: List<Song>) =
+        rows.map { song(parent, it, fallbackIcon = CarIcons.Download.takeIf { isDownloadNode(parent) }) }
+
+    private fun nextPage(prefix: String, parent: String, size: Int, page: Int, next: Int): MediaItem? {
+        val first = (page + 1L) * MAX_SONGS + 1
+        return if (first > size) null else folder("$prefix${Uri.encode(parent)}:$next", "Next", "$first–${minOf(first + MAX_SONGS - 1, size.toLong())}",
+            fallbackIcon = CarIcons.ArrowForward)
+    }
+
+    /** The whole of the list [parent], as far as it plays now: a page of it or Shuffle can come after a restart, or a change of connection. */
+    private suspend fun wholeList(parent: String, browser: MediaSession.ControllerInfo?): List<Song> {
+        if (listOf(SONG_PAGE, LETTERS, LETTER_PAGE).any(parent::startsWith)) return emptyList()
+        // On the phone, it's quickly read again as it is now.
+        if (isDownloadNode(parent) || parent == LIKED || parent.startsWith(PLAYLIST) || listed[parent] == null) children(parent, browser)
+        // Only the downloaded part of it, shown while the rest was on its way: asking for a song it doesn't have waits for all of it.
+        if (online() && parent in fallbackPages) loadOr(emptyList()) { children(parent, browser, requestedId = "") }
+        return available(listed[parent].orEmpty())
+    }
+
+    /** Without accents, quotes or brackets ahead of it. */
+    private fun plainTitle(song: Song) = java.text.Normalizer.normalize(song.title, java.text.Normalizer.Form.NFD)
+        .replace(ACCENTS, "").dropWhile { !it.isLetterOrDigit() }.uppercase(java.util.Locale.ROOT)
+        // Letters of their own rather than accented ones, filed where most would look.
+        .map { c -> UNACCENTED.getOrElse(c) { c } }.joinToString("")
+
+    /** Which of [LETTER_RANGES] the title starts in; their count for anything else. */
+    private fun letterOf(song: Song): Int {
+        val first = plainTitle(song).firstOrNull() ?: return LETTER_RANGES.size
+        return LETTER_RANGES.indexOfFirst { first in it }.takeIf { it >= 0 } ?: LETTER_RANGES.size
     }
 
     private fun song(
@@ -1392,6 +1478,13 @@ class CarLibrary(
         internal const val DOWNLOAD_BOOKS = "downloads-books"
         internal const val DOWNLOAD_TRACKS = "downloads-tracks"
         private const val DOWNLOAD_PAGE = "download-page:"
+        internal const val SHUFFLE = "song-shuffle:"
+        private const val SONG_PAGE = "song-page:"
+        private const val LETTERS = "song-letters:"
+        private const val LETTER_PAGE = "song-letter:"
+        private val LETTER_RANGES = listOf('A'..'C', 'D'..'F', 'G'..'I', 'J'..'L', 'M'..'O', 'P'..'S', 'T'..'V', 'W'..'Z')
+        private val UNACCENTED = "ŁØÆĐÐŒÞ".zip("LOADDOT").toMap()
+        private val ACCENTS = Regex("\\p{Mn}+")
         private const val DOWNLOAD_ALBUM = "download-album:"
         private const val DOWNLOAD_ARTIST = "download-artist:"
         private const val DOWNLOAD_SHOW = "download-show:"
