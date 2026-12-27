@@ -1376,8 +1376,9 @@ fun DownloadsScreen(contentPadding: PaddingValues, actions: SongActions, onBack:
     val downloadedLists by com.opentune.data.download.DownloadedLists.lists.collectAsState()
     LaunchedEffect(Unit) { com.opentune.data.download.DownloadOrder.init(context) }
     val songOrder by com.opentune.data.download.DownloadOrder.order.collectAsState()
-    val list = remember(entries, songOrder) {
-        val newest = entries.values.sortedByDescending { it.addedAt }
+    val hideExplicit = AppSettings.library.collectAsState().value.hideExplicit
+    val list = remember(entries, songOrder, hideExplicit) {
+        val newest = entries.values.filterNot { hideExplicit && it.song.explicit == true }.sortedByDescending { it.addedAt }
         val byId = newest.associateBy { it.song.videoId }
         com.opentune.data.download.DownloadOrder.apply(newest.map { it.song.videoId }).mapNotNull { byId[it] }
     }
@@ -1463,7 +1464,7 @@ fun DownloadsScreen(contentPadding: PaddingValues, actions: SongActions, onBack:
     }
     LaunchedEffect(reorderableState.isAnyItemDragging) {
         if (!reorderableState.isAnyItemDragging) localOrder?.let {
-            com.opentune.data.download.DownloadOrder.pin(it)
+            com.opentune.data.download.DownloadOrder.pin(it + songOrder.filter { id -> id !in it })
             localOrder = null
         }
     }
@@ -1956,7 +1957,8 @@ fun LikedScreen(contentPadding: PaddingValues, actions: SongActions, onBack: () 
     val storeReady by LibraryStore.ready.collectAsState()
     val signedIn by AccountStore.signedIn.collectAsState()
     LaunchedEffect(signedIn) { if (signedIn) LikedSync.sync() }
-    val songs = remember(liked) { liked.map { it.toSong() } }
+    val hideExplicit = AppSettings.library.collectAsState().value.hideExplicit
+    val songs = remember(liked, hideExplicit) { com.opentune.data.ContentFilter.allowed(liked.map { it.toSong() }, hideExplicit) }
     // The library's whole length, from the same durations the rows show.
     val totalSeconds = remember(songs) {
         songs.sumOf { song ->
@@ -2369,8 +2371,10 @@ fun LocalPlaylistScreen(id: String, contentPadding: PaddingValues, actions: Song
         if (searching) listState.scrollToItem(0)
     }
     val years = com.opentune.ui.browse.rememberReleaseYears(order, songs)
-    val matching = remember(songs, query, order, years.takeIf { order == com.opentune.ui.browse.ListOrder.RELEASE }) {
-        val found = songs.indices.filter { songs[it].title.contains(query.trim(), true) || songs[it].artist.contains(query.trim(), true) }
+    val hideExplicit = AppSettings.library.collectAsState().value.hideExplicit
+    val matching = remember(songs, query, order, hideExplicit, years.takeIf { order == com.opentune.ui.browse.ListOrder.RELEASE }) {
+        // Places in the playlist itself, which removing goes by.
+        val found = songs.indices.filterNot { hideExplicit && songs[it].isExplicit == true }.filter { songs[it].title.contains(query.trim(), true) || songs[it].artist.contains(query.trim(), true) }
         when (order) {
             com.opentune.ui.browse.ListOrder.DEFAULT -> found
             // A Spotify list's songs carry when they were added there: newest first by that stamp.

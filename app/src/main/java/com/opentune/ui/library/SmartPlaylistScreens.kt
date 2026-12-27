@@ -360,7 +360,8 @@ internal fun SmartPlaylistPage(
     onDelete: () -> Unit,
 ) {
     val context = LocalContext.current
-    val songs = remember(refs) { refs.orEmpty().map { it.toSong() } }
+    val hideExplicit = com.opentune.data.settings.AppSettings.library.collectAsState().value.hideExplicit
+    val songs = remember(refs, hideExplicit) { com.opentune.data.ContentFilter.allowed(refs.orEmpty().map { it.toSong() }, hideExplicit) }
     val keys = remember(songs) { songKeys(songs) }
     val listState = rememberLazyListState()
     val band = com.opentune.ui.components.rememberRubberBand()

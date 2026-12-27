@@ -450,8 +450,18 @@ class PlayerConnection(private val context: Context) {
      */
     fun play(song: Song, source: String? = null, asVideo: Boolean = false) {
         val controller = controller ?: return
+        if (hidden(song)) return
         controller.startSingleSong(song, source, asVideo)
     }
+
+    /** Whether [song] isn't to be played, as explicit songs are hidden; says so. A guest plays what the room does. */
+    private fun hidden(song: Song): Boolean {
+        val hide = hidesExplicit() && song.isExplicit == true
+        if (hide) SmartShuffle.notice("Explicit songs are hidden")
+        return hide
+    }
+
+    private fun hidesExplicit() = com.opentune.data.ContentFilter.hideExplicit && com.opentune.data.together.Together.room.value?.following != true
 
     internal fun resetForSingleSong(source: String?) {
         _error.value = null
@@ -498,6 +508,14 @@ class PlayerConnection(private val context: Context) {
         PlaybackRequests.startAsVideo(null)
         val controller = controller ?: return
         if (songs.isEmpty()) return
+        // Left out before the queue goes up in parts, which counts on every song staying in it.
+        if (hidesExplicit() && songs.any { it.isExplicit == true }) {
+            val at = startIndex.coerceIn(songs.indices)
+            val asked = songs[at]
+            if (!shuffle && !smart && hidden(asked)) return
+            return playAll(songs.filterNot { it.isExplicit == true }.ifEmpty { hidden(asked); return }, songs.take(at).count { it.isExplicit != true },
+                shuffle, source, startPositionMs, fromList, smart, keepQueued)
+        }
         // A song picked in a list while shuffle is on plays first, and the rest of the list
         // comes shuffled after it, so shuffle stays on rather than going off with each tap.
         val keepShuffle = !shuffle && !smart && fromList && songs.size > 1 && _shuffleMode.value == ShuffleMode.ON
@@ -920,6 +938,7 @@ class PlayerConnection(private val context: Context) {
 
     private fun queueByHand(song: Song, next: Boolean) {
         val controller = controller ?: return
+        if (hidden(song)) return
         if (controller.mediaItemCount == 0) return play(song)
         // Mixing: the song coming in is the one playing, as the player shows it. Counted from the
         // one going out, Play next went in between the two, which called the mix off (the song

@@ -128,8 +128,10 @@ fun DownloadedListScreen(
     val known by produceState(emptyMap<String, Song>(), id, missingIds) {
         value = if (missingIds.isEmpty()) emptyMap() else withContext(Dispatchers.IO) { knownSongs(id, missingIds.toSet()) }
     }
-    val rows = remember(saved, entries, known) {
+    val hideExplicit = AppSettings.library.collectAsState().value.hideExplicit
+    val rows = remember(saved, entries, known, hideExplicit) {
         saved?.songIds.orEmpty().mapNotNull { vid -> entries[vid]?.let { DownloadedRow(it.song.toSong(), it) } ?: known[vid]?.let { DownloadedRow(it, null) } }
+            .filterNot { hideExplicit && it.song.isExplicit == true }
     }
     val counts = remember(saved, entries) { DownloadCounts.of(saved?.songIds.orEmpty(), entries) }
     val ready = remember(rows) { rows.filter { it.done }.map { it.song } }

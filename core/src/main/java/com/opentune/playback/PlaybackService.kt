@@ -1074,6 +1074,7 @@ class PlaybackService : MediaLibraryService() {
             }
         }
         scope.launch { skipDisliked(player) }
+        scope.launch { dropExplicit(player) }
 
         restoreQueue(player)
         scope.launch { keepQueueSaved(player) }
@@ -1123,6 +1124,25 @@ class PlaybackService : MediaLibraryService() {
                 if (player.hasNextMediaItem()) player.seekToNextMediaItem() else player.pause()
             }
         }
+    }
+
+    /**
+     * With explicit songs hidden, they leave the queue however they came into it (the car, a
+     * widget, another device, the queue from last time), and as they're switched off.
+     */
+    private suspend fun dropExplicit(player: ExoPlayer) {
+        fun drop() {
+            // A guest's queue mirrors the host's.
+            if (!AppSettings.library.value.hideExplicit || com.opentune.data.together.Together.room.value?.following == true) return
+            for (i in player.mediaItemCount - 1 downTo 0) if (player.getMediaItemAt(i).isExplicit) player.removeMediaItem(i)
+        }
+        player.addListener(object : Player.Listener {
+            override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
+                // After this callback, not inside it: the queue changes under it otherwise.
+                if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) scope.launch(Dispatchers.Main) { drop() }
+            }
+        })
+        AppSettings.library.map { it.hideExplicit }.distinctUntilChanged().collect { drop() }
     }
 
     /**
@@ -1958,7 +1978,7 @@ class PlaybackService : MediaLibraryService() {
         if (intent?.action != PlaySongs.ACTION) return handled
         val player = mediaSession?.player ?: return handled
         val songs = if (intent.getStringExtra(PlaySongs.EXTRA_LIST) == PlaySongs.LIST_LIKED) {
-            LibraryStore.liked.value.shuffled().take(MAX_SENT_SONGS).map { it.toSong() }
+            com.opentune.data.ContentFilter.allowed(LibraryStore.liked.value.map { it.toSong() }).shuffled().take(MAX_SENT_SONGS)
         } else {
             val ids = intent.getStringArrayExtra(PlaySongs.EXTRA_IDS).orEmpty()
             val titles = intent.getStringArrayExtra(PlaySongs.EXTRA_TITLES).orEmpty()

@@ -8,12 +8,15 @@ import com.opentune.data.settings.AppSettings
 
 /**
  * "Hide explicit content": songs, albums and cards YouTube Music badges "E"
- * are left out of Home, search, album and artist pages, and out of what
- * autoplay and radio queue. Only what's marked is caught, so a track the
- * catalogue doesn't label still shows.
+ * are left out of Home, search, album and artist pages, of the listener's own
+ * lists, and of what plays (see [allowed]). Only what's marked is caught, so a
+ * track the catalogue doesn't label still shows.
  */
 object ContentFilter {
     val hideExplicit: Boolean get() = AppSettings.library.value.hideExplicit
+
+    /** The listener's own songs, less the explicit ones while those are hidden. */
+    fun allowed(list: List<Song>, hide: Boolean = hideExplicit): List<Song> = if (hide) list.filterNot { it.isExplicit == true } else list
 
     fun songs(list: List<Song>, hide: Boolean = hideExplicit): List<Song> {
         val mode = AppSettings.playback.value.aiShield

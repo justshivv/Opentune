@@ -89,7 +89,8 @@ private val LikedTile = TvColors.Tiles[2]
 @Composable
 fun LikedScreen(nav: TvNav) {
     val liked by LibraryStore.liked.collectAsState()
-    val songs = remember(liked) { liked.map { it.toSong() } }
+    val hideExplicit = com.opentune.data.settings.AppSettings.library.collectAsState().value.hideExplicit
+    val songs = remember(liked, hideExplicit) { com.opentune.data.ContentFilter.allowed(liked.map { it.toSong() }, hideExplicit) }
     SongListPage(nav, "Liked songs", songCount(songs.size), songs, "Liked songs", "Press the heart while a song plays to keep it here.", art = songs.firstOrNull()?.thumbnailUrl)
 }
 
@@ -97,6 +98,7 @@ fun LikedScreen(nav: TvNav) {
 fun LocalPlaylistScreen(nav: TvNav, id: String) {
     val lists by LibraryStore.playlists.collectAsState()
     val list = lists.firstOrNull { it.id == id }
-    val songs = remember(list) { list?.songs?.map { it.toSong() }.orEmpty() }
+    val hideExplicit = com.opentune.data.settings.AppSettings.library.collectAsState().value.hideExplicit
+    val songs = remember(list, hideExplicit) { com.opentune.data.ContentFilter.allowed(list?.songs?.map { it.toSong() }.orEmpty(), hideExplicit) }
     SongListPage(nav, list?.name ?: "Playlist", songCount(songs.size), songs, list?.name ?: "Playlist", "This playlist is empty.", art = songs.firstOrNull()?.thumbnailUrl)
 }
