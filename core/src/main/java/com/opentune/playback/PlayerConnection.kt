@@ -510,11 +510,11 @@ class PlayerConnection(private val context: Context) {
         if (songs.isEmpty()) return
         // Left out before the queue goes up in parts, which counts on every song staying in it.
         if (hidesExplicit() && songs.any { it.isExplicit == true }) {
-            val at = startIndex.coerceIn(songs.indices)
-            val asked = songs[at]
-            if (!shuffle && !smart && hidden(asked)) return
-            return playAll(songs.filterNot { it.isExplicit == true }.ifEmpty { hidden(asked); return }, songs.take(at).count { it.isExplicit != true },
-                shuffle, source, startPositionMs, fromList, smart, keepQueued)
+            val asked = songs[startIndex.coerceIn(songs.indices)]
+            val (left, at) = withoutExplicit(songs, startIndex)
+            // Another device's session goes on from its next song instead.
+            if ((left.isEmpty() || keepQueued && !shuffle && !smart) && hidden(asked)) return
+            return playAll(left, at, shuffle, source, if (asked.isExplicit == true) 0L else startPositionMs, fromList, smart, keepQueued)
         }
         // A song picked in a list while shuffle is on plays first, and the rest of the list
         // comes shuffled after it, so shuffle stays on rather than going off with each tap.
@@ -930,16 +930,16 @@ class PlayerConnection(private val context: Context) {
         controller.repeatMode = nextRepeatMode(controller.repeatMode)
     }
 
-    /** Queues [song] right after the current track. */
-    fun playNext(song: Song) = queueByHand(song, next = true)
+    /** Queues [song] right after the current track; false when it's one that's hidden. */
+    fun playNext(song: Song): Boolean = queueByHand(song, next = true)
 
     /** Queues [song] after the other songs queued by hand, ahead of the rest of the list and autoplay. */
-    fun addToQueue(song: Song) = queueByHand(song, next = false)
+    fun addToQueue(song: Song) { queueByHand(song, next = false) }
 
-    private fun queueByHand(song: Song, next: Boolean) {
-        val controller = controller ?: return
-        if (hidden(song)) return
-        if (controller.mediaItemCount == 0) return play(song)
+    private fun queueByHand(song: Song, next: Boolean): Boolean {
+        val controller = controller ?: return true
+        if (hidden(song)) return false
+        if (controller.mediaItemCount == 0) { play(song); return true }
         // Mixing: the song coming in is the one playing, as the player shows it. Counted from the
         // one going out, Play next went in between the two, which called the mix off (the song
         // coming in faded back out) and a song played at once from a room or another device
@@ -947,6 +947,7 @@ class PlayerConnection(private val context: Context) {
         val current = shownIndex(controller)
         val at = QueueTimeline.userInsertIndex(tiers(controller), current, next)
         controller.addMediaItem(at, song.copy(queueTier = QueueTier.USER).toMediaItem())
+        return true
     }
 
     fun togglePlayPause() {
@@ -1257,3 +1258,7 @@ internal fun Player.startSingleSong(song: Song, source: String?, asVideo: Boolea
     prepare()
     play()
 }
+
+/** [songs] less the explicit ones, and where in them the song at [start] is, or the first left after it. */
+internal fun withoutExplicit(songs: List<Song>, start: Int): Pair<List<Song>, Int> =
+    songs.filterNot { it.isExplicit == true } to songs.take(start.coerceIn(songs.indices)).count { it.isExplicit != true }

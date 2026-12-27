@@ -37,7 +37,8 @@ fun LibraryScreen(nav: TvNav) {
     val local by LibraryStore.playlists.collectAsState()
     val remote by LibraryCache.playlists.collectAsState()
     val records by History.records.collectAsState()
-    val recents = remember(records) { History.recents(records, 30) }
+    val hideExplicit = com.opentune.data.settings.AppSettings.library.collectAsState().value.hideExplicit
+    val recents = remember(records, hideExplicit) { History.recents(com.opentune.data.ContentFilter.records(records, hideExplicit), 30) }
     // The account's playlists: what was kept shows at once, and this brings them up to date.
     LaunchedEffect(signedIn) { if (signedIn) runCatching { MusicRepository.libraryPlaylists() } }
 

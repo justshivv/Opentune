@@ -128,11 +128,13 @@ fun WatchApp(player: WatchPlayer) {
                 composable(Route.SEARCH) { Search(player, ::play) }
                 composable(Route.LIKED) {
                     val liked by LibraryStore.liked.collectAsState()
-                    SongList("Liked songs", liked.map { it.toSong() }, empty = "Tap the heart while a song plays to keep it here.", ::play, onShuffle = ::shuffle)
+                    val hideExplicit = com.opentune.data.settings.AppSettings.library.collectAsState().value.hideExplicit
+                    SongList("Liked songs", com.opentune.data.ContentFilter.allowed(liked.map { it.toSong() }, hideExplicit), empty = "Tap the heart while a song plays to keep it here.", ::play, onShuffle = ::shuffle)
                 }
                 composable(Route.RECENT) {
                     val records by History.records.collectAsState()
-                    SongList("Recent", remember(records) { History.recents(records) }, empty = "Nothing played on the watch yet.", ::play, onShuffle = ::shuffle)
+                    val hideExplicit = com.opentune.data.settings.AppSettings.library.collectAsState().value.hideExplicit
+                    SongList("Recent", remember(records, hideExplicit) { History.recents(com.opentune.data.ContentFilter.records(records, hideExplicit)) }, empty = "Nothing played on the watch yet.", ::play, onShuffle = ::shuffle)
                 }
                 composable(Route.QUEUE) {
                     val (queue, current) = player.upNext.collectAsState().value

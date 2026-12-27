@@ -129,10 +129,11 @@ fun DownloadedListScreen(
         value = if (missingIds.isEmpty()) emptyMap() else withContext(Dispatchers.IO) { knownSongs(id, missingIds.toSet()) }
     }
     val hideExplicit = AppSettings.library.collectAsState().value.hideExplicit
-    val rows = remember(saved, entries, known, hideExplicit) {
+    // Every song of it, which removing and cancelling go by; [rows] are those not hidden.
+    val everyRow = remember(saved, entries, known) {
         saved?.songIds.orEmpty().mapNotNull { vid -> entries[vid]?.let { DownloadedRow(it.song.toSong(), it) } ?: known[vid]?.let { DownloadedRow(it, null) } }
-            .filterNot { hideExplicit && it.song.isExplicit == true }
     }
+    val rows = remember(everyRow, hideExplicit) { everyRow.filterNot { hideExplicit && it.song.isExplicit == true } }
     val counts = remember(saved, entries) { DownloadCounts.of(saved?.songIds.orEmpty(), entries) }
     val ready = remember(rows) { rows.filter { it.done }.map { it.song } }
 
@@ -197,7 +198,7 @@ fun DownloadedListScreen(
         title = { Text("Remove this download?") },
         text = { Text(com.opentune.i18n.Tr.f("Deletes the downloaded songs of {0} from this phone and takes it out of your library's downloads.", saved.title)) },
         confirmButton = { SheetButton("Remove", tone = SheetTone.Danger, onClick = {
-            Downloads.removeAll(context, rows.mapNotNull { r -> r.entry?.let { r.song } })
+            Downloads.removeAll(context, everyRow.mapNotNull { r -> r.entry?.let { r.song } })
             DownloadedLists.remove(saved.id)
             confirmRemove = false
             onBack()
@@ -221,7 +222,7 @@ fun DownloadedListScreen(
             source = source,
             actions = actions,
             onDownloadMissing = downloadMissing,
-            onCancel = { Downloads.cancelAll(context, rows.map { it.song }) },
+            onCancel = { Downloads.cancelAll(context, everyRow.map { it.song }) },
             onOpenSource = {
                 when (source) {
                     DownloadSource.ONLINE -> onOpenOnline(id)
@@ -244,9 +245,9 @@ fun DownloadedListScreen(
                     }
                     val returning = rememberSearchReturn(search, listState) { i, o -> i > 0 || o > heroPx - barPx }
                     // With nothing to show there is no hero to sit over: the bar is solid from the start.
-                    val barSolid = searching || pastHero || returning || rows.isEmpty()
+                    val barSolid = searching || pastHero || returning || everyRow.isEmpty()
                     TopNavBar(title, barSolid, onBack) {
-                        if (saved != null && rows.isNotEmpty()) Row(
+                        if (saved != null && everyRow.isNotEmpty()) Row(
                             Modifier.height(48.dp).then(if (barSolid) Modifier else Modifier.glass(CircleShape)).padding(horizontal = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -286,7 +287,7 @@ fun DownloadedListScreen(
                     modifier = Modifier.fillMaxSize().playlistSearchResults(search),
                     searching = searching,
                     headerKey = "downloaded-hero",
-                    header = if (saved == null || rows.isEmpty()) null else ({
+                    header = if (saved == null || everyRow.isEmpty()) null else ({
                         CollectionHero(
                             title = saved.title,
                             // An album says who it's by; a playlist's subtitle from YouTube Music only repeats what it is.
@@ -318,7 +319,7 @@ fun DownloadedListScreen(
                         )
                     }),
                 ) {
-                    if (saved == null || rows.isEmpty()) {
+                    if (saved == null || everyRow.isEmpty()) {
                         item {
                             MessageState(
                                 ImageVector.vectorResource(AppIcons.Download), "Nothing downloaded here",

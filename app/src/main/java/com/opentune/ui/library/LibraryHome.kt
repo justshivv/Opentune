@@ -441,7 +441,8 @@ fun LibraryScreen(contentPadding: PaddingValues, actions: SongActions, nav: Libr
     // Library's Recently played shelf: the merged history — this app's
     // own listens and the ones synced in from the account together, each
     // track once, latest first.
-    val recentSongs = remember(records) { History.recents(records, 12) }
+    val hideExplicit = AppSettings.library.collectAsState().value.hideExplicit
+    val recentSongs = remember(records, hideExplicit) { History.recents(com.opentune.data.ContentFilter.records(records, hideExplicit), 12) }
     LaunchedEffect(tab) { if (tab == 1) YtmSync.check(); if (tab == 2) com.opentune.data.releases.ArtistSync.sync() }
     // In the list, which sources show all their playlists rather than the first few.
     val openGroups = remember { androidx.compose.runtime.mutableStateMapOf<String, Boolean>() }
@@ -1377,11 +1378,12 @@ fun DownloadsScreen(contentPadding: PaddingValues, actions: SongActions, onBack:
     LaunchedEffect(Unit) { com.opentune.data.download.DownloadOrder.init(context) }
     val songOrder by com.opentune.data.download.DownloadOrder.order.collectAsState()
     val hideExplicit = AppSettings.library.collectAsState().value.hideExplicit
-    val list = remember(entries, songOrder, hideExplicit) {
-        val newest = entries.values.filterNot { hideExplicit && it.song.explicit == true }.sortedByDescending { it.addedAt }
+    val wholeList = remember(entries, songOrder) {
+        val newest = entries.values.sortedByDescending { it.addedAt }
         val byId = newest.associateBy { it.song.videoId }
         com.opentune.data.download.DownloadOrder.apply(newest.map { it.song.videoId }).mapNotNull { byId[it] }
     }
+    val list = remember(wholeList, hideExplicit) { wholeList.filterNot { hideExplicit && it.song.explicit == true } }
     // Lists downloaded whole with something of theirs still here, and playlists more than five
     // of whose songs were downloaded one by one; with how many are on the phone.
     val lists = remember(downloadedLists, entries) {
@@ -1464,7 +1466,7 @@ fun DownloadsScreen(contentPadding: PaddingValues, actions: SongActions, onBack:
     }
     LaunchedEffect(reorderableState.isAnyItemDragging) {
         if (!reorderableState.isAnyItemDragging) localOrder?.let {
-            com.opentune.data.download.DownloadOrder.pin(it + songOrder.filter { id -> id !in it })
+            com.opentune.data.download.DownloadOrder.pin(com.opentune.data.download.DownloadOrder.merge(wholeList.map { e -> e.song.videoId }, it.filter { id -> id in entries }))
             localOrder = null
         }
     }
@@ -2354,9 +2356,12 @@ fun LocalPlaylistScreen(id: String, contentPadding: PaddingValues, actions: Song
         return
     }
     // Tagged with the playlist, so smart shuffle can offer to keep a song it mixed in.
-    val songs = remember(playlist) { playlist.songs.map { it.toSong().copy(playbackSourceId = playlist.id) } }
+    // Every song, in the playlist's own places, which removing goes by; [songs] are those not hidden.
+    val everySong = remember(playlist) { playlist.songs.map { it.toSong().copy(playbackSourceId = playlist.id) } }
+    val hideExplicit = AppSettings.library.collectAsState().value.hideExplicit
+    val songs = remember(everySong, hideExplicit) { com.opentune.data.ContentFilter.allowed(everySong, hideExplicit) }
     // The rows' keys, worked out once per change of the list rather than on every pass over it.
-    val songRowKeys = remember(songs) { songKeys(songs) }
+    val songRowKeys = remember(everySong) { songKeys(everySong) }
     val search = remember(id) { com.opentune.ui.browse.PlaylistSearch() }
     val query = search.query
     val searching = search.open
@@ -2371,10 +2376,9 @@ fun LocalPlaylistScreen(id: String, contentPadding: PaddingValues, actions: Song
         if (searching) listState.scrollToItem(0)
     }
     val years = com.opentune.ui.browse.rememberReleaseYears(order, songs)
-    val hideExplicit = AppSettings.library.collectAsState().value.hideExplicit
-    val matching = remember(songs, query, order, hideExplicit, years.takeIf { order == com.opentune.ui.browse.ListOrder.RELEASE }) {
-        // Places in the playlist itself, which removing goes by.
-        val found = songs.indices.filterNot { hideExplicit && songs[it].isExplicit == true }.filter { songs[it].title.contains(query.trim(), true) || songs[it].artist.contains(query.trim(), true) }
+    val matching = remember(everySong, query, order, hideExplicit, years.takeIf { order == com.opentune.ui.browse.ListOrder.RELEASE }) {
+        val found = everySong.indices.filterNot { hideExplicit && everySong[it].isExplicit == true }
+            .filter { everySong[it].title.contains(query.trim(), true) || everySong[it].artist.contains(query.trim(), true) }
         when (order) {
             com.opentune.ui.browse.ListOrder.DEFAULT -> found
             // A Spotify list's songs carry when they were added there: newest first by that stamp.
@@ -2382,12 +2386,12 @@ fun LocalPlaylistScreen(id: String, contentPadding: PaddingValues, actions: Song
             com.opentune.ui.browse.ListOrder.RECENT ->
                 if (playlist.spotifyId != null) found.sortedByDescending { playlist.songs[it].addedAt }
                 else found.asReversed()
-            com.opentune.ui.browse.ListOrder.A_TO_Z -> found.sortedBy { songs[it].title.lowercase() }
-            com.opentune.ui.browse.ListOrder.Z_TO_A -> found.sortedByDescending { songs[it].title.lowercase() }
-            else -> order.grouped(found, years) { songs[it] }
+            com.opentune.ui.browse.ListOrder.A_TO_Z -> found.sortedBy { everySong[it].title.lowercase() }
+            com.opentune.ui.browse.ListOrder.Z_TO_A -> found.sortedByDescending { everySong[it].title.lowercase() }
+            else -> order.grouped(found, years) { everySong[it] }
         }
     }
-    val shown = matching.map(songs::get)
+    val shown = matching.map(everySong::get)
     val online = signedIn && playlist.synced
     if (renaming) NameDialog("Rename playlist", playlist.name, onDismiss = { renaming = false }) { LibraryStore.renamePlaylist(id, it); renaming = false }
     if (deleting) {
@@ -2545,7 +2549,7 @@ fun LocalPlaylistScreen(id: String, contentPadding: PaddingValues, actions: Song
                         modifier = Modifier.align(Alignment.TopCenter),
                         // Out of this playlist, from the bottom up so each place still points at its song.
                         onRemove = if (playlist.spotifyId == null) ({ keys ->
-                            val at = songs.indices.filter { selectKeys[it] in keys }.sortedDescending()
+                            val at = everySong.indices.filter { selectKeys[it] in keys }.sortedDescending()
                             at.forEach { LibraryStore.removeFromPlaylist(id, it) }
                             com.opentune.data.Pills.done(com.opentune.i18n.Tr.f("Removed {0} from {1}", at.size, playlist.name), context)
                         }) else null,

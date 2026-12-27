@@ -146,4 +146,12 @@ class ConnectMessagesTest {
         val moved = ConnectMsg.decode(group.open(ConnectMsg.fit(transfer, group))!!) as Transfer
         assertEquals(song, moved.queue[moved.index])
     }
+
+    @Test fun anExplicitSongSaysSoToTheOtherDevice() {
+        val explicit = com.opentune.data.model.Song("dQw4w9WgXcQ", "T", "A", null, isExplicit = true)
+        assertEquals(true, CTrack.of(explicit)!!.toSong().isExplicit)
+        assertEquals(true, com.opentune.data.together.Track.of(explicit)!!.toSong().isExplicit)
+        // Not said otherwise, so messages stay as they were.
+        assertEquals(null, CTrack.of(explicit.copy(isExplicit = false))!!.explicit)
+    }
 }

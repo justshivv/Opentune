@@ -644,6 +644,13 @@ class CarLibraryTest {
     }
 
     @Test
+    fun aListWithoutItsExplicitSongsStartsAtTheSongPicked() {
+        val list = listOf(songs[0].copy(isExplicit = true), songs[1], songs[2])
+        assertEquals(listOf(songs[1], songs[2]) to 1, withoutExplicit(list, 2))
+        assertEquals(listOf(songs[1], songs[2]) to 0, withoutExplicit(list, 0))
+    }
+
+    @Test
     fun explicitSongsLeaveTheQueueHoweverTheyCameIn() = runBlocking {
         val previous = AppSettings.library.value.hideExplicit
         QueueStore.init(context)

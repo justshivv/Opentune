@@ -18,13 +18,15 @@ data class Track(
     val album: String? = null,
     /** For a radio station, the station itself, since its stream isn't looked up by id. */
     val station: Radio.Station? = null,
+    /** True when it's marked explicit, for a host that hides those. */
+    val explicit: Boolean? = null,
 ) {
-    fun toSong() = Song(videoId = id, title = title, artist = artist, thumbnailUrl = thumb, durationText = length, albumName = album)
+    fun toSong() = Song(videoId = id, title = title, artist = artist, thumbnailUrl = thumb, durationText = length, albumName = album, isExplicit = explicit)
 
     companion object {
         /** The track for [song], or null for one only this phone can play (its own files, a private server). */
         fun of(song: Song): Track? = when {
-            isYouTubeId(song.videoId) -> Track(song.videoId, song.title, song.artist, song.thumbnailUrl, song.durationText, song.albumName)
+            isYouTubeId(song.videoId) -> Track(song.videoId, song.title, song.artist, song.thumbnailUrl, song.durationText, song.albumName, explicit = song.isExplicit?.takeIf { it })
             Radio.isRadio(song.videoId) -> Radio.station(song.videoId)?.let { Track(song.videoId, song.title, song.artist, song.thumbnailUrl, station = it) }
             else -> null
         }

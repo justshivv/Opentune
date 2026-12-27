@@ -1131,18 +1131,36 @@ class PlaybackService : MediaLibraryService() {
      * widget, another device, the queue from last time), and as they're switched off.
      */
     private suspend fun dropExplicit(player: ExoPlayer) {
-        fun drop() {
-            // A guest's queue mirrors the host's.
-            if (!AppSettings.library.value.hideExplicit || com.opentune.data.together.Together.room.value?.following == true) return
-            for (i in player.mediaItemCount - 1 downTo 0) if (player.getMediaItemAt(i).isExplicit) player.removeMediaItem(i)
-        }
+        var pending: Job? = null
         player.addListener(object : Player.Listener {
             override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
+                if (reason != Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED || pending?.isActive == true) return
                 // After this callback, not inside it: the queue changes under it otherwise.
-                if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) scope.launch(Dispatchers.Main) { drop() }
+                pending = scope.launch(Dispatchers.Main) { player.removeExplicit(from = 0) }
             }
         })
-        AppSettings.library.map { it.hideExplicit }.distinctUntilChanged().collect { drop() }
+        AppSettings.library.map { it.hideExplicit }.distinctUntilChanged().collect {
+            player.removeExplicit(from = 0)
+            // A speaker plays on through what's taken out from under it, so it's told to skip.
+            maPlayer?.let { speaker ->
+                speaker.removeExplicit(from = speaker.currentMediaItemIndex + 1)
+                if (AppSettings.library.value.hideExplicit && speaker.currentMediaItem?.isExplicit == true) {
+                    if (speaker.hasNextMediaItem()) speaker.seekToNextMediaItem() else speaker.pause()
+                }
+            }
+        }
+    }
+
+    /** Takes the explicit songs from [from] on out of the queue, if they're hidden; a guest's queue mirrors the host's. */
+    private fun Player.removeExplicit(from: Int) {
+        if (!AppSettings.library.value.hideExplicit || com.opentune.data.together.Together.room.value?.following == true) return
+        var end = mediaItemCount
+        while (end > from) {
+            var start = end
+            while (start > from && getMediaItemAt(start - 1).isExplicit) start--
+            if (start < end) removeMediaItems(start, end)
+            end = start - 1
+        }
     }
 
     /**
@@ -1984,9 +2002,10 @@ class PlaybackService : MediaLibraryService() {
             val titles = intent.getStringArrayExtra(PlaySongs.EXTRA_TITLES).orEmpty()
             val artists = intent.getStringArrayExtra(PlaySongs.EXTRA_ARTISTS).orEmpty()
             val thumbs = intent.getStringArrayExtra(PlaySongs.EXTRA_THUMBS).orEmpty()
-            ids.take(MAX_SENT_SONGS).mapIndexed { i, id ->
-                Song(id, titles.getOrNull(i).orEmpty(), artists.getOrNull(i).orEmpty(), thumbs.getOrNull(i)?.takeIf { it.isNotEmpty() })
-            }
+            val explicit = intent.getBooleanArrayExtra(PlaySongs.EXTRA_EXPLICIT)
+            com.opentune.data.ContentFilter.allowed(ids.take(MAX_SENT_SONGS).mapIndexed { i, id ->
+                Song(id, titles.getOrNull(i).orEmpty(), artists.getOrNull(i).orEmpty(), thumbs.getOrNull(i)?.takeIf { it.isNotEmpty() }, isExplicit = explicit?.getOrNull(i))
+            })
         }
         if (songs.isNotEmpty()) {
             player.setMediaItems(songs.map { it.toMediaItem() }, 0, 0L)

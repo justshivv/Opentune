@@ -33,5 +33,12 @@ object DownloadOrder {
         prefs?.edit()?.putString(KEY, ids.joinToString("\n"))?.apply()
     }
 
+    /** [all] in its order, with those of [shown] in the order they were dragged to and the hidden ones where they were. */
+    fun merge(all: List<String>, shown: List<String>): List<String> {
+        val moved = shown.toSet()
+        val next = shown.iterator()
+        return all.map { if (it in moved) next.next() else it }
+    }
+
     private const val KEY = "song_order"
 }

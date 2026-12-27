@@ -1,5 +1,6 @@
 package com.opentune.data
 
+import com.opentune.data.history.PlayRecord
 import com.opentune.data.model.ArtistPage
 import com.opentune.data.model.HomeShelf
 import com.opentune.data.model.SearchResult
@@ -17,6 +18,9 @@ object ContentFilter {
 
     /** The listener's own songs, less the explicit ones while those are hidden. */
     fun allowed(list: List<Song>, hide: Boolean = hideExplicit): List<Song> = if (hide) list.filterNot { it.isExplicit == true } else list
+
+    /** What was played, less the explicit songs while those are hidden. */
+    fun records(list: List<PlayRecord>, hide: Boolean = hideExplicit): List<PlayRecord> = if (hide) list.filterNot { it.explicit == true } else list
 
     fun songs(list: List<Song>, hide: Boolean = hideExplicit): List<Song> {
         val mode = AppSettings.playback.value.aiShield

@@ -1226,8 +1226,7 @@ internal class ConnectionConnectPlayer(private val source: () -> PlayerConnectio
     override fun seekTo(ms: Long) = c.seekTo(ms)
     override fun setVolume(v: Float) = c.setVolume(v)
     override fun playTrack(t: CTrack) {
-        c.playNext(t.toSong())
-        c.skipNext()
+        if (c.playNext(t.toSong())) c.skipNext()
     }
     override fun addToQueue(ts: List<CTrack>) = ts.forEach { c.addToQueue(it.toSong()) }
     // Each goes right after the song playing, so the last one first keeps their order.
