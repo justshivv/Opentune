@@ -70,7 +70,7 @@ class OpenTuneApp : Application(), SingletonImageLoader.Factory {
         // The listener's country for YouTube's suggestions, also when the app starts from
         // Android Auto or the widget and the activity (which sets it again) never opens.
         // Two telephony calls are not first-frame work: they land beside it, and the
-        // activity sets the same value itself before its first composition.
+        // activity asks again itself, for a language changed since.
         Thread({ com.opentune.data.innertube.Innertube.regionOverride = com.opentune.data.UserCountry.quick(this) }, "startup-country")
             .apply { isDaemon = true }.start()
         // The home-screen widget follows the shared player service.
@@ -93,6 +93,12 @@ class OpenTuneApp : Application(), SingletonImageLoader.Factory {
             com.opentune.data.telegram.Telegram.clientFactory = { com.opentune.telegram.TdlTelegramClient() }
         }
         com.opentune.data.Core.init(this)
+        // The first screen's colours, beside its layout rather than in the middle of it.
+        com.opentune.ui.theme.EarlyScheme.start(
+            com.opentune.data.settings.AppSettings.theme.value,
+            systemDark = resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK ==
+                    android.content.res.Configuration.UI_MODE_NIGHT_YES,
+        )
         // Tips at first use: which were seen, and none while the welcome is up.
         // Kept here, not deferred: MainActivity counts this launch before the
         // gate opens, and an init landing after that count would overwrite it

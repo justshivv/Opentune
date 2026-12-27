@@ -143,7 +143,11 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 ?.let { com.opentune.ui.player.qualityStatusLabel(it, player.audioFormat.value, false) }
         }
         com.opentune.data.connect.Connect.attach(player)
-        viewModelScope.launch { player.connect() }
+        viewModelScope.launch {
+            // Starting the player held up a new install's first screens: there, in a quiet moment of the welcome.
+            com.opentune.data.Welcome.awaitQuiet()
+            player.connect()
+        }
         viewModelScope.launch { watchLyrics() }
         viewModelScope.launch {
             combine(player.currentSong, player.queue, player.upNext) { current, queue, next ->
@@ -178,9 +182,16 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             }
         }
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-            // Reading the cookie starts the WebView engine: off the main thread, and not at app start.
+            // Reading the cookie starts the WebView engine: off the main thread, and not at app
+            // start, so neither under the opening nor while a new install's Home first loads.
+            val welcomed = AppSettings.ui.value.welcome == com.opentune.data.settings.WelcomeState.DUE
+            com.opentune.data.Welcome.awaitDone()
+            com.opentune.data.OpeningGate.holding.first { !it }
+            if (welcomed) kotlinx.coroutines.delay(5_000)
             com.opentune.ui.spotify.SpotifyConnection.refresh()
             com.opentune.ui.spotify.SpotifyConnection.syncIfDue()
+        }
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             // Again when one of these is switched on mid-song, not only from the next song.
             combine(player.currentSong, AppSettings.ui) { song, ui ->
                 song to listOf(ui.albumCovers, ui.animatedCovers, ui.spotifyCanvas, ui.animatedCoversWifiOnly, ui.reduceAnimation)

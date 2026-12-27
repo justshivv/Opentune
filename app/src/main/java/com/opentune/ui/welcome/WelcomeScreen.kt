@@ -163,6 +163,8 @@ fun WelcomeScreen(
     loadPopular: (suspend () -> List<ExploreFeed.Artist>)? = null,
     /** Artists like a picked one, to place after it. */
     loadSimilar: suspend (String) -> List<ExploreFeed.Artist> = ArtistChain::load,
+    /** Told whether the last step is up, when every choice Home starts from has been made. */
+    onLastStep: (Boolean) -> Unit = {},
 ) {
     val ui by AppSettings.ui.collectAsState()
     val context = LocalContext.current
@@ -276,7 +278,8 @@ fun WelcomeScreen(
         }
     }
 
-    BackHandler(enabled = signingIn || step.previous != null) { back() }
+    // Not once it's done: it only stays up while Home is built under it (see WelcomeThenApp).
+    BackHandler(enabled = ui.welcome == com.opentune.data.settings.WelcomeState.DUE && (signingIn || step.previous != null)) { back() }
 
     // Turning the screen sets the app's words and locale back to the kept language (the
     // Application follows its configuration); a language only tried out is put back and drawn again.
@@ -290,6 +293,12 @@ fun WelcomeScreen(
     var opening by remember { mutableStateOf(!com.opentune.ui.components.Opening.played && ui.openingAnimation && !ui.reduceAnimation) }
     var dive by remember { mutableFloatStateOf(if (opening) 0f else 1f) }
     LaunchedEffect(Unit) { com.opentune.ui.components.Opening.played = true }
+    // On screen: what the app will need is made ready while it's read (see Welcome.awaitQuiet).
+    LaunchedEffect(opening) { if (!opening) com.opentune.data.Welcome.touched() }
+    LaunchedEffect(step) {
+        com.opentune.data.Welcome.touched()
+        onLastStep(step == WelcomeStep.COMMUNITY)
+    }
 
     // A language tried out but not yet kept is laid out its own way round (Arabic from the right).
     val direction = if (chosen == kept) LocalLayoutDirection.current else WelcomeLanguage.direction(WelcomeLanguage.locale(chosen, phone))
@@ -383,6 +392,8 @@ fun WelcomeScreen(
         }
     }
     if (opening) {
+        // White icons over the opening's black.
+        com.opentune.ui.theme.SystemBars(androidx.compose.ui.graphics.Color.Black)
         com.opentune.ui.components.OpeningReveal(onDive = { dive = it }, onDone = { opening = false; dive = 1f })
     }
 }

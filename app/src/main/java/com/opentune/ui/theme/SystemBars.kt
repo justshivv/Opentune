@@ -18,6 +18,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -35,6 +36,12 @@ private fun Context.activity(): Activity? = when (this) {
     else -> null
 }
 
+/**
+ * Counts Android's splash screens leaving. Each one sets the theme's own bar colours as it goes,
+ * after the page under it has set its own, which left a black strip over a light page.
+ */
+internal val splashesGone = mutableIntStateOf(0)
+
 /** Transparent system bars expose the same edge-to-edge backdrop as the content. */
 @Suppress("DEPRECATION")
 @Composable
@@ -42,7 +49,7 @@ fun SystemBars(background: Color) {
     val view = LocalView.current
     val window = view.context.activity()?.window ?: return
     val dark = darkSystemIcons(background)
-    DisposableEffect(window, dark) {
+    DisposableEffect(window, dark, splashesGone.intValue) {
         val controller = WindowCompat.getInsetsController(window, view)
         val oldStatus = controller.isAppearanceLightStatusBars
         val oldNavigation = controller.isAppearanceLightNavigationBars
