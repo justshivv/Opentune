@@ -62,9 +62,9 @@ class SpotifySyncRecoveryTest {
             answered(given)
             if (track.title.startsWith("Known")) com.opentune.data.model.Song("yt-${track.title}", track.title, "Artist", null) else null
         }
-        suspend fun match(vararg titles: String, force: Boolean = false): List<String> {
+        suspend fun match(vararg titles: String): List<String> {
             asked.clear()
-            return SpotifySync.matchAll(titles.map { SpotifyLibrary.Item("spotify:track:miss-$it", Spotify.Track(it, listOf("Artist"), null, 1_000)) }, force).map { it.videoId }
+            return SpotifySync.matchAll(titles.map { SpotifyLibrary.Item("spotify:track:miss-$it", Spotify.Track(it, listOf("Artist"), null, 1_000)) }).map { it.videoId }
         }
         try {
             // A search that fails, or answers with nothing at all, says nothing of the song.
@@ -79,9 +79,14 @@ class SpotifySyncRecoveryTest {
             assertEquals(listOf("Missing"), asked)
             assertEquals(listOf("yt-Known", "yt-Known 2"), match("Known", "Missing", "Known 2"))
             assertEquals(listOf("Known 2"), asked)
-            // Signing in again asks for everything.
-            match("Known", "Missing", force = true)
-            assertEquals(listOf("Missing"), asked)
+            // With explicit songs hidden, one of those is missing from any answer.
+            val library = com.opentune.data.settings.AppSettings.library.value
+            com.opentune.data.settings.AppSettings.updateLibrary { it.copy(hideExplicit = true) }
+            try {
+                match("Known", "Explicit")
+                match("Known", "Explicit")
+                assertEquals(listOf("Explicit"), asked)
+            } finally { com.opentune.data.settings.AppSettings.updateLibrary { library } }
         } finally { SpotifySync.search = before }
         val week = 7 * 24 * 60 * 60_000L
         assertTrue(spotifyMissStands(1_000, 1_000 + week - 1))

@@ -445,6 +445,8 @@ object SpotifySync {
     }
 
     private suspend fun run(gen: Long, cookie: String, force: Boolean, withMixes: Boolean) {
+        // Signing in asks for every song afresh, in this sync or the one that finishes it after a lost connection.
+        if (force) missed.clear()
         // The saved state was read before the due check in sync(): started
         // before it's read, the one-time re-read below ran again.
         // One-time: playlists stored before credits were kept whole are
@@ -489,7 +491,7 @@ object SpotifySync {
         stale.forEachIndexed { i, list ->
             updateStatus(gen) { it.copy(current = list.name, index = i + 1, count = stale.size) }
             val (items, revision) = SpotifyLibrary.tracks(cookie, list.id)
-            val songs = matchAll(items, force)
+            val songs = matchAll(items)
             // Superseded mid-read (disconnect, another account): this
             // account's playlists no longer belong in Library.
             if (!isCurrent(gen)) return
@@ -540,7 +542,7 @@ object SpotifySync {
             // This mix changed and is being read: only now may the sync show.
             beginReading(gen, list.name, i + 1, lists.size)
             val (items, read) = SpotifyLibrary.tracks(cookie, list.id)
-            out += Mix(list.id, list.name, list.owner, list.imageUrl, read, matchAll(items, force))
+            out += Mix(list.id, list.name, list.owner, list.imageUrl, read, matchAll(items))
         }
         if (!isCurrent(gen)) return
         _mixes.value = out.filter { it.songs.size >= MIX_MIN }
@@ -552,20 +554,21 @@ object SpotifySync {
 
     /**
      * Each song found on YouTube Music, in order; ones not found are left out, and not searched
-     * for again for a while unless [force] asks for everything afresh.
+     * for again for a while.
      */
-    internal suspend fun matchAll(items: List<SpotifyLibrary.Item>, force: Boolean): List<SongRef> = coroutineScope {
+    internal suspend fun matchAll(items: List<SpotifyLibrary.Item>): List<SongRef> = coroutineScope {
         val gate = Semaphore(PARALLEL)
         val now = System.currentTimeMillis()
         // Explicit songs are kept out of the answers then: not finding one says nothing of YouTube Music.
-        val hidden = com.opentune.data.settings.AppSettings.library.value.hideExplicit
+        fun hidden() = com.opentune.data.settings.AppSettings.library.value.hideExplicit
         items.map { item ->
             async {
-                val ref = found[item.uri] ?: if (!force && spotifyMissStands(missed[item.uri], now)) null else gate.withPermit {
+                val ref = found[item.uri] ?: if (spotifyMissStands(missed[item.uri], now)) null else gate.withPermit {
                     val matched = try {
                         var given = 0
+                        val hid = hidden()
                         // An empty answer may be YouTube Music turning searches away, or part of one that failed.
-                        search(item.track) { given = it }.also { if (it == null && given > 0 && !hidden) missed[item.uri] = now }
+                        search(item.track) { given = it }.also { if (it == null && given > 0 && !hid && !hidden()) missed[item.uri] = now }
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
