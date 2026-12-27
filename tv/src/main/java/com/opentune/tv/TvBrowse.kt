@@ -31,7 +31,8 @@ fun HomeScreen(nav: TvNav) {
     }
     val more by MusicRepository.homeMore.collectAsState()
     val records by History.records.collectAsState()
-    val recents = remember(records) { History.recents(records, 16).distinctBy { it.videoId } }
+    val hideExplicit = com.opentune.data.settings.AppSettings.library.collectAsState().value.hideExplicit
+    val recents = remember(records, hideExplicit) { History.recents(com.opentune.data.ContentFilter.records(records, hideExplicit), 16).distinctBy { it.videoId } }
     HomeContent(
         recents = recents, feed = state, more = more, retry = retry,
         onSong = { nav.play(it, "Home") }, onItem = { nav.openShelfItem(it, "Home") },

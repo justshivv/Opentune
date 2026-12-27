@@ -1229,8 +1229,7 @@ internal class ConnectionConnectPlayer(private val source: () -> PlayerConnectio
     override fun seekTo(ms: Long) = c.seekTo(ms)
     override fun setVolume(v: Float) = c.setVolume(v)
     override fun playTrack(t: CTrack) {
-        c.playNext(t.toSong())
-        c.skipNext()
+        if (c.playNext(t.toSong())) c.skipNext()
     }
     override fun addToQueue(ts: List<CTrack>) = ts.forEach { c.addToQueue(it.toSong()) }
     // Each goes right after the song playing, so the last one first keeps their order.
@@ -1264,6 +1263,8 @@ internal class ConnectionConnectPlayer(private val source: () -> PlayerConnectio
         // device handing it over, told it was taken, would stop with nothing playing anywhere.
         if (!c.connected.value) return false
         val songs: List<Song> = queue.map { it.toSong() }
+        // Nothing left to play with explicit songs hidden: refused, so that device plays on.
+        if (com.opentune.data.ContentFilter.allowed(songs.drop(index)).isEmpty()) return false
         // That device's Up Next, as it was: songs left queued by hand here don't push in after its song.
         c.playAll(songs, index, shuffle = false, source = null, startPositionMs = pos, fromList = false, keepQueued = false)
         if (!playing) c.pause()

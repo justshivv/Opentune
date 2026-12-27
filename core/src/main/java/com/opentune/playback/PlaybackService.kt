@@ -1098,6 +1098,7 @@ class PlaybackService : MediaLibraryService() {
             }
         }
         scope.launch { skipDisliked(player) }
+        scope.launch { dropExplicit(player) }
 
         restoreQueue(player)
         scope.launch { keepQueueSaved(player) }
@@ -1146,6 +1147,55 @@ class PlaybackService : MediaLibraryService() {
             if (player.currentMediaItem?.mediaId in fresh && !com.opentune.data.together.Together.intercept(com.opentune.data.together.Together.Control.Next)) {
                 if (player.hasNextMediaItem()) player.seekToNextMediaItem() else player.pause()
             }
+        }
+    }
+
+    /**
+     * With explicit songs hidden, they leave the queue however they came into it (the car, a
+     * widget, another device, the queue from last time), and as they're switched off.
+     */
+    private suspend fun dropExplicit(player: ExoPlayer) {
+        var pending: Job? = null
+        player.addListener(object : Player.Listener {
+            override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
+                if (reason != Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED || pending?.isActive == true) return
+                // After this callback, not inside it: the queue changes under it otherwise.
+                pending = scope.launch(Dispatchers.Main) { player.removeExplicit(from = 0) }
+            }
+        })
+        // Also as a guest leaves the room whose queue this was.
+        combine(AppSettings.library.map { it.hideExplicit }, com.opentune.data.together.Together.room.map { it?.following == true }) { hide, guest -> hide to guest }
+            .distinctUntilChanged().collect {
+                player.removeExplicit(from = 0)
+                maPlayer?.let { speaker ->
+                    speaker.removeExplicit(from = speaker.currentMediaItemIndex + 1)
+                    skipExplicit(speaker)
+                }
+            }
+    }
+
+    /**
+     * A speaker keeps the songs it has played, and can go back to one or come round to it: an
+     * explicit one is skipped as it plays, while those are hidden. Paused on one, it waits for Play.
+     */
+    private fun skipExplicit(speaker: MusicAssistantPlayer) {
+        if (speaker !== maPlayer || !hidesExplicit() || !speaker.playWhenReady || speaker.currentMediaItem?.isExplicit != true) return
+        if (speaker.hasNextMediaItem() && (0 until speaker.mediaItemCount).any { !speaker.getMediaItemAt(it).isExplicit }) speaker.seekToNextMediaItem()
+        else speaker.pause()
+    }
+
+    /** A guest's queue mirrors the host's. */
+    private fun hidesExplicit() = AppSettings.library.value.hideExplicit && com.opentune.data.together.Together.room.value?.following != true
+
+    /** Takes the explicit songs from [from] on out of the queue, if they're hidden. */
+    private fun Player.removeExplicit(from: Int) {
+        if (!hidesExplicit()) return
+        var end = mediaItemCount
+        while (end > from) {
+            var start = end
+            while (start > from && getMediaItemAt(start - 1).isExplicit) start--
+            if (start < end) removeMediaItems(start, end)
+            end = start - 1
         }
     }
 
@@ -1910,6 +1960,11 @@ class PlaybackService : MediaLibraryService() {
         }
         local.pause()
         maPlayer = speaker
+        speaker.addListener(object : Player.Listener {
+            override fun onEvents(player: Player, events: Player.Events) {
+                if (events.containsAny(Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_PLAY_WHEN_READY_CHANGED)) scope.launch(Dispatchers.Main) { skipExplicit(speaker) }
+            }
+        })
         phoneShown = session.player
         session.player = speaker
         refreshButtons()
@@ -1987,15 +2042,16 @@ class PlaybackService : MediaLibraryService() {
         if (intent?.action != PlaySongs.ACTION) return handled
         val player = mediaSession?.player ?: return handled
         val songs = if (intent.getStringExtra(PlaySongs.EXTRA_LIST) == PlaySongs.LIST_LIKED) {
-            LibraryStore.liked.value.shuffled().take(MAX_SENT_SONGS).map { it.toSong() }
+            com.opentune.data.ContentFilter.allowed(LibraryStore.liked.value.map { it.toSong() }).shuffled().take(MAX_SENT_SONGS)
         } else {
             val ids = intent.getStringArrayExtra(PlaySongs.EXTRA_IDS).orEmpty()
             val titles = intent.getStringArrayExtra(PlaySongs.EXTRA_TITLES).orEmpty()
             val artists = intent.getStringArrayExtra(PlaySongs.EXTRA_ARTISTS).orEmpty()
             val thumbs = intent.getStringArrayExtra(PlaySongs.EXTRA_THUMBS).orEmpty()
-            ids.take(MAX_SENT_SONGS).mapIndexed { i, id ->
-                Song(id, titles.getOrNull(i).orEmpty(), artists.getOrNull(i).orEmpty(), thumbs.getOrNull(i)?.takeIf { it.isNotEmpty() })
-            }
+            val explicit = intent.getBooleanArrayExtra(PlaySongs.EXTRA_EXPLICIT)
+            com.opentune.data.ContentFilter.allowed(ids.take(MAX_SENT_SONGS).mapIndexed { i, id ->
+                Song(id, titles.getOrNull(i).orEmpty(), artists.getOrNull(i).orEmpty(), thumbs.getOrNull(i)?.takeIf { it.isNotEmpty() }, isExplicit = explicit?.getOrNull(i))
+            })
         }
         if (songs.isNotEmpty()) {
             player.setMediaItems(songs.map { it.toMediaItem() }, 0, 0L)

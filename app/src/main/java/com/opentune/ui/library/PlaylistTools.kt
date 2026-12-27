@@ -80,8 +80,14 @@ import com.opentune.ui.theme.AppIcons
 /** The list a [DownloadAllButton] downloads, kept so the library can show it as a list of its downloads. */
 data class DownloadedListInfo(val id: String, val title: String, val subtitle: String, val thumbnailUrl: String?, val songIds: List<String> = emptyList()) {
     /** All of it downloaded at once ("Download all"). */
-    fun keepWhole(songs: List<Song>) =
-        com.opentune.data.download.DownloadedLists.save(id, title, subtitle, thumbnailUrl ?: songs.firstOrNull()?.thumbnailUrl, songs.map { it.videoId })
+    fun keepWhole(songs: List<Song>) {
+        val ids = songs.map { it.videoId }
+        // Explicit ones downloaded with it before they were hidden are still its own.
+        val hidden = if (!com.opentune.data.ContentFilter.hideExplicit) emptyList() else
+            com.opentune.data.download.DownloadedLists.lists.value.firstOrNull { it.id == id }?.songIds.orEmpty()
+                .filter { it !in ids && Downloads.entries.value[it]?.song?.explicit == true }
+        com.opentune.data.download.DownloadedLists.save(id, title, subtitle, thumbnailUrl ?: songs.firstOrNull()?.thumbnailUrl, ids + hidden)
+    }
 
     /** [songs] of it downloaded one by one; past five, the list shows on the Downloads page. */
     fun keepPicked(songs: List<Song>) =

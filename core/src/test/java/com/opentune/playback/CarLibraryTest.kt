@@ -648,7 +648,14 @@ class CarLibraryTest {
     }
 
     @Test
-    fun phoneRestartPreservesHiddenQueueWhileCarResumeSkipsIt() = runBlocking {
+    fun aListWithoutItsExplicitSongsStartsAtTheSongPicked() {
+        val list = listOf(songs[0].copy(isExplicit = true), songs[1], songs[2])
+        assertEquals(listOf(songs[1], songs[2]) to 1, withoutExplicit(list, 2))
+        assertEquals(listOf(songs[1], songs[2]) to 0, withoutExplicit(list, 0))
+    }
+
+    @Test
+    fun explicitSongsLeaveTheQueueHoweverTheyCameIn() = runBlocking {
         val previous = AppSettings.library.value.hideExplicit
         QueueStore.init(context)
         val hidden = songs.last().copy(isExplicit = true)
@@ -660,20 +667,25 @@ class CarLibraryTest {
             try {
                 val controller = MediaSession.ControllerInfo.createTestOnlyControllerInfo("car", 0, 0, 0, 0, true, Bundle.EMPTY, true)
                 val player = service.get().onGetSession(controller)!!.player
-                assertEquals(2, player.mediaItemCount)
-                assertEquals(hidden.videoId, player.currentMediaItem?.mediaId)
-                val tile = MediaItem.Builder().setMediaId(CarLibrary.RESUME_QUEUE).build()
-                val result = car.resolve(listOf(tile), 0, 0L, currentItem = player.currentMediaItem)
-                assertEquals(songs[1].videoId, result.mediaItems.single().mediaId)
-                assertEquals(0L, result.startPositionMs)
+                fun queue(): List<String> {
+                    org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                    return (0 until player.mediaItemCount).map { player.getMediaItemAt(it).mediaId }
+                }
+                // The queue from last time, then songs added, then a queue made while they were allowed.
+                assertEquals(listOf(songs[1].videoId), queue())
+                assertEquals(0L, player.currentPosition)
+                player.addMediaItems(0, listOf(hidden.toMediaItem(), songs[0].toMediaItem()))
+                assertEquals(listOf(songs[0].videoId, songs[1].videoId), queue())
+                AppSettings.updateLibrary { it.copy(hideExplicit = false) }
+                player.addMediaItem(1, hidden.toMediaItem())
+                assertEquals(3, queue().size)
+                AppSettings.updateLibrary { it.copy(hideExplicit = true) }
+                assertEquals(listOf(songs[0].videoId, songs[1].videoId), queue())
             } finally {
                 service.destroy()
             }
             val kept = requireNotNull(QueueStore.load())
-            assertEquals(saved.songs.map { it.videoId }, kept.songs.map { it.videoId })
-            assertEquals(true, kept.songs.first().explicit)
-            assertEquals(saved.index, kept.index)
-            assertEquals(saved.positionMs, kept.positionMs)
+            assertEquals(listOf(songs[0].videoId, songs[1].videoId), kept.songs.map { it.videoId })
         } finally {
             QueueStore.clear()
             AppSettings.updateLibrary { it.copy(hideExplicit = previous) }
