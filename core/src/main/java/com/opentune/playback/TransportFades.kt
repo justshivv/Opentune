@@ -183,6 +183,8 @@ internal class TransportFades(
 internal class FadingSessionPlayer(
     private val exo: ExoPlayer,
     private val fades: TransportFades,
+    /** What the session says of the song playing, from the player's own (see [CarQuality]). */
+    private val described: (androidx.media3.common.MediaMetadata) -> androidx.media3.common.MediaMetadata = { it },
     private val fromController: () -> Boolean,
 ) : ExoPlayer by exo {
     private val listeners = CopyOnWriteArrayList<Shown>()
@@ -217,6 +219,18 @@ internal class FadingSessionPlayer(
 
     override fun setMediaItem(mediaItem: MediaItem, startPositionMs: Long) {
         if (!CarLibrary.keepsCurrentQueue(mediaItem)) exo.setMediaItem(mediaItem, startPositionMs)
+    }
+
+    override fun getMediaMetadata(): androidx.media3.common.MediaMetadata = described(exo.mediaMetadata)
+
+    /** Tells the session's listeners that [described] says something else now. */
+    fun redescribe() {
+        val metadata = mediaMetadata
+        val events = Player.Events(FlagSet.Builder().add(Player.EVENT_MEDIA_METADATA_CHANGED).build())
+        for (l in listeners) {
+            l.inner.onMediaMetadataChanged(metadata)
+            l.inner.onEvents(this, events)
+        }
     }
 
     override fun getPlayWhenReady(): Boolean = fades.shownPlayWhenReady()
@@ -319,7 +333,7 @@ internal class FadingSessionPlayer(
         override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) = inner.onTimelineChanged(timeline, reason)
         override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) = inner.onMediaItemTransition(mediaItem, reason)
         override fun onTracksChanged(tracks: androidx.media3.common.Tracks) = inner.onTracksChanged(tracks)
-        override fun onMediaMetadataChanged(mediaMetadata: androidx.media3.common.MediaMetadata) = inner.onMediaMetadataChanged(mediaMetadata)
+        override fun onMediaMetadataChanged(mediaMetadata: androidx.media3.common.MediaMetadata) = inner.onMediaMetadataChanged(me.mediaMetadata)
         override fun onPlaylistMetadataChanged(mediaMetadata: androidx.media3.common.MediaMetadata) = inner.onPlaylistMetadataChanged(mediaMetadata)
         override fun onIsLoadingChanged(isLoading: Boolean) = inner.onIsLoadingChanged(isLoading)
         override fun onLoadingChanged(isLoading: Boolean) = inner.onLoadingChanged(isLoading)
