@@ -32,7 +32,7 @@ object AppLog {
         lines.addLast(line)
         while (lines.size > MAX_LINES) lines.removeFirst()
         val to = dir ?: return
-        writer.execute { if (runCatching { write(to, LogExport.clean(line)) }.isFailure) unwritten = true }
+        writer.execute { if (runCatching { write(to, clean(line)) }.isFailure) unwritten = true }
     }
 
     private const val MAX_FILE = 1_000_000L
@@ -58,9 +58,18 @@ object AppLog {
         }).get() }.getOrNull()
         if (kept != null && !unwritten) return kept
         val there = kept.orEmpty().toHashSet()
-        return kept.orEmpty() + snapshot().flatMap { LogExport.clean(it).lines() }.filterNot { it in there }
+        return kept.orEmpty() + snapshot().flatMap { clean(it).lines() }.filterNot { it in there }
     }
 
     @Synchronized
     fun snapshot(): List<String> = lines.toList()
+
+    /** [text] without what would let anyone else in: signed stream addresses, a music server's sign-in and podcast feeds' addresses. */
+    internal fun clean(text: String) = STREAM_QUERY.replace(text, "googlevideo.com/…").replace(SERVER_SECRET, "$1…").replace(FEED_ID, "$1:…")
+
+    private val STREAM_QUERY = Regex("""googlevideo\.com/\S*""")
+    /** A music server URL's token, salt and password, which let anyone sign in to it. */
+    private val SERVER_SECRET = Regex("""([?&](?:t|s|p)=)[^&\s]+""")
+    /** A show or episode from a feed: its id is its address, and a private feed's has the listener's own key in it. */
+    private val FEED_ID = Regex("""\b(rss|pod):[A-Za-z0-9_-]{12,}""")
 }

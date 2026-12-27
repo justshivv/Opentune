@@ -35,4 +35,12 @@ class AppLogTest {
         assertTrue(recent.endsWith("other 2000"))
         folder.deleteRecursively()
     }
+
+    @Test
+    fun aPrivateFeedsAddressStaysOutOfTheFile() {
+        val url = "https://feeds.example/private/listener-key/episode.mp3"
+        val episode = com.opentune.data.podcasts.PodcastFeeds.episodeId(url)
+        val show = com.opentune.data.podcasts.PodcastFeeds.showId(url)
+        assertEquals("Started pod:… from queue, rss:…: pod: morning", AppLog.clean("Started $episode from queue, $show: pod: morning"))
+    }
 }

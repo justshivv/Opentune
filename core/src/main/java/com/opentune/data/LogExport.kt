@@ -24,7 +24,7 @@ object LogExport {
             appendLine("Signed in: ${AccountStore.signedIn.value}")
             appendLine("Settings: ${AppSettings.playback.value}")
         }
-        val (earlier, own) = split(AppLog.all().map(::clean))
+        val (earlier, own) = split(AppLog.all().map(AppLog::clean))
         val system = runCatching {
             val process = ProcessBuilder(
                 "logcat", "-d", "-t", "400", "--pid", Process.myPid().toString(), "*:W",
@@ -33,15 +33,9 @@ object LogExport {
         }.getOrElse { "Couldn't read logcat: ${it.message}" }
         val crash = CrashLog.last()?.let { "\n\n== Last crash ==\n$it" }.orEmpty()
         val text = "$header\n== Earlier, playback only ==\n$earlier\n\n== App log ==\n$own\n\n== System warnings and errors ==\n$system$crash"
-        clean(text)
+        AppLog.clean(text)
     }
 
-    /** [text] without what would let anyone else in: signed stream addresses and a music server's sign-in. */
-    internal fun clean(text: String) = STREAM_QUERY.replace(text, "googlevideo.com/…").replace(SERVER_SECRET, "$1…")
-
-    private val STREAM_QUERY = Regex("""googlevideo\.com/\S*""")
-    /** A music server URL's token, salt and password, which let anyone sign in to it. */
-    private val SERVER_SECRET = Regex("""([?&](?:t|s|p)=)[^&\s]+""")
     // Clipboard and share intents travel through a 1 MB binder buffer, two bytes a character.
     private const val OWN_CHARS = 40_000
     private const val EARLIER_CHARS = 50_000

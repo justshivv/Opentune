@@ -5183,19 +5183,19 @@ class PlaybackService : MediaLibraryService() {
             delay(1_000)
             val player = mediaSession?.player as? ExoPlayer ?: continue
             if (!player.playWhenReady) playWhenReadyFlow(player).first { it }
-            // Asked each time, so it's known which it was on when the signal goes.
-            val mobile = ExternalStreams.onMobileData()
             if (!player.isPlaying || PlaybackRequests.switchingStream || swapRamping || crossfade?.blending == true) continue
             val item = player.currentMediaItem ?: continue
             val id = item.mediaId
             val uri = item.localConfiguration?.uri?.let(::selectedUri) ?: continue
             // Once a song. One picked by hand is left until it really stops (see [watchStall]).
             if (id == tooSlowFor) continue
-            val rendition = externalStreamKeyOf(uri)?.let { ExternalStreams.get(id, it) }?.takeIf { it.lossless && !it.picked } ?: continue
-            // On Wi-Fi it's more likely that file's server: another's is tried once it stops (see [watchStall]).
-            if (!mobile) continue
+            val rendition = externalStreamKeyOf(uri)?.let { ExternalStreams.get(id, it) }?.takeIf { it.lossless } ?: continue
             // All of it is in already.
             if (player.duration > 0 && player.bufferedPosition >= player.duration - 1_000) continue
+            // Asked at each look while a lossless song is still coming in, so it's known which it was on when
+            // the signal goes; not for any other song, as it takes several calls into Android each time.
+            // On Wi-Fi it's more likely that file's server: another's is tried once it stops (see [watchStall]).
+            if (!ExternalStreams.onMobileData() || rendition.picked) continue
             if (!draining.look(uri.toString(), player.bufferedPosition - player.currentPosition, player.isLoading)) continue
             Log.w(TAG, "Lossless stream for $id is running out at ${player.currentPosition}ms; moving to normal quality")
             tooSlowFor = id
