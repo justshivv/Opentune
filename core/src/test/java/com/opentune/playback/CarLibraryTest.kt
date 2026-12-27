@@ -11,6 +11,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaConstants
 import androidx.media3.session.MediaSession
 import androidx.test.core.app.ApplicationProvider
+import com.opentune.data.MusicRepository
 import com.opentune.data.audiobooks.Audiobooks
 import com.opentune.data.download.DownloadEntry
 import com.opentune.data.download.DownloadState
@@ -31,7 +32,10 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.ResponseBody.Companion.asResponseBody
 import okhttp3.ResponseBody.Companion.toResponseBody
+import okio.buffer
+import okio.source
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -1302,6 +1306,8 @@ class CarLibraryTest {
         try {
             assertNull(cache("<html>error</html>".toByteArray(), "image/jpeg"))
             assertNull(cache(cover.copyOf(16), "image/png"))
+            // Cut short with no length said: the decoder may still make a picture of it.
+            assertNull(cover.copyOf(cover.size - 6).inputStream().source().buffer().asResponseBody("image/png".toMediaType(), -1L).use { ArtworkProvider.cacheImage(it, file, sure = false) })
             assertNull(cache(cover, "text/plain"))
             assertTrue(!file.exists())
             assertEquals(file, cache(cover, "application/octet-stream"))
@@ -1309,6 +1315,44 @@ class CarLibraryTest {
             assertEquals(file, cache(cover, "image/png"))
         } finally {
             file.delete()
+        }
+    }
+
+    @Test
+    fun aPictureCutOffIsKnownByItsFormat() {
+        val file = File(context.cacheDir, "cut")
+        fun whole(vararg bytes: Int) = file.apply { writeBytes(ByteArray(bytes.size) { bytes[it].toByte() }) }.let(ArtworkProvider::hasEnd)
+        assertTrue(whole(0xFF, 0xD8, 1, 2, 0xFF, 0xD9, 0, 0))
+        assertFalse(whole(0xFF, 0xD8, 1, 2, 3))
+        assertTrue(whole('G'.code, 'I'.code, 'F'.code, 1, 0x3B, 0))
+        assertFalse(whole('G'.code, 'I'.code, 'F'.code, 1))
+        assertTrue(whole('R'.code, 'I'.code, 'F'.code, 'F'.code, 2, 0, 0, 0, 1, 2))
+        assertFalse(whole('R'.code, 'I'.code, 'F'.code, 'F'.code, 9, 0, 0, 0, 1, 2))
+        file.delete()
+    }
+
+    // The phone's saved Home and later shelves don't say whose they are.
+    @Test
+    fun anotherAccountsShelvesAreNotShownAfterSwitching() = runBlocking {
+        val more = MusicRepository::class.java.getDeclaredField("_homeMore").apply { isAccessible = true }
+            .get(MusicRepository) as kotlinx.coroutines.flow.MutableStateFlow<List<com.opentune.data.model.HomeShelf>>
+        fun shelf(title: String) = com.opentune.data.model.HomeShelf(title, listOf(ShelfItem("Song", "Artist", null, "video$title", null)))
+        val library = CarLibrary(context) { null }.apply { online = { true }; loadHome = { emptyList() } }
+        var signedIn: String? = null
+        library.account = { signedIn }
+        suspend fun groups() = library.children(CarLibrary.HOME, null).mapNotNull { it.mediaMetadata.extras?.getString(MediaConstants.EXTRAS_KEY_CONTENT_STYLE_GROUP_TITLE) }
+        try {
+            more.value = listOf(shelf("Theirs"))
+            assertTrue("Theirs" in groups())
+            // The account store opening isn't a switch.
+            signedIn = "a"
+            assertTrue("Theirs" in groups())
+            signedIn = "b"
+            assertFalse("Theirs" in groups())
+            more.value = listOf(shelf("Mine"))
+            assertTrue("Mine" in groups())
+        } finally {
+            more.value = emptyList()
         }
     }
 
@@ -1330,6 +1374,10 @@ class CarLibraryTest {
         assertTrue(ArtworkProvider.isImageHeader(bytes(0xFF, 0xD8, 0xFF, 0xE0)))
         assertTrue(ArtworkProvider.isImageHeader(bytes(0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A)))
         assertTrue(ArtworkProvider.isImageHeader("RIFF\u0000\u0000\u0000\u0000WEBP".toByteArray()))
+        assertTrue(ArtworkProvider.isImageHeader("\u0000\u0000\u0000 ftypavif".toByteArray()))
+        assertTrue(ArtworkProvider.isImageHeader("\u0000\u0000\u0000 ftypheic".toByteArray()))
+        assertTrue(ArtworkProvider.isImageHeader("BM\u0000\u0000".toByteArray()))
+        assertTrue(!ArtworkProvider.isImageHeader("\u0000\u0000\u0000 ftypmp42".toByteArray()))
         assertTrue(!ArtworkProvider.isImageHeader("<html><body>".toByteArray()))
         assertTrue(!ArtworkProvider.isImageHeader("RIFF\u0000\u0000\u0000\u0000WAVE".toByteArray()))
         assertTrue(!ArtworkProvider.isImageHeader(ByteArray(0)))

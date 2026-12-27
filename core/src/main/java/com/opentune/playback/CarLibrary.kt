@@ -543,7 +543,7 @@ class CarLibrary(
         }
         val owner = shelfOwner(parent)
         val shelves = when (owner) {
-            HOME -> home.previous() + MusicRepository.homeSeedSnapshot.value.orEmpty() + MusicRepository.homeMore.value
+            HOME -> home.previous() + phoneHome().let { (saved, more) -> saved + more }
             RELEASES -> releases.previous()
             else -> moodPages[owner]?.previous().orEmpty()
         }
@@ -624,6 +624,31 @@ class CarLibrary(
     private fun availableItem(item: ShelfItem): Boolean =
         !(hideExplicit() && item.explicit) && (item.browseId?.let(::availableCollection) ?: (item.videoId?.let(::playable) == true))
 
+    internal var account: () -> String? = {
+        com.opentune.data.account.AccountStore.accounts.value.firstOrNull { it.active }?.let { "${it.id} ${com.opentune.data.account.AccountStore.listeningAs.value}" }
+    }
+    /** The account [phoneHome] was last asked for; null until one is known. */
+    private var homeAccount: String? = null
+    /** The later shelves of the account before it, and whether the saved ones are its too. */
+    private var staleMore: List<HomeShelf>? = null
+    private var staleSeed = false
+
+    /**
+     * The phone's Home as it was saved, and its later shelves. Neither says whose it is: after
+     * another account takes over, the saved ones are never used, nor the later ones until they've loaded again.
+     */
+    @Synchronized
+    private fun phoneHome(): Pair<List<HomeShelf>, List<HomeShelf>> {
+        val now = account()
+        val more = MusicRepository.homeMore.value
+        if (homeAccount != null && homeAccount != now) {
+            staleMore = more
+            staleSeed = true
+        }
+        homeAccount = now
+        return MusicRepository.homeSeedSnapshot.value.orEmpty().takeUnless { staleSeed }.orEmpty() to more.takeUnless { it === staleMore }.orEmpty()
+    }
+
     /** The mixes made here, and the plays, hidden songs and hour they were made for. */
     @Volatile private var carMixes: Pair<Any, List<DailyMixes.Mix>>? = null
 
@@ -651,8 +676,7 @@ class CarLibrary(
         val records = LibraryStore.hidden.value.records(History.records.value)
         val local = SpeedDial.fromHistory(records, collections = ListenedCollections.plays.value).filter(::availableItem)
         val savedMixes = mixes()
-        val seed = MusicRepository.homeSeedSnapshot.value.orEmpty()
-        val more = MusicRepository.homeMore.value
+        val (seed, more) = phoneHome()
         val hasLocal = resume.isNotEmpty() || local.isNotEmpty() || savedMixes.isNotEmpty() ||
             seed.isNotEmpty() || more.isNotEmpty()
         // A saved shortcut may be an account suggestion missing from this phone.
@@ -1060,7 +1084,7 @@ class CarLibrary(
         // The next tap tries again.
         fallbackPages.add(BOOK_PAGE + Uri.encode(id))
         val book = Audiobooks.progress.value[id]?.let(::bookSong) ?: local.firstOrNull() ?: return local
-        return order.mapIndexed { i, chapter -> byId[chapter] ?: book.copy(videoId = chapter, title = "Chapter ${i + 1}", durationText = null) }.ifEmpty { local }
+        return order.mapIndexed { i, chapter -> byId[chapter] ?: book.copy(videoId = chapter, title = Tr.f("Chapter {0}", i + 1), durationText = null) }.ifEmpty { local }
     }
 
     private suspend fun bookChapters(id: String, requestedId: String?): List<Song> {

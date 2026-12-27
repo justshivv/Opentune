@@ -70,7 +70,7 @@ object Audiobooks {
         chapterOrder[bookId] = chapters.sortedWith(compareBy<Chapter> { it.number }.thenBy { it.id }).map { it.id }.distinct()
         val order = JSONArray()
         for ((id, ids) in chapterOrder) order.put(JSONObject().put("book", id).put("chapters", JSONArray(ids)))
-        prefs?.edit()?.putString("chapter-order", order.toString())?.apply()
+        orders?.edit()?.putString("chapter-order", order.toString())?.apply()
         Unit
     }
 
@@ -114,16 +114,25 @@ object Audiobooks {
     private val filenameParts = Regex("[0-9]+|[^0-9]+")
 
     private var prefs: android.content.SharedPreferences? = null
+    /** The books' chapters, in order. */
+    private var orders: android.content.SharedPreferences? = null
     private val _progress = kotlinx.coroutines.flow.MutableStateFlow<Map<String, Progress>>(emptyMap())
     val progress: kotlinx.coroutines.flow.StateFlow<Map<String, Progress>> = _progress
 
     fun init(context: android.content.Context) {
         val p = context.getSharedPreferences("audiobooks", android.content.Context.MODE_PRIVATE)
         prefs = p
+        // A file of its own: the progress is saved every few seconds as a book plays, and each save writes its whole file.
+        val o = context.getSharedPreferences("audiobook-chapters", android.content.Context.MODE_PRIVATE)
+        orders = o
+        p.getString("chapter-order", null)?.let { old ->
+            if (!o.contains("chapter-order")) o.edit().putString("chapter-order", old).apply()
+            p.edit().remove("chapter-order").apply()
+        }
         synchronized(chapterOrder) {
             chapterOrder.clear()
             runCatching {
-                val saved = JSONArray(p.getString("chapter-order", "[]"))
+                val saved = JSONArray(o.getString("chapter-order", "[]"))
                 for (i in 0 until saved.length()) {
                     val row = saved.getJSONObject(i)
                     val chapters = row.getJSONArray("chapters")
@@ -254,7 +263,7 @@ object Audiobooks {
                 Chapter(
                     id = "$PREFIX$id/${f.optString("name")}",
                     number = track,
-                    title = f.optString("title").ifBlank { "Chapter $track" },
+                    title = f.optString("title").ifBlank { com.opentune.i18n.Tr.f("Chapter {0}", track) },
                     durationMs = parseLength(f.optString("length")),
                 )
             }
