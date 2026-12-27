@@ -101,7 +101,8 @@ export class Vault {
 
   private persist(): Promise<void> {
     // One write at a time, in order, so the last change is the one on disk.
-    this.writing = this.writing.then(async () => {
+    // One that failed doesn't stop the ones after it.
+    this.writing = this.writing.catch(() => undefined).then(async () => {
       const mode = this.mode();
       if (mode === 'session' || mode === 'undecided') {
         this.store.set({ entries: {}, sealed: false });

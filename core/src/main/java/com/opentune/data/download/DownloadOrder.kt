@@ -22,9 +22,11 @@ object DownloadOrder {
 
     /** [ids] in the listener's order; ones they never placed keep their given order on top. */
     fun apply(ids: List<String>): List<String> {
-        val placed = _order.value.filter { it in ids }
+        val here = ids.toHashSet()
+        val placed = _order.value.filter { it in here }
         if (placed.isEmpty()) return ids
-        return ids.filter { it !in placed } + placed
+        val moved = placed.toHashSet()
+        return ids.filter { it !in moved } + placed
     }
 
     /** Pin [ids] as the listener's order, exactly as shown. */
