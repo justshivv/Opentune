@@ -4890,5 +4890,10 @@
   "Up to date": "La zi",
   "Update available": "Actualizare disponibilă",
   "Update now": "Actualizează acum",
-  "The watch isn't on Wi-Fi. Connect it and try again.": "Ceasul nu este conectat la Wi-Fi. Conectează-l și încearcă din nou."
+  "The watch isn't on Wi-Fi. Connect it and try again.": "Ceasul nu este conectat la Wi-Fi. Conectează-l și încearcă din nou.",
+  "1 song appears more than once": "1 melodie apare de mai multe ori",
+  "Remove 1 copy": "Elimină 1 copie",
+  "Remove {0} copies": "Elimină {0} copii",
+  "Tap a copy to keep or remove it": "Atinge o copie pentru a o păstra sau a o elimina",
+  "{0} songs appear more than once": "{0} melodii apar de mai multe ori"
 }

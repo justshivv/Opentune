@@ -4890,5 +4890,10 @@
   "Up to date": "અપ ટુ ડેટ",
   "Update available": "અપડેટ ઉપલબ્ધ છે",
   "Update now": "હમણાં અપડેટ કરો",
-  "The watch isn't on Wi-Fi. Connect it and try again.": "વૉચ Wi-Fi પર નથી. તેને કનેક્ટ કરો અને ફરી પ્રયાસ કરો."
+  "The watch isn't on Wi-Fi. Connect it and try again.": "વૉચ Wi-Fi પર નથી. તેને કનેક્ટ કરો અને ફરી પ્રયાસ કરો.",
+  "1 song appears more than once": "1 ગીત એકથી વધુ વાર છે",
+  "Remove 1 copy": "1 કૉપિ દૂર કરો",
+  "Remove {0} copies": "{0} કૉપિ દૂર કરો",
+  "Tap a copy to keep or remove it": "રાખવા કે દૂર કરવા માટે કૉપિ પર ટૅપ કરો",
+  "{0} songs appear more than once": "{0} ગીતો એકથી વધુ વાર છે"
 }

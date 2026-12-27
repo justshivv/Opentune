@@ -4890,5 +4890,10 @@
   "Up to date": "Aktuální",
   "Update available": "Je dostupná aktualizace",
   "Update now": "Aktualizovat",
-  "The watch isn't on Wi-Fi. Connect it and try again.": "Hodinky nejsou na Wi-Fi. Připojte je a zkuste to znovu."
+  "The watch isn't on Wi-Fi. Connect it and try again.": "Hodinky nejsou na Wi-Fi. Připojte je a zkuste to znovu.",
+  "1 song appears more than once": "1 skladba se opakuje",
+  "Remove 1 copy": "Odebrat 1 kopii",
+  "Remove {0} copies": "Odebrat kopie ({0})",
+  "Tap a copy to keep or remove it": "Klepnutím na kopii ji ponecháte nebo odeberete",
+  "{0} songs appear more than once": "Počet skladeb, které se opakují: {0}"
 }

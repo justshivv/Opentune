@@ -4890,5 +4890,10 @@
   "Up to date": "புதியது",
   "Update available": "புதுப்பிப்பு உள்ளது",
   "Update now": "இப்போது புதுப்பி",
-  "The watch isn't on Wi-Fi. Connect it and try again.": "கடிகாரம் Wi-Fi இல் இல்லை. அதை இணைத்து மீண்டும் முயலவும்."
+  "The watch isn't on Wi-Fi. Connect it and try again.": "கடிகாரம் Wi-Fi இல் இல்லை. அதை இணைத்து மீண்டும் முயலவும்.",
+  "1 song appears more than once": "1 பாடல் ஒன்றுக்கு மேற்பட்ட முறை உள்ளது",
+  "Remove 1 copy": "1 நகலை அகற்று",
+  "Remove {0} copies": "{0} நகல்களை அகற்று",
+  "Tap a copy to keep or remove it": "வைத்திருக்க அல்லது அகற்ற நகலைத் தட்டவும்",
+  "{0} songs appear more than once": "{0} பாடல்கள் ஒன்றுக்கு மேற்பட்ட முறை உள்ளன"
 }

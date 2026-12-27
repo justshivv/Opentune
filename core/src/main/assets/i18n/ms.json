@@ -4890,5 +4890,10 @@
   "Up to date": "Terkini",
   "Update available": "Kemas kini tersedia",
   "Update now": "Kemas kini sekarang",
-  "The watch isn't on Wi-Fi. Connect it and try again.": "Jam tangan tidak disambungkan ke Wi-Fi. Sambungkannya dan cuba lagi."
+  "The watch isn't on Wi-Fi. Connect it and try again.": "Jam tangan tidak disambungkan ke Wi-Fi. Sambungkannya dan cuba lagi.",
+  "1 song appears more than once": "1 lagu muncul lebih daripada sekali",
+  "Remove 1 copy": "Buang 1 salinan",
+  "Remove {0} copies": "Buang {0} salinan",
+  "Tap a copy to keep or remove it": "Ketik salinan untuk menyimpan atau membuangnya",
+  "{0} songs appear more than once": "{0} lagu muncul lebih daripada sekali"
 }

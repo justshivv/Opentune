@@ -4890,5 +4890,10 @@
   "Up to date": "به‌روز",
   "Update available": "به‌روزرسانی موجود است",
   "Update now": "اکنون به‌روزرسانی کن",
-  "The watch isn't on Wi-Fi. Connect it and try again.": "ساعت به Wi-Fi وصل نیست. آن را وصل کنید و دوباره امتحان کنید."
+  "The watch isn't on Wi-Fi. Connect it and try again.": "ساعت به Wi-Fi وصل نیست. آن را وصل کنید و دوباره امتحان کنید.",
+  "1 song appears more than once": "۱ آهنگ بیش از یک بار آمده است",
+  "Remove 1 copy": "حذف ۱ نسخه",
+  "Remove {0} copies": "حذف {0} نسخه",
+  "Tap a copy to keep or remove it": "برای نگه داشتن یا حذف هر نسخه روی آن بزنید",
+  "{0} songs appear more than once": "{0} آهنگ بیش از یک بار آمده‌اند"
 }

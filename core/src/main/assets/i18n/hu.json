@@ -4890,5 +4890,10 @@
   "Up to date": "Naprakész",
   "Update available": "Frissítés érhető el",
   "Update now": "Frissítés most",
-  "The watch isn't on Wi-Fi. Connect it and try again.": "Az óra nincs Wi-Fi-hálózaton. Csatlakoztasd, és próbáld újra."
+  "The watch isn't on Wi-Fi. Connect it and try again.": "Az óra nincs Wi-Fi-hálózaton. Csatlakoztasd, és próbáld újra.",
+  "1 song appears more than once": "1 dal többször is szerepel",
+  "Remove 1 copy": "1 másolat eltávolítása",
+  "Remove {0} copies": "{0} másolat eltávolítása",
+  "Tap a copy to keep or remove it": "Koppints egy másolatra a megtartásához vagy eltávolításához",
+  "{0} songs appear more than once": "{0} dal többször is szerepel"
 }
