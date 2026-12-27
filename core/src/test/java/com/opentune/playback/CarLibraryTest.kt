@@ -424,6 +424,12 @@ class CarLibraryTest {
                 org.robolectric.shadows.ShadowLooper.idleMainLooper()
                 assertEquals(listOf(ids[100]) + (ids - ids[100]), order())
                 assertTrue(!button())
+                // One handed over with no song picked stays shuffled too.
+                start(list(long, 100), true)
+                CarQueue.start(player, list(long, -1), false).let { q ->
+                    assertEquals(0, q.startIndex)
+                    assertTrue(q.mediaItems.map { it.mediaId } != ids && q.mediaItems.size == ids.size)
+                }
                 // One started on an episode still shuffles, and a queue put back from last time stays shuffled.
                 val mixed = listOf(Song("book:first/1.mp3", "Chapter", "Reader", null)) + long.take(60)
                 start(list(mixed, 0), true)

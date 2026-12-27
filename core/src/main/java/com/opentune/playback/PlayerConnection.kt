@@ -672,7 +672,11 @@ class PlayerConnection(private val context: Context) {
     internal fun toggleShuffle(player: Player) = when {
         CarQueue.smart(player) -> { smartShuffleOff(player); restoreAfterSmart(player) }
         beforeShuffle != null || player.shuffleModeEnabled -> unshuffleUpcoming(player)
-        else -> shuffleUpcoming(player)
+        else -> {
+            // Still on for its list while a song from outside it plays: one shuffle or the other.
+            if (SmartShuffle.on.value) endSmartShuffle()
+            shuffleUpcoming(player)
+        }
     }
 
     /**
@@ -1272,13 +1276,14 @@ internal object CarQueue {
         val items = queue.mediaItems
         // Smart shuffle ends with its queue, as on the phone.
         val on = ShuffleMemory.on.value || player.shuffleModeEnabled
-        val picked = items.getOrNull(queue.startIndex)
-        val order = if (picked == null || items.size < 2 || !(shuffleAll || (on && !CarSeekControls.isSpokenAudio(picked)))) null
+        // None from a controller that only hands over a list.
+        val picked = queue.startIndex.takeIf { !shuffleAll && it in items.indices }
+        val order = if (items.size < 2 || !(shuffleAll || (on && !CarSeekControls.isSpokenAudio(items[picked ?: 0])))) null
         else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
             val songs = items.map { it.toSong() }
             val profile = com.opentune.data.reco.ListenerProfile.current(com.opentune.data.history.History.records.value, LibraryStore.liked.value)
             fun mix(places: List<Int>) = QueueEngine.shuffle(places, Random, profile) { songs[it] }
-            if (shuffleAll) mix(items.indices.toList()) else listOf(queue.startIndex) + mix(items.indices - queue.startIndex)
+            if (picked == null) mix(items.indices.toList()) else listOf(picked) + mix(items.indices - picked)
         }
         SingleSongPlayback.reset(null, null)
         if (player.shuffleModeEnabled) player.shuffleModeEnabled = false

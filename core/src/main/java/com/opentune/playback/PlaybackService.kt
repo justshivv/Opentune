@@ -1658,7 +1658,7 @@ class PlaybackService : MediaLibraryService() {
                     LibraryStore.setLiked(song, !LibraryStore.isLiked(song.videoId))
                 }
                 // A speaker has a shuffle of its own, one command rather than its whole queue sent again.
-                ACTION_SHUFFLE -> if (player is MusicAssistantPlayer && !CarQueue.shuffling(player)) player.shuffleModeEnabled = !player.shuffleModeEnabled
+                ACTION_SHUFFLE -> if (player is MusicAssistantPlayer) player.shuffleModeEnabled = !player.shuffleModeEnabled
                     else shuffler.value.toggleShuffle(player)
                 CarSeekControls.REPEAT, CarSeekControls.RADIO -> {
                     if (!hasCarControls(session, controller) || player !is ExoPlayer ||
@@ -1845,7 +1845,7 @@ class PlaybackService : MediaLibraryService() {
     private fun mediaButtons(carControls: Boolean): List<CommandButton> {
         val player = mediaSession?.player
         val liked = player?.currentMediaItem?.mediaId?.let(LibraryStore::isLiked) == true
-        val shuffle = player != null && (player.shuffleModeEnabled || CarQueue.shuffling(player))
+        val shuffle = player != null && (player.shuffleModeEnabled || (player !is MusicAssistantPlayer && CarQueue.shuffling(player)))
         if (!carControls || player !is ExoPlayer || com.opentune.data.connect.Connect.controlling.value != null) {
             return mediaButtons(liked, shuffle, player?.repeatMode ?: Player.REPEAT_MODE_OFF)
         }

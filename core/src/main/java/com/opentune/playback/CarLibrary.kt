@@ -1233,7 +1233,8 @@ class CarLibrary(
             listOf(MusicRepository.artist(id))
         }.firstOrNull()
         // Online the artist's own page takes its place, so there's no paging through this one.
-        if (page == null) return songs(parentId, if (online()) local.take(MAX_SONGS) else local)
+        if (page == null) return if (!online()) songs(parentId, local)
+            else songs(parentId, local.take(MAX_SONGS)).also { listed[parentId] = available(local) }
         val top = songs(parentId, page.songs.take(MAX_SONGS), group = "Top songs")
         val more = ContentFilter.shelves(page.sections, hideExplicit()).flatMap { section ->
             section.items.take(PER_SHELF).mapNotNull { item ->
