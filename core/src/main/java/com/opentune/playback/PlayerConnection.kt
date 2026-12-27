@@ -525,7 +525,9 @@ class PlayerConnection(private val context: Context) {
         }
         // A song picked in a list while shuffle is on plays first, and the rest of the list
         // comes shuffled after it, so shuffle stays on rather than going off with each tap.
-        val keepShuffle = !shuffle && !smart && fromList && songs.size > 1 && _shuffleMode.value == ShuffleMode.ON
+        val keepShuffle = !shuffle && !smart && fromList && songs.size > 1 && _shuffleMode.value == ShuffleMode.ON &&
+            // A book's chapters only make sense in their order.
+            !com.opentune.data.audiobooks.Audiobooks.isChapter(songs[startIndex.coerceIn(songs.indices)].videoId)
         _error.value = null
         _source.value = source
         endSmartShuffle()

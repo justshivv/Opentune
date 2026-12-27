@@ -34,6 +34,7 @@ object DownloadedCopy {
         "wav" -> "wav"
         "webm", "opus", "ogg" -> "opus"
         "mp3" -> "mp3"
+        "aac" -> "aac"
         // ALAC and AAC share the M4A box; only an add-on's lossless file records a bit depth.
         "m4a", "mp4" -> if (entry.bits != null) "alac" else "aac"
         else -> null
@@ -77,7 +78,7 @@ object DownloadedCopy {
     fun describe(entry: DownloadEntry): String {
         val codec = codec(entry)?.let { CODEC_LABELS[it] ?: it.uppercase() }
         val depth = listOfNotNull(entry.bits?.let { "$it-bit" }, entry.sampleRate?.let(::khz)).joinToString(" / ")
-        val source = entry.source ?: "YouTube"
+        val source = entry.source ?: "YouTube".takeUnless { isSpoken(entry) }
         return listOfNotNull(codec, depth.ifEmpty { null }, source).joinToString(" · ")
     }
 
@@ -150,5 +151,5 @@ object DownloadedCopy {
 
     /** "Download again in lossless" is offered for a finished copy that isn't lossless, when an add-on can supply one. */
     fun canRedownloadLossless(entry: DownloadEntry, addonCanDownload: Boolean): Boolean =
-        addonCanDownload && entry.state == DownloadState.DONE && entry.upgrade == null && !lossless(entry)
+        !spokenDownload(entry.song.videoId) && addonCanDownload && entry.state == DownloadState.DONE && entry.upgrade == null && !lossless(entry)
 }

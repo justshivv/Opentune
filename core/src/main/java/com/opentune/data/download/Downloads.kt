@@ -532,6 +532,8 @@ object Downloads {
     suspend fun measureLoudness(videoId: String, urgent: Boolean = true): Boolean = com.opentune.playback.SpectralDecoder.measuringTurn(urgent) turn@{
         val found = _entries.value[videoId]?.takeIf { it.state == DownloadState.DONE } ?: return@turn false
         if (found.currentMeasurement() != null) return@turn true
+        // Hours of a book decoded for one figure; and with only its short chapters levelled, the volume would jump between them.
+        if (spokenDownload(videoId)) return@turn false
         val entry = found
         val path = entry.path ?: return@turn false
         val file = File(path).takeIf { it.isFile && it.length() == entry.bytes } ?: return@turn false
@@ -625,6 +627,7 @@ object Downloads {
 
     /** Where a downloaded song's lyrics are kept, if it's downloaded. */
     fun lyricsFileFor(videoId: String): File? {
+        if (spokenDownload(videoId)) return null
         val entry = playbackEntry(videoId)?.takeIf { it.state == DownloadState.DONE } ?: return null
         val root = dir ?: return null
         val id = entry.song.videoId
@@ -648,9 +651,9 @@ object Downloads {
         // worker advances one of the entries while the update decides what to merge.
         val additions = LinkedHashMap<String, DownloadEntry>()
         for (song in songs) {
-            if (!com.opentune.data.isYouTubeId(song.videoId) || song.videoId in additions) continue
+            if (!downloadable(song.videoId) || song.videoId in additions) continue
             // A device with its own rules (the watch) never asks for lossless.
-            val preferred = if (DownloadRules.device != null) null else com.opentune.data.lossless.ExternalStreams.downloadPreference(song.videoId)
+            val preferred = if (DownloadRules.device != null || spokenDownload(song.videoId)) null else com.opentune.data.lossless.ExternalStreams.downloadPreference(song.videoId)
             additions[song.videoId] = DownloadEntry(
                 SongRef.of(song),
                 workId = null,
@@ -734,6 +737,7 @@ object Downloads {
      */
     @Synchronized
     fun downloadAgainLossless(context: Context, videoId: String): Boolean {
+        if (spokenDownload(videoId)) return false
         val e = _entries.value[videoId]?.takeIf { it.state == DownloadState.DONE && it.upgrade == null } ?: return false
         launchUpgrade(context.applicationContext, e)
         return true
@@ -755,8 +759,11 @@ object Downloads {
             else -> NetworkType.UNMETERED
         }
         return OneTimeWorkRequestBuilder<DownloadWorker>()
-            .setInputData(if (upgrading) workDataOf(DownloadWorker.KEY_ID to song.videoId, DownloadWorker.KEY_UPGRADE to true)
-            else workDataOf(DownloadWorker.KEY_ID to song.videoId))
+            .setInputData(when {
+                spokenDownload(song.videoId) -> workDataOf(DownloadWorker.KEY_SPOKEN to true)
+                upgrading -> workDataOf(DownloadWorker.KEY_ID to song.videoId, DownloadWorker.KEY_UPGRADE to true)
+                else -> workDataOf(DownloadWorker.KEY_ID to song.videoId)
+            })
             .setConstraints(Constraints.Builder().setRequiredNetworkType(network)
                 .setRequiresBatteryNotLow(smart).setRequiresStorageNotLow(true).build())
             // Started straight away rather than whenever Android next runs background work,
@@ -1007,10 +1014,11 @@ object Downloads {
             entry.path?.let { File(it).delete() }
             entry.artPath?.let { File(it).delete() }
             directory?.let { d ->
-                entry.workId?.let { File(d, "$videoId.$it").deleteRecursively() }
-                entry.upgrade?.let { File(d, "$videoId.${it.workId}").deleteRecursively() }
-                File(d, "$videoId.part").delete()
-                if (entry.workId == null) File(d, "$videoId.lyrics.json").delete()
+                val key = downloadKey(videoId)
+                entry.workId?.let { File(d, "$key.$it").deleteRecursively() }
+                entry.upgrade?.let { File(d, "$key.${it.workId}").deleteRecursively() }
+                File(d, "$key.part").delete()
+                if (entry.workId == null) File(d, "$key.lyrics.json").delete()
             }
         }
         val hadJob = ((entry.state == DownloadState.QUEUED || entry.state == DownloadState.DOWNLOADING) &&
@@ -1027,7 +1035,7 @@ object Downloads {
         var copied = 0
         var skipped = 0
         for (entry in doneNow()) {
-            if (entry.exportUri != null) continue
+            if (entry.exportUri != null || spokenDownload(entry.song.videoId)) continue
             val file = entry.path?.let(::File)?.takeIf { it.exists() } ?: continue
             if (!DownloadExport.compatible(file)) { skipped++; continue }
             // Tagged with the figure the file has now; one not measured yet isn't decoded here
@@ -1084,7 +1092,7 @@ object Downloads {
     fun retry(context: Context, videoId: String) {
         val e = _entries.value[videoId]?.takeIf { it.state == DownloadState.FAILED } ?: return
         remove(context, videoId, onlyActive = false, refill = false) // replaces the failed row below
-        val preferred = com.opentune.data.lossless.ExternalStreams.downloadPreference(videoId)
+        val preferred = if (spokenDownload(videoId)) null else com.opentune.data.lossless.ExternalStreams.downloadPreference(videoId)
         put(videoId) {
             DownloadEntry(e.song, workId = null, preferLossless = e.preferLossless || preferred != null,
                 preferredRenditionKey = preferred?.key ?: e.preferredRenditionKey, smartDownload = e.smartDownload)
@@ -1143,7 +1151,7 @@ object Downloads {
             old.path?.let { File(it).delete() }
             old.artPath?.let { File(it).delete() }
             directory?.let { d ->
-                old.workId?.let { File(d, "$videoId.$it").deleteRecursively() } ?: File(d, "$videoId.lyrics.json").delete()
+                old.workId?.let { File(d, "${downloadKey(videoId)}.$it").deleteRecursively() } ?: File(d, "${downloadKey(videoId)}.lyrics.json").delete()
             }
         }
         return true
@@ -1171,7 +1179,7 @@ object Downloads {
 
     internal fun directory(): File = dir ?: error("Downloads not initialised")
 
-    private fun workName(videoId: String) = "download:$videoId"
+    private fun workName(videoId: String) = "download:${downloadKey(videoId)}"
     private const val TAG = "downloads"
     private const val BACKGROUND_WAIT_MS = 60_000L
     /** How long a file that wouldn't decode is left before it's tried again. */
@@ -1182,12 +1190,25 @@ object Downloads {
 /** Fetches one track's audio (and cover) into app storage, with progress. */
 class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
 
+    private fun requestId(): String? {
+        if (!inputData.getBoolean(KEY_SPOKEN, false)) return inputData.getString(KEY_ID)
+        // The worker UUID was recorded before scheduling. Do not persist private
+        // enclosure identifiers in WorkManager, even for cancelled jobs.
+        return Downloads.entries.value.values.firstOrNull { it.workId == id.toString() }?.song?.videoId
+    }
+
+    private fun notificationTitle(): String {
+        val key = requestId() ?: return "Download"
+        return Downloads.entries.value[key]?.song?.title ?: "Song"
+    }
+
     /** Asked for by Android before an expedited job starts on versions before 12. */
     override suspend fun getForegroundInfo(): ForegroundInfo =
-        foregroundInfo(Downloads.entries.value[inputData.getString(KEY_ID)]?.song?.title ?: "Song", 0f)
+        foregroundInfo(notificationTitle(), 0f)
 
     override suspend fun doWork(): Result {
-        val id = inputData.getString(KEY_ID) ?: return Result.failure()
+        val id = requestId() ?: return Result.failure()
+        val spoken = spokenDownload(id)
         val entry = Downloads.entries.value[id] ?: return Result.failure()
         val myWork = this.id.toString()
         // "Download again in lossless": the finished copy stays listed and playing while this runs.
@@ -1200,7 +1221,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             if (!upgrading) Downloads.updateWorker(id, entry.workId) { it.copy(networkWaits = it.networkWaits + 1) }
             return Result.retry()
         }
-        runCatching { setForeground(foregroundInfo(entry.song.title, 0f)) }
+        runCatching { setForeground(foregroundInfo(notificationTitle(), 0f)) }
         // A re-download works on its own copy of the entry, which replaces the listed one once its file is in.
         var shadow: DownloadEntry? = if (!upgrading) null else entry.copy(
             state = DownloadState.QUEUED, progress = 0f, path = null, artPath = null, bytes = 0, error = null,
@@ -1227,7 +1248,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 }
             }
         }
-        val jobDir = File(Downloads.directory(), "$id.${this.id}")
+        val jobDir = File(Downloads.directory(), "${downloadKey(id)}.${this.id}")
         val rules = DownloadRules.device
         if (DeviceDownloadCheck.verdict(rules, Downloads.directory().usableSpace) == DeviceDownloadCheck.Verdict.NO_SPACE) {
             publish { it.copy(state = DownloadState.FAILED, progress = 0f, error = rules?.noSpaceMessage) }
@@ -1246,6 +1267,21 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             val target = songsAtOnce.withPermit {
                 com.opentune.playback.SongFirst.await()
                 checkSmartPolicy(force = true)
+                if (spoken) {
+                    var last = -1000L
+                    SpokenDownload.save(entry, dir, cover = {
+                        fetchArt(entry.song.thumbnailUrl.artworkAt(PLAYER_ART_PX), File(dir, "${downloadKey(id)}.jpg"))
+                    }) { progress ->
+                        checkSmartPolicy()
+                        val now = android.os.SystemClock.elapsedRealtime()
+                        if (now - last >= 500L || progress >= 1f) {
+                            last = now
+                            publish { it.copy(progress = progress) }
+                            runCatching { setForegroundAsync(foregroundInfo(entry.song.title, progress)) }
+                        }
+                    }
+                    return Result.success()
+                }
                 // Lossless: every add-on that allows downloads and has this recording verified,
                 // best file first; one that won't hand its file over is passed over for the
                 // next, and with none that works the song comes from the normal stream.
@@ -1373,14 +1409,14 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             com.opentune.data.Pills.info(com.opentune.i18n.Tr.f("No lossless copy of {0} to download; keeping the one you have", entry.song.title), applicationContext)
             Result.failure()
         } catch (e: Exception) {
-            Log.w(TAG, "Download of $id failed", e)
+            if (!spoken) Log.w(TAG, "Download of $id failed", e)
             // A stream YouTube wouldn't hand over just then fails the same way as a
             // dropped connection: both are worth another go a little later.
             // Waits for Wi-Fi are retries too, but not failures.
             val waits = Downloads.entryNow(id)?.networkWaits ?: 0
             val retrying = runAttemptCount - waits < MAX_ATTEMPTS
             publish { it.copy(state = if (retrying) DownloadState.QUEUED else DownloadState.FAILED,
-                progress = 0f, error = e.message) }
+                progress = 0f, error = if (spoken) "Audio download failed" else e.message) }
             if (upgrading && !retrying) com.opentune.data.Pills.error(com.opentune.i18n.Tr.f("Couldn't download {0} again; keeping the one you have", entry.song.title), applicationContext)
             if (retrying) Result.retry() else Result.failure()
         } finally {
@@ -1398,7 +1434,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         val now = android.os.SystemClock.elapsedRealtime()
         if (!force && now - smartCheckedAt < 1_000L) return
         smartCheckedAt = now
-        val entry = inputData.getString(KEY_ID)?.let(Downloads::entryNow) ?: return
+        val entry = requestId()?.let(Downloads::entryNow) ?: return
         if (entry.smartDownload && !SmartDownloads.allowed(applicationContext)) throw SmartDownloadDeferred()
         // Wi-Fi only, checked as the file comes in too: behind a VPN the job runs on any
         // connection, so one started on Wi-Fi carried on over mobile data when Wi-Fi went.
@@ -1475,6 +1511,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
 
     companion object {
         const val KEY_ID = "videoId"
+        const val KEY_SPOKEN = "spoken"
         const val KEY_UPGRADE = "upgrade"
         private const val TAG = "DownloadWorker"
         private const val CHANNEL = "downloads"

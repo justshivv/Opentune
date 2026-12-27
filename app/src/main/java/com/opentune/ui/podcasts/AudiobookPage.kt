@@ -22,6 +22,12 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.IconButton
+import androidx.compose.ui.platform.LocalContext
+import com.opentune.data.download.DownloadState
+import com.opentune.data.download.Downloads
+import com.opentune.data.model.Song
+import com.opentune.ui.components.DownloadBadge
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.material3.LocalContentColor
@@ -42,6 +48,8 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -184,12 +192,31 @@ private fun BookList(
             return@ListPageList
         }
         page.description?.takeIf { it.isNotBlank() }?.let { text -> item(key = "about") { AboutBook(text) } }
+        if (songs.isNotEmpty()) item(key = "book-download") {
+            val context = LocalContext.current
+            val selection by remember(songs) { Downloads.selections(songs) }
+                .collectAsState(remember(songs) { Downloads.currentSelection(songs) })
+            val count = selection.complete.size
+            val active = selection.active.isNotEmpty()
+            val complete = count == songs.size
+            androidx.compose.material3.TextButton(
+                onClick = {
+                    if (active) Downloads.cancelAll(context, songs) else Downloads.enqueueAll(context, songs)
+                },
+                enabled = !complete,
+                modifier = Modifier.padding(horizontal = 16.dp),
+            ) {
+                val label = if (complete) "Downloaded" else if (active) "Cancel downloads" else "Download all"
+                Text(Tr.t(label) + " · $count/${songs.size}")
+            }
+        }
         item(key = "chapters") { ChaptersHeading() }
         val numbered = !chaptersCarryNumbers(page.chapters.map { it.title })
         itemsIndexed(page.chapters, key = { _, c -> c.id }) { i, c ->
             ChapterRow(
                 position = i + 1,
                 chapter = c,
+                song = songs[i],
                 numbered = numbered,
                 current = actions.currentVideoId == c.id,
                 leftAt = saved?.positionFor(c.id),
@@ -342,7 +369,7 @@ private fun ChaptersHeading() {
  * chapter the book was left in, and its length in a column of its own the name never runs into.
  */
 @Composable
-private fun ChapterRow(position: Int, chapter: Audiobooks.Chapter, numbered: Boolean, current: Boolean, leftAt: Long?, onClick: () -> Unit) {
+private fun ChapterRow(position: Int, chapter: Audiobooks.Chapter, song: Song, numbered: Boolean, current: Boolean, leftAt: Long?, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     Row(
         Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp).heightIn(min = 40.dp),
@@ -386,6 +413,31 @@ private fun ChapterRow(position: Int, chapter: Audiobooks.Chapter, numbered: Boo
                 softWrap = false,
             )
         }
+        ChapterDownload(song)
+    }
+}
+
+@Composable
+private fun ChapterDownload(song: Song) {
+    val context = LocalContext.current
+    val id = song.videoId
+    val entry by remember(id) { Downloads.entry(id) }.collectAsState(Downloads.entryNow(id))
+    val state = entry?.state
+    val label = when (state) {
+        null -> "Download"
+        DownloadState.DONE -> "Remove download"
+        DownloadState.FAILED -> "Retry download"
+        else -> "Cancel download"
+    }
+    IconButton(onClick = {
+        when (state) {
+            null -> Downloads.enqueue(context, song)
+            DownloadState.FAILED -> Downloads.retry(context, id)
+            else -> Downloads.remove(context, id)
+        }
+    }, modifier = Modifier.semantics { contentDescription = Tr.t(label) }) {
+        if (state == null) Icon(ImageVector.vectorResource(AppIcons.Download), null)
+        else DownloadBadge(state, entry?.progress ?: 0f)
     }
 }
 

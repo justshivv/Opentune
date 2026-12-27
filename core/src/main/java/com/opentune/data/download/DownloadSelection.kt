@@ -1,6 +1,5 @@
 package com.opentune.data.download
 
-import com.opentune.data.isYouTubeId
 import com.opentune.data.model.Song
 
 /** A playlist can contain duplicates, device files, completed songs and pending jobs. */
@@ -19,7 +18,7 @@ fun downloadSelection(songs: List<Song>, entries: Map<String, DownloadEntry>): D
 }
 
 internal fun downloadSelection(songs: List<Song>, entries: Map<String, DownloadEntry>, index: DownloadCopies): DownloadSelection {
-    val wanted = songs.filter { isYouTubeId(it.videoId) }.distinctBy { it.videoId }
+    val wanted = songs.filter { downloadable(it.videoId) }.distinctBy { it.videoId }
     val matched = wanted.mapNotNull { song ->
         index.find(com.opentune.data.library.SongRef.of(song), entries)?.let { song.videoId to it }
     }.toMap()

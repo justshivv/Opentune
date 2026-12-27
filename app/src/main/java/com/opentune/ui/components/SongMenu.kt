@@ -153,6 +153,7 @@ fun SongMenuSheet(
     val menuAsPage = asPage || com.opentune.data.settings.AppSettings.ui.collectAsState().value.liteThreeDotMenu
     // Files on this phone and songs on your server: no YouTube actions.
     val local = !isYouTubeId(song.videoId)
+    val canDownload = com.opentune.data.download.downloadable(song.videoId)
     var pickPlaylist by remember { mutableStateOf(false) }
     var ringtone by remember { mutableStateOf(false) }
     val close = onDismiss
@@ -188,7 +189,7 @@ fun SongMenuSheet(
             QuickAction(if (isLiked) ImageVector.vectorResource(AppIcons.Favorite) else ImageVector.vectorResource(AppIcons.FavoriteBorder), if (isLiked) "Liked" else "Like", active = isLiked, tint = tint) {
                 LibraryStore.setLiked(song, !isLiked)
             }
-            if (!local) {
+            if (canDownload) {
                 val (icon, label) = when (download?.state) {
                     DownloadState.DONE -> ImageVector.vectorResource(AppIcons.DeleteOutline) to "Remove"
                     DownloadState.QUEUED -> ImageVector.vectorResource(AppIcons.Close) to when (Downloads.waitReason(context, download)) {
@@ -231,7 +232,7 @@ fun SongMenuSheet(
         val card = LocalFloatingCard.current
         val close: () -> Unit = { card?.close() ?: onDismiss() }
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-            if (!local && download != null) {
+            if (canDownload && download != null) {
                 val downloading = download.state == DownloadState.QUEUED || download.state == DownloadState.DOWNLOADING
                 // What the saved copy is (format, quality, where it came from), or how far its lossless replacement is.
                 val upgrade = download.upgrade
@@ -246,7 +247,7 @@ fun SongMenuSheet(
                     Downloads.remove(context, download.song.videoId)
                     close()
                 }
-                if (com.opentune.data.download.DownloadedCopy.canRedownloadLossless(download, com.opentune.data.download.DownloadedCopy.addonCanDownload())) {
+                if (!local && com.opentune.data.download.DownloadedCopy.canRedownloadLossless(download, com.opentune.data.download.DownloadedCopy.addonCanDownload())) {
                     MenuRow(ImageVector.vectorResource(AppIcons.HighQuality), "Download again in lossless") {
                         if (Downloads.downloadAgainLossless(context, download.song.videoId))
                             com.opentune.data.Pills.info(com.opentune.i18n.Tr.f("Looking for a lossless copy of {0}", song.title), context)
@@ -290,7 +291,7 @@ fun SongMenuSheet(
                     close()
                 }
             }
-            if (download?.state == DownloadState.DONE || (local && Ringtones.canUse(song))) {
+            if (!com.opentune.data.download.spokenDownload(song.videoId) && (download?.state == DownloadState.DONE || (local && Ringtones.canUse(song)))) {
                 MenuRow(ImageVector.vectorResource(AppIcons.NotificationsActive), "Set as ringtone") { ringtone = true }
             }
             if (actions != null) MenuRow(ImageVector.vectorResource(AppIcons.ThumbDownOffAlt), "Not for me (dislike)") { close(); actions.dislike(song) }
