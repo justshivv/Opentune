@@ -12,6 +12,16 @@ object Duplicates {
         /** The copy worth keeping: the album cut with the fullest label. */
         val keep: SongRef get() = songs.maxByOrNull { score(it) } ?: songs.first()
 
+        /**
+         * [kept], the ids of the copies to keep, with [id] kept if it wasn't and let go if it was.
+         * One always stays: letting the last one go keeps the best of the others in its place.
+         */
+        fun toggled(kept: Set<String>, id: String): Set<String> = when {
+            id !in kept -> kept + id
+            kept.size > 1 -> kept - id
+            else -> setOf(songs.filter { it.videoId != id }.maxByOrNull(::score)?.videoId ?: id)
+        }
+
         private fun score(song: SongRef): Int =
             (if (!song.albumName.isNullOrBlank()) 2 else 0) +
                     (if (!song.durationText.isNullOrBlank()) 1 else 0) +
