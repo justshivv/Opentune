@@ -345,7 +345,7 @@ fun LibraryScreen(contentPadding: PaddingValues, actions: SongActions, nav: Libr
             com.opentune.ui.spotify.SpotifyConnection.syncIfDue()
         }
     }
-    val doneCount = finished.size
+    val doneCount = remember(finished) { finished.count { !com.opentune.data.download.isSpoken(it) } }
     // How many songs the phone itself holds, for the On this phone tile: read
     // while the permission is there (without it the count can't be known, and
     // the tile keeps its plain label). Follows the Local music settings, so
@@ -1399,7 +1399,8 @@ fun DownloadsScreen(contentPadding: PaddingValues, actions: SongActions, onBack:
     val tabs = DownloadsTab.entries.filter { (it != DownloadsTab.EPISODES || episodes.isNotEmpty()) && (it != DownloadsTab.CHAPTERS || chapters.isNotEmpty()) }
     // With only spoken downloads, those are what's shown first.
     val tab = chosenTab?.takeIf { it in tabs } ?: when {
-        list.isNotEmpty() || lists.isNotEmpty() -> DownloadsTab.SONGS
+        list.isNotEmpty() -> DownloadsTab.SONGS
+        lists.isNotEmpty() -> DownloadsTab.PLAYLISTS
         episodes.isNotEmpty() -> DownloadsTab.EPISODES
         chapters.isNotEmpty() -> DownloadsTab.CHAPTERS
         else -> DownloadsTab.SONGS
@@ -1463,7 +1464,8 @@ fun DownloadsScreen(contentPadding: PaddingValues, actions: SongActions, onBack:
         }
     }
     val ready = remember(shownSongs) { shownSongs.filter { it.state == DownloadState.DONE }.map { it.song.toSong() } }
-    val queueName = group?.title ?: "Downloads"
+    // A name of their own for books and episodes, or Play there would pause the songs playing from here.
+    val queueName = group?.title ?: if (spoken != null) tab.label else "Downloads"
     // Songs can be picked together, as on a playlist: long-press one and Select, then remove
     // the picked downloads (or add them to a playlist or the queue) at once.
     val selection = com.opentune.ui.components.rememberSongSelection()
@@ -1584,7 +1586,7 @@ fun DownloadsScreen(contentPadding: PaddingValues, actions: SongActions, onBack:
                                         style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.Bold),
                                         color = MaterialTheme.colorScheme.onSurface,
                                     )
-                                    if (list.isNotEmpty()) {
+                                    if (list.isNotEmpty() && spoken == null) {
                                         Spacer(Modifier.height(6.dp))
                                         Text(
                                             com.opentune.i18n.Tr.f("{0} songs", list.size) + "  \u2022  " + formatTotalDuration(fileSeconds),
@@ -1611,7 +1613,7 @@ fun DownloadsScreen(contentPadding: PaddingValues, actions: SongActions, onBack:
                         }
                     },
                 ) {
-                    if (group == null && spoken == null && list.isEmpty()) {
+                    if (group == null && spoken == null && list.isEmpty() && !(tab == DownloadsTab.PLAYLISTS && lists.isNotEmpty())) {
                         item {
                             MessageState(ImageVector.vectorResource(AppIcons.Download), "No downloads yet", Modifier.padding(top = 32.dp), message = "Pick Download from any song's menu to keep it for offline listening.")
                         }

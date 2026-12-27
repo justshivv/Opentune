@@ -14,6 +14,8 @@
     <!-- InnerTubeX caches: the solved player and its config, fetched again when missing. -->
     <exclude domain="sharedpref" path="innertubex_player_config.xml" />
     <exclude domain="file" path="innertubex_players/" />
+    <!-- Too big for a cloud backup, and the index can hold private feed addresses. These Androids can't
+         tell a move to a new phone from one, so downloads don't come along there. -->
     <exclude domain="file" path="downloads/" />
     <exclude domain="sharedpref" path="music_assistant.xml" />
     <!-- Devices last cast to: names and addresses on the home network. -->

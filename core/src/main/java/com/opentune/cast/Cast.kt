@@ -335,7 +335,7 @@ object Cast {
                     "aac" -> "audio/aac"
                     else -> typeOf(file.extension) ?: "audio/mpeg"
                 }
-                return@withContext media(publish(CastServer.Source.OnPhone(file, type), host), type)
+                if (!(dlna && type == "audio/webm")) return@withContext media(publish(CastServer.Source.OnPhone(file, type), host), type)
             }
         }
         if (com.opentune.data.audiobooks.Audiobooks.isChapter(id)) {

@@ -10,7 +10,8 @@ import java.io.IOException
 /** Use the same container sniffers as playback before marking a download complete. */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 internal object DownloadAudio {
-    fun validate(file: File, expected: com.opentune.data.addons.AddonStream? = null, spoken: Boolean = false) {
+    /** Fails unless [file] is audio the player reads; otherwise the file extension of what it is. */
+    fun validate(file: File, expected: com.opentune.data.addons.AddonStream? = null, spoken: Boolean = false): String {
         if (expected?.codec == "flac") {
             val header = ByteArray(42).also { bytes -> java.io.DataInputStream(file.inputStream()).use { it.readFully(bytes) } }
             val actual = com.opentune.data.lossless.LosslessSource.flacInfo(header)
@@ -26,13 +27,22 @@ internal object DownloadAudio {
             extractors.add(androidx.media3.extractor.ts.AdtsExtractor())
         }
         try {
-            val playable = extractors.any { extractor ->
+            val reader = extractors.firstOrNull { extractor ->
                 file.inputStream().buffered().use { stream ->
                     val input = DefaultExtractorInput({ buffer, offset, length -> stream.read(buffer, offset, length) }, 0, file.length())
                     try { extractor.sniff(input) } catch (_: IOException) { false }
                 }
             }
-            if (!playable) throw IOException("The server returned unreadable audio. Please retry the download.")
+                ?: throw IOException("The server returned unreadable audio. Please retry the download.")
+            return when (reader) {
+                is MatroskaExtractor -> "webm"
+                is androidx.media3.extractor.flac.FlacExtractor -> "flac"
+                is androidx.media3.extractor.wav.WavExtractor -> "wav"
+                is androidx.media3.extractor.ogg.OggExtractor -> "ogg"
+                is androidx.media3.extractor.mp3.Mp3Extractor -> "mp3"
+                is androidx.media3.extractor.ts.AdtsExtractor -> "aac"
+                else -> "m4a"
+            }
         } finally {
             extractors.forEach { it.release() }
         }

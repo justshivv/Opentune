@@ -71,13 +71,18 @@ class SpokenDownloadTest {
                 socket.use {
                     val reader = it.getInputStream().bufferedReader()
                     val path = reader.readLine().split(' ')[1].substringBefore('?')
+                    var refused = false
                     while (true) {
                         val line = reader.readLine().orEmpty()
+                        // As some podcast hosts do.
+                        if (line.startsWith("User-Agent: okhttp", ignoreCase = true)) refused = true
                         if (line.isEmpty()) break
                         if (line.startsWith("Range:", ignoreCase = true)) ranged.set(true)
                     }
                     val output = it.getOutputStream()
-                    if (path == "/start") {
+                    if (refused) {
+                        output.write("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+                    } else if (path == "/start") {
                         output.write("HTTP/1.1 302 Found\r\nLocation: /episode.bin\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
                     } else {
                         val bytes = if (path == "/login") "<html>Expired</html>".toByteArray() else header
@@ -98,7 +103,7 @@ class SpokenDownloadTest {
             val url = base.toHttpUrl().newBuilder().encodedPath(request.url.encodedPath).build()
             chain.proceed(request.newBuilder().url(url).build())
         }.build()
-        val ids = listOf(PodcastFeeds.episodeId("$base/start?token=private-test"), "book:test/path/part 2.wav")
+        val ids = listOf(PodcastFeeds.episodeId("$base/start?token=private-test"), "book:test/path/part 2.bin")
         try {
             Downloads.enqueueAll(context, ids.map { Song(it, "Title", "Reader", null) })
             for (id in ids) {

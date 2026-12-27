@@ -77,7 +77,7 @@ object DownloadedCopy {
     fun describe(entry: DownloadEntry): String {
         val codec = codec(entry)?.let { CODEC_LABELS[it] ?: it.uppercase() }
         val depth = listOfNotNull(entry.bits?.let { "$it-bit" }, entry.sampleRate?.let(::khz)).joinToString(" / ")
-        val source = entry.source ?: "YouTube"
+        val source = entry.source ?: "YouTube".takeUnless { isSpoken(entry) }
         return listOfNotNull(codec, depth.ifEmpty { null }, source).joinToString(" · ")
     }
 

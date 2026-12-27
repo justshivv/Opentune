@@ -526,7 +526,11 @@ object Downloads {
         val found = _entries.value[videoId]?.takeIf { it.state == DownloadState.DONE } ?: return@turn false
         if (found.currentMeasurement() != null) return@turn true
         // Hours of a book decoded for one figure: it plays as it is.
-        if (spokenDownload(videoId) && (found.fileDurationMs ?: DownloadCopies.duration(found.song.durationText) ?: 0L) > MAX_MEASURED_SPOKEN_MS) return@turn false
+        // One whose length isn't known may be that long.
+        if (spokenDownload(videoId)) {
+            val ms = found.fileDurationMs?.takeIf { it > 0 } ?: DownloadCopies.duration(found.song.durationText) ?: return@turn false
+            if (ms > MAX_MEASURED_SPOKEN_MS) return@turn false
+        }
         val entry = found
         val path = entry.path ?: return@turn false
         val file = File(path).takeIf { it.isFile && it.length() == entry.bytes } ?: return@turn false
@@ -1193,7 +1197,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
 
     private fun notificationTitle(): String {
         val key = requestId() ?: return "Download"
-        return if (spokenDownload(key)) "Download" else Downloads.entries.value[key]?.song?.title ?: "Song"
+        return Downloads.entries.value[key]?.song?.title ?: "Song"
     }
 
     /** Asked for by Android before an expedited job starts on versions before 12. */
@@ -1270,7 +1274,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                         if (now - last >= 500L || progress >= 1f) {
                             last = now
                             publish { it.copy(progress = progress) }
-                            runCatching { setForegroundAsync(foregroundInfo("Download", progress)) }
+                            runCatching { setForegroundAsync(foregroundInfo(entry.song.title, progress)) }
                         }
                     }
                     return Result.success()
