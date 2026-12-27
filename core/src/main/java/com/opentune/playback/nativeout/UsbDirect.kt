@@ -61,8 +61,6 @@ object UsbDirect {
     private var connection: UsbDeviceConnection? = null
     private var described: UsbAudioDescriptors.Device? = null
     private val claimed = mutableListOf<UsbInterface>()
-    private var rateSet = 0
-    private var rateEndpoint = 0
     private var nextSessionId = 0L
     private var currentSessionId = 0L
 
@@ -239,11 +237,9 @@ object UsbDirect {
                 }
             }
             check(conn.setInterface(streaming)) { com.opentune.i18n.Tr.t("The DAC wouldn't take the format") }
-            if (rateSet != rate || rateEndpoint != setting.endpoint) {
-                setRate(conn, desc, setting, rate)
-                rateSet = rate
-                rateEndpoint = setting.endpoint
-            }
+            // Every time, not only when the rate changed: some DACs drop their clock's rate when
+            // the format changes (16-bit to 24-bit at the same rate), and play at the wrong speed.
+            setRate(conn, desc, setting, rate)
             val id = ++nextSessionId
             currentSessionId = id
             _status.value = Status.Streaming(name(d), rate, setting.bits)
@@ -305,8 +301,6 @@ object UsbDirect {
         connection = null
         device = null
         described = null
-        rateSet = 0
-        rateEndpoint = 0
         currentSessionId = 0
         if (_status.value is Status.Streaming) refreshNow()
     }
