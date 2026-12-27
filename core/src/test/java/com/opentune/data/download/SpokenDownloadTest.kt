@@ -174,9 +174,12 @@ class SpokenDownloadTest {
         val asked = java.util.Collections.synchronizedList(mutableListOf<String?>())
         var ranges = true
         var careless = false
+        var refused: (String?) -> Boolean = { false }
         val client = OkHttpClient.Builder().addInterceptor { chain ->
             val range = chain.request().header("Range")
             asked += range
+            if (refused(range)) return@addInterceptor okhttp3.Response.Builder().request(chain.request()).protocol(okhttp3.Protocol.HTTP_1_1)
+                .message("No").code(403).body(okhttp3.ResponseBody.create(null, "")).build()
             val from = if (ranges && (careless && range != null || chain.request().header("If-Range") == "\"v1\"")) range?.removePrefix("bytes=")?.removeSuffix("-")?.toInt() ?: 0 else 0
             if (from >= header.size) return@addInterceptor okhttp3.Response.Builder().request(chain.request()).protocol(okhttp3.Protocol.HTTP_1_1)
                 .message("Range").code(416).header("Content-Range", "bytes */${header.size}").body(okhttp3.ResponseBody.create(null, "")).build()
@@ -204,20 +207,32 @@ class SpokenDownloadTest {
             assertArrayEquals(header, SpokenDownload.fetch("book:drop/later.mp3", dir, client) {}.readBytes())
             assertEquals(listOf(null, "bytes=20-"), asked)
             assertTrue(dir.listFiles().orEmpty().none { ".part" in it.name })
-            // All of it was here already.
-            val key = downloadKey("book:drop/whole.mp3")
-            File(dir, "$key.part").writeBytes(header); File(dir, "$key.part.version").writeText("\"v1\"")
-            assertArrayEquals(header, SpokenDownload.fetch("book:drop/whole.mp3", dir, client) {}.readBytes())
-            // Another version by now, from a host that sends its rest all the same: started over.
-            File(dir, "$key.part").writeBytes(ByteArray(20)); File(dir, "$key.part.version").writeText("\"v0\"")
-            asked.clear(); asked += "earlier"; careless = true
-            assertArrayEquals(header, SpokenDownload.fetch("book:drop/whole.mp3", dir, client) {}.readBytes())
-            assertEquals(listOf("earlier", "bytes=20-", null), asked.toList())
-            // Named by its date, with an ETag that came only later: gone on with.
-            File(dir, "$key.part").writeBytes(header.copyOf(20)); File(dir, "$key.part.version").writeText("Mon, 28 Dec 2026 00:00:00 GMT")
-            asked.clear(); asked += "earlier"
-            assertArrayEquals(header, SpokenDownload.fetch("book:drop/whole.mp3", dir, client) {}.readBytes())
-            assertEquals(listOf("earlier", "bytes=20-"), asked.toList())
+            val id = "book:drop/whole.mp3"
+            val part = File(dir, "${downloadKey(id)}.part")
+            /** What's asked for with [had] here of the version [mark] says. */
+            suspend fun goingOn(had: ByteArray, mark: String): List<String?> {
+                part.writeBytes(had); File(dir, "${part.name}.version").writeText(mark)
+                asked.clear(); asked += "earlier"
+                assertArrayEquals(header, SpokenDownload.fetch(id, dir, client) {}.readBytes())
+                return asked.drop(1)
+            }
+            val size = header.size
+            val date = "Mon, 28 Dec 2026 00:00:00 GMT"
+            assertEquals("all of it was here already", listOf<String?>("bytes=$size-"), goingOn(header, "\"v1\"\n\n$size"))
+            // From here on the host sends the rest of whatever it has.
+            careless = true
+            val old = ByteArray(20)
+            assertEquals("another ETag", listOf("bytes=20-", null), goingOn(old, "\"v0\"\n\n$size"))
+            assertEquals("another size", listOf("bytes=20-", null), goingOn(old, "\n$date\n${size + 1}"))
+            assertEquals("a label only one of them gives", listOf<String?>("bytes=20-"), goingOn(header.copyOf(20), "\n$date\n$size"))
+            assertEquals("the same ETag, called weak", listOf<String?>("bytes=20-"), goingOn(header.copyOf(20), "W/\"v1\"\n$date\n$size"))
+            refused = { it != null }
+            assertEquals("won't send the rest", listOf("bytes=20-", null), goingOn(header.copyOf(20), "\"v1\"\n\n$size"))
+            // Nothing at all for now: what's here is kept for the next time.
+            refused = { true }
+            part.writeBytes(header.copyOf(20)); File(dir, "${part.name}.version").writeText("\"v1\"\n\n$size")
+            assertTrue(runCatching { SpokenDownload.fetch(id, dir, client) {} }.isFailure)
+            assertEquals(20L, part.length())
         } finally { dir.deleteRecursively() }
     }
 

@@ -7,7 +7,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -110,44 +109,45 @@ internal object SpokenDownload {
         val part = File(parts, "$key.part")
         val mark = File(parts, "$key.part.version")
         /** What names this version of the file, so the rest of it can be asked for. */
-        var version: String? = if (part.length() > 0) runCatching { mark.readText() }.getOrNull()?.ifEmpty { null } else null
+        var version: Version? = if (part.length() > 0) runCatching { Version.read(mark) }.getOrNull() else null
         var startedOver = 0
+        /** The host gives neither the rest nor all of it: asking again at once won't change that. */
+        var refused = false
 
-        /** The whole file, or the rest of it after a connection dropped. */
-        suspend fun transfer() {
-            val have = if (version != null) part.length() else 0L
+        /** The whole file ([afresh], whatever is here), or the rest of it after a connection dropped. */
+        suspend fun transfer(afresh: Boolean = false) {
+            val have = if (version != null && !afresh) part.length() else 0L
             // As it's streamed: some podcast hosts turn OkHttp's own agent away.
             val request = Request.Builder().url(url).header("User-Agent", com.opentune.playback.DIRECT_AGENT).header("Accept-Encoding", "identity")
-            if (have > 0) request.header("Range", "bytes=$have-").header("If-Range", version!!)
+            if (have > 0) request.header("Range", "bytes=$have-").header("If-Range", version!!.name!!)
             http.newCall(request.build()).execute().use { response ->
                 // Removed meanwhile, its files are gone and stay so.
                 currentCoroutineContext().ensureActive()
                 // Stopped with all of it here.
                 if (have > 0 && response.code == 416 && response.header("Content-Range") == "bytes */$have") return
-                // Some hosts don't look at If-Range: the rest of another version is no use. An ETag is in quotes, a date isn't.
-                val now = version?.let { response.header(if (it.startsWith("\"")) "ETag" else "Last-Modified") }
-                val rest = have > 0 && response.code == 206 && (now == null || now == version) &&
+                // Some hosts don't look at If-Range: the rest of another version is no use.
+                val rest = have > 0 && response.code == 206 && version!!.sameAs(response) &&
                     response.header("Content-Range").orEmpty().startsWith("bytes $have-")
-                // Asked for the rest, it gave no use of it, and not for being busy: all of it, then.
+                // It won't send the rest, and not for being busy: all of it, then. What's here goes only once that comes.
                 if (have > 0 && !rest && response.code != 200 && response.code < 500 && response.code !in BUSY) {
                     response.close()
-                    part.delete()
-                    version = null
-                    startedOver++
-                    return transfer()
+                    return transfer(afresh = true)
                 }
                 // A host that doesn't do ranges, or has another version by now, sends all of it again.
-                if (!rest && response.code != 200) throw IOException("Audio unavailable")
+                if (!rest && response.code != 200) {
+                    refused = afresh && response.code < 500 && response.code !in BUSY
+                    throw IOException("Audio unavailable")
+                }
                 if (response.header("Content-Type").orEmpty().substringBefore(';').trim().lowercase() in PAGES) throw IOException("Expected audio")
                 val body = response.body ?: throw IOException("Missing audio")
                 var total = if (rest) have else 0L
                 val length = body.contentLength().let { if (it < 0) it else total + it }
                 if (!rest) {
-                    if (have > 0) startedOver++
+                    if (have > 0 || afresh) startedOver++
                     // Before the mark, or the old part could pass for this version's.
                     part.delete()
-                    version = response.header("ETag")?.takeUnless { it.startsWith("W/") } ?: response.header("Last-Modified")
-                    mark.writeText(version.orEmpty())
+                    version = Version(response.header("ETag"), response.header("Last-Modified"), length).takeIf { it.name != null }
+                    mark.writeText(version?.written().orEmpty())
                 }
                 val buffer = ByteArray(64 * 1024)
                 val input = body.byteStream()
@@ -168,6 +168,7 @@ internal object SpokenDownload {
             }
         }
         var whole = false
+        var removed = false
         try {
             var stuck = 0
             while (true) {
@@ -180,7 +181,7 @@ internal object SpokenDownload {
                     throw e
                 } catch (e: IOException) {
                     // With a host the rest can be asked of, hours of audio aren't started over for a moment without a connection.
-                    if (version == null || part.length() == 0L || startedOver > MAX_STARTED_OVER) throw e
+                    if (refused || version == null || part.length() == 0L || startedOver > MAX_STARTED_OVER) throw e
                     stuck = if (part.length() > before) 0 else stuck + 1
                     if (stuck > MAX_STUCK) throw e
                     kotlinx.coroutines.delay(DROP_WAIT_MS * (1 + 2 * stuck))
@@ -192,12 +193,35 @@ internal object SpokenDownload {
             currentCoroutineContext().ensureActive()
             if (!part.renameTo(target)) throw IOException("Could not save audio")
             target
+        } catch (e: CancellationException) {
+            removed = id !in Downloads.entries.value
+            throw e
         } finally {
             // Nor kept on a phone that's nearly full (it would hold up its own next try, which waits for room), or once removed.
-            val removed = !currentCoroutineContext().isActive && id !in Downloads.entries.value
-            if (whole || version == null || removed || Downloads.storageLow(parts.totalSpace, parts.usableSpace)) { part.delete(); mark.delete() }
+            val full = parts.usableSpace.let { Downloads.storageLow(parts.totalSpace, it) || it < (DownloadRules.device?.keepFreeBytes ?: 0L) }
+            if (whole || version == null || removed || full) { part.delete(); mark.delete() }
         }
     } }
+
+    /** What a host says of the version it sends: its labels, and its size (below 0 where unknown). */
+    private class Version(val etag: String?, val date: String?, val size: Long) {
+        /** What the rest is asked for by: a weak ETag won't do for that. */
+        val name get() = etag?.takeUnless { it.startsWith("W/") } ?: date
+
+        /** Whether the part of a file in [response] is this version's, by all that both say. */
+        fun sameAs(response: okhttp3.Response): Boolean {
+            fun same(mine: String?, its: String?) = mine == null || its == null || mine.removePrefix("W/") == its.removePrefix("W/")
+            val total = response.header("Content-Range")?.substringAfterLast('/')?.toLongOrNull()
+            return same(etag, response.header("ETag")) && same(date, response.header("Last-Modified")) && (size < 0 || total == null || total == size)
+        }
+
+        fun written() = "${etag.orEmpty()}\n${date.orEmpty()}\n$size"
+
+        companion object {
+            fun read(file: File): Version? = file.readText().split("\n").takeIf { it.size == 3 }
+                ?.let { (etag, date, size) -> Version(etag.ifEmpty { null }, date.ifEmpty { null }, size.toLong()) }?.takeIf { it.name != null }
+        }
+    }
 
     /** Times all of it is fetched again from a host that can't send the rest. */
     private const val MAX_STARTED_OVER = 3
