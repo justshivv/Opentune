@@ -868,7 +868,7 @@ class PlayerConnection(private val context: Context) {
         beforeShuffle = null
         shuffleKnown.clear()
         beforeSmart = before?.let { b ->
-            val from = controller.currentMediaItemIndex + 1
+            val from = shownIndex(controller) + 1
             val items = (from until controller.mediaItemCount).map(controller::getMediaItemAt)
             QueueShuffle.restore(items, ::restorable, b) { it.mediaId }
         }
@@ -878,7 +878,7 @@ class PlayerConnection(private val context: Context) {
     private fun restoreAfterSmart(controller: Player) {
         val order = beforeSmart ?: return
         beforeSmart = null
-        val from = controller.currentMediaItemIndex + 1
+        val from = shownIndex(controller) + 1
         val items = (from until controller.mediaItemCount).map(controller::getMediaItemAt)
         val restored = QueueShuffle.putBack(items, order, { it.toSong().smartShuffle }) { it.mediaId }
         if (restored != items) replaceAfter(controller, from, restored)
@@ -887,7 +887,7 @@ class PlayerConnection(private val context: Context) {
     /** Takes out the added songs not played yet; the list's own songs keep their order. */
     private fun smartShuffleOff(controller: Player) {
         endSmartShuffle()
-        val from = controller.currentMediaItemIndex + 1
+        val from = shownIndex(controller) + 1
         val upcoming = (from until controller.mediaItemCount).map { controller.getMediaItemAt(it).toSong() }
         SmartShuffle.toRemove(upcoming, SmartShuffle.kept()).forEach { controller.removeMediaItem(from + it) }
         controller.shuffleModeEnabled = false
@@ -1305,10 +1305,13 @@ internal object CarQueue {
             if (picked == null) mix(items.indices.toList()) else listOf(picked) + mix(items.indices - picked)
         }
         SingleSongPlayback.reset(null, null)
-        if (player.shuffleModeEnabled) player.shuffleModeEnabled = false
-        if (order == null) return queue
-        remember(items, items.filterIndexed { i, _ -> i != order[0] })
+        // A speaker's shuffle is its own (see the buttons): it only gets the songs in a new order.
+        if (player !is MusicAssistantPlayer) {
+            if (player.shuffleModeEnabled) player.shuffleModeEnabled = false
+            if (order != null) remember(items, items.filterIndexed { i, _ -> i != order[0] })
+        } else if (!shuffleAll) return queue
         // Each keeps its place in the list, which tells an album in its order from one shuffled (see albumRunsOn).
+        if (order == null) return MediaSession.MediaItemsWithStartPosition(items.mapIndexed { i, item -> item.atListPosition(i) }, queue.startIndex, queue.startPositionMs)
         return MediaSession.MediaItemsWithStartPosition(order.map { items[it].atListPosition(it) }, 0, queue.startPositionMs)
     }
 

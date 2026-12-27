@@ -1210,6 +1210,8 @@ class PlaybackService : MediaLibraryService() {
         val saved = QueueStore.load() ?: return
         val items = saved.songs.mapIndexed { i, ref ->
             ref.toSong().copy(queueTier = saved.tiers?.getOrNull(i) ?: QueueTier.CONTEXT, queueSource = saved.source).toMediaItem()
+                // Shuffled, no two songs of an album run on: their places say so (see albumRunsOn).
+                .let { if (saved.shuffle && saved.mixed) it.atListPosition(i * 2) else it }
         }
         // A saved queue with no songs in it has no index to start at.
         if (items.isEmpty()) return
@@ -2075,6 +2077,8 @@ class PlaybackService : MediaLibraryService() {
             })
         }
         if (songs.isNotEmpty()) {
+            // A new queue: a shuffle of the last one goes with it.
+            SingleSongPlayback.reset(null, null)
             player.setMediaItems(songs.map { it.toMediaItem() }, 0, 0L)
             player.prepare()
         }

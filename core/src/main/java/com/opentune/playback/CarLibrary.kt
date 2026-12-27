@@ -263,7 +263,10 @@ class CarLibrary(
             }
             parentId == DOWNLOADS -> downloadedItems()
             parentId.startsWith(DOWNLOAD_PAGE) -> downloadPage(parentId)
-            parentId.startsWith(SONG_PAGE) -> pageId(parentId, SONG_PAGE)?.let { (parent, page) -> longList(parent, wholeList(parent, browser), page) }.orEmpty()
+            parentId.startsWith(SONG_PAGE) -> pageId(parentId, SONG_PAGE)?.let { (parent, page) ->
+                // Shorter than when its page was listed (offline by now, say): the last page there is.
+                wholeList(parent, browser).let { longList(parent, it, minOf(page, (it.size - 1).coerceAtLeast(0) / MAX_SONGS)) }
+            }.orEmpty()
             isDownloadNode(parentId) -> downloadRows(parentId)
             parentId == DOWNLOAD_PLAYLISTS -> downloadedLists(BrowseType.PLAYLIST)
             parentId == DOWNLOAD_ALBUMS -> downloadedAlbums()
