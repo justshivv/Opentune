@@ -62,6 +62,8 @@ class StartupSelectionTest {
         assertEquals(original, slow.resolve(spec).uri)
         val kept = StartupSelection(song, original, { true }, findJioSaavn = { _, _ -> null }, tooSlow = { true }, keptWhole = { true }) { flac }
         assertEquals("all of it is on the phone", "flac", externalStreamKeyOf(kept.resolve(spec).uri))
+        val ahead = StartupSelection(song, original, { true }, losslessNow = { false }, findJioSaavn = { _, _ -> null }, keptWhole = { true }) { flac }
+        assertEquals("nor does one coming up", "flac", externalStreamKeyOf(ahead.resolve(spec).uri))
         // One picked by hand is what was asked for.
         val picked = StartupSelection(song, original, { true }, picked = { flac.copy(picked = true) }, findJioSaavn = { _, _ -> null }, tooSlow = { true }) { flac }
         assertEquals("flac", externalStreamKeyOf(picked.resolve(spec).uri))

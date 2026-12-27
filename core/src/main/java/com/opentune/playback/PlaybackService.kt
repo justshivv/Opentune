@@ -5109,9 +5109,16 @@ class PlaybackService : MediaLibraryService() {
         val kbps = rendition?.kbps ?: rendition?.sampleRate?.let { rate -> (rate / 1000.0 * (rendition.bits ?: 16) * 2 * 0.65).roundToInt() }
         LosslessHold.now.begin(kbps)
         Log.i(TAG, "The connection is too slow for lossless; songs play in normal quality until it's steady")
+        scope.launch {
+            // A blend under way keeps the queue as it is until it's over.
+            while (crossfade?.blending == true) delay(500)
+            if (ExternalStreams.slowHold()) aheadToNormalQuality()
+        }
+    }
+
+    /** The next songs, where they were readied on a FLAC, start in normal quality. */
+    private fun aheadToNormalQuality() {
         val player = mediaSession?.player as? ExoPlayer ?: return
-        // A blend under way keeps the queue as it is.
-        if (crossfade?.blending == true) return
         for (index in player.upcomingPlayOrder().drop(1).take(PREFETCH_LOSSLESS_AHEAD)) {
             val item = player.getMediaItemAt(index)
             val uri = item.localConfiguration?.uri?.let(::selectedUri) ?: continue

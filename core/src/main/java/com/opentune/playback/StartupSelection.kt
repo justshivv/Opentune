@@ -57,7 +57,7 @@ internal class StartupSelection(
             // A stream picked by hand in Search starts the song whatever the quality setting.
             val now = losslessNow()
             val ready = picked(song.videoId)?.takeIf { it.mimeType == null && (now || !it.lossless) }
-                ?: if (now && (maximum() || losslessWanted())) cached(song.videoId)?.takeIf { it.mimeType == null && it.lossless && (!tooSlow() || keptWhole(it)) } else null
+                ?: if (maximum() || losslessWanted()) cached(song.videoId)?.takeIf { it.mimeType == null && it.lossless && (now && !tooSlow() || keptWhole(it)) } else null
             // The song starts on YouTube only if JioSaavn has no match or is slower than the budget; the lookup itself
             // carries on (see ExternalStreams.findJioSaavn) and the upgrade switches to it when it answers.
             val rendition = ready ?: if (maximum() || saavnWanted()) try {
