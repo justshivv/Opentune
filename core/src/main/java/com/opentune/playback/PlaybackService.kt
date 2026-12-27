@@ -3391,7 +3391,7 @@ class PlaybackService : MediaLibraryService() {
      */
     private suspend fun readyAhead(song: com.opentune.data.model.Song, tiers: Set<SourceTier>) {
         val blocks = ArrayList<suspend () -> Unit>()
-        if (SourceTier.LOSSLESS in tiers && SourceRegistry.eligible(SourceTier.LOSSLESS).isNotEmpty()) blocks += {
+        if (SourceTier.LOSSLESS in tiers && !ExternalStreams.slowHold() && SourceRegistry.eligible(SourceTier.LOSSLESS).isNotEmpty()) blocks += {
             awaitForegroundLookup(song.videoId, { ExternalStreams.playingVideoId }, ExternalStreams::awaitingFirstLossless)
             val found = ExternalStreams.find(song, song.durationMillis(), beforePlayback = true, losslessOnly = true)
             if (found?.lossless == true) withContext(Dispatchers.Main) { startAheadOnLossless(song.videoId) }
@@ -3530,6 +3530,8 @@ class PlaybackService : MediaLibraryService() {
                 if (moved && score(best) <= playing) { pending.clear(); continue }
                 if (player.currentMediaItem?.mediaId != id) break
                 if (player.duration > 0 && player.duration - player.currentPosition < UPGRADE_MIN_REMAINING_MS) break
+                // The song stalled on one while this was looking for a better one.
+                if (best.lossless && !best.picked && ExternalStreams.slowHold()) break
                 if (swapToUpgrade(player, id, externalStreamUri(id, best.key), quiet = quiet)) {
                     moved = true
                     playing = score(best)
@@ -4954,6 +4956,8 @@ class PlaybackService : MediaLibraryService() {
             val item = player.getMediaItemAt(index)
             val uri = item.localConfiguration?.uri?.let(::selectedUri) ?: continue
             val ahead = externalStreamKeyOf(uri)?.let { ExternalStreams.get(item.mediaId, it) }?.takeIf { it.lossless && !it.picked } ?: continue
+            // All of it is on the phone: it plays whatever the connection does.
+            if (preloadCache?.cache?.let { cache -> cacheKeyOf(uri)?.let { AudioCache.holdsWhole(cache, it) } } == true) continue
             Log.d(TAG, "Song ahead ${item.mediaId} was readied on ${ahead.label}; it starts in normal quality instead")
             player.replaceMediaItem(index, item.buildUpon().setUri(fallbackUri(item.mediaId, uri)).setMimeType(null).build())
         }
@@ -4986,6 +4990,7 @@ class PlaybackService : MediaLibraryService() {
             upgradeJob?.cancel()
             upgradeAsked = false
             NerdStats.onUpgrade(null)
+            if (player.duration > 0 && player.duration - player.currentPosition < UPGRADE_MIN_REMAINING_MS) continue
             upgradeJob = scope.launch { swapToUpgrade(player, id, fallbackUri(id, uri), quiet = true) }
         }
     }

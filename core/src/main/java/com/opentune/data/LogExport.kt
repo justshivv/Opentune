@@ -48,6 +48,9 @@ object LogExport {
     /** Tags that say a lot, and little of what was heard. */
     private val CHATTY = listOf("OpenTune", "InnerTubeX", "Connect", "RelayPool", "Opening", "Home", "PoTokenGenerator", "PoTokenWebView", "PlaylistImport")
 
+    /** Of those, the ones whose warnings say why a song didn't play. */
+    private val RESOLVERS = listOf("OpenTune", "InnerTubeX")
+
     /** The newest [lines] whole, and what of those before them tells how songs played: a drive an hour ago, not only the last minutes. */
     internal fun split(lines: List<String>): Pair<String, String> {
         var chars = 0
@@ -55,7 +58,9 @@ object LogExport {
         // An error's own lines go with the one that names it.
         var chatty = false
         val earlier = lines.dropLast(recent.size).filter { line ->
-            if (!line.startsWith("    ")) chatty = CHATTY.any { tag -> " $tag: " in line.take(40) && " E $tag: " !in line.take(40) }
+            if (!line.startsWith("    ")) line.take(40).let { start ->
+                chatty = CHATTY.any { " $it: " in start && " E $it: " !in start } && RESOLVERS.none { " W $it: " in start }
+            }
             !chatty
         }
         return earlier.joinToString("\n").takeLast(EARLIER_CHARS) to recent.joinToString("\n")

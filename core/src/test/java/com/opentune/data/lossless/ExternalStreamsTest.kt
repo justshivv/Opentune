@@ -137,4 +137,20 @@ class ExternalStreamsTest {
         audio.setOutputDevices(listOf(org.robolectric.shadows.AudioDeviceInfoBuilder.newBuilder().setType(android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP).build()))
         assertTrue("Bluetooth headphones get FLAC too", ExternalStreams.allowed(true))
     }
+    @Test fun aSongAheadStartsInNormalQualityWhileTheConnectionIsTooSlowThoughItsFlacWasFound() = kotlinx.coroutines.runBlocking {
+        AppSettings.init(RuntimeEnvironment.getApplication())
+        AppSettings.updatePlayback { it.copy(wifiQuality = AudioQuality.MAX, mobileQuality = AudioQuality.MAX, losslessWifiOnly = false, losslessOffSpeaker = false, jioSaavnQuality = true) }
+        val now = android.os.SystemClock.elapsedRealtime()
+        val flac = ExternalStreams.Rendition("slow-flac", "https://example.com/flac", "FLAC", true, now)
+        val saavn = ExternalStreams.Rendition("slow-saavn", "https://example.com/320", "320", false, now,
+            provider = JioSaavnStreamSource.provider, kbps = 320)
+        val song = com.opentune.data.model.Song("slow-song", "Title", "Artist", null)
+        ExternalStreams.remember(song.videoId, saavn)
+        ExternalStreams.remember(song.videoId, flac)
+        assertEquals(flac, ExternalStreams.findJioSaavn(song, 200_000))
+        LosslessHold.now.begin(metered = false)
+        try {
+            assertEquals(saavn, ExternalStreams.findJioSaavn(song, 200_000))
+        } finally { LosslessHold.now.end() }
+    }
 }
