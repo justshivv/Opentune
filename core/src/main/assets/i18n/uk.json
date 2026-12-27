@@ -4886,5 +4886,10 @@
   "Up to date": "Оновлено",
   "Update available": "Доступне оновлення",
   "Update now": "Оновити зараз",
-  "The watch isn't on Wi-Fi. Connect it and try again.": "Годинник не підключено до Wi-Fi. Підключіть його й спробуйте ще раз."
+  "The watch isn't on Wi-Fi. Connect it and try again.": "Годинник не підключено до Wi-Fi. Підключіть його й спробуйте ще раз.",
+  "1 song appears more than once": "1 пісня повторюється",
+  "Remove 1 copy": "Вилучити 1 копію",
+  "Remove {0} copies": "Вилучити копії ({0})",
+  "Tap a copy to keep or remove it": "Торкніться копії, щоб залишити або вилучити її",
+  "{0} songs appear more than once": "Пісень, що повторюються: {0}"
 }

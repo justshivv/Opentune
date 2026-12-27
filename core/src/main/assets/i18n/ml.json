@@ -4886,5 +4886,10 @@
   "Up to date": "അപ്‌ടു‌ഡേറ്റ്",
   "Update available": "അപ്‌ഡേറ്റ് ലഭ്യമാണ്",
   "Update now": "ഇപ്പോൾ അപ്‌ഡേറ്റ് ചെയ്യുക",
-  "The watch isn't on Wi-Fi. Connect it and try again.": "വാച്ച് Wi-Fi-യിൽ ഇല്ല. കണക്റ്റ് ചെയ്ത് വീണ്ടും ശ്രമിക്കുക."
+  "The watch isn't on Wi-Fi. Connect it and try again.": "വാച്ച് Wi-Fi-യിൽ ഇല്ല. കണക്റ്റ് ചെയ്ത് വീണ്ടും ശ്രമിക്കുക.",
+  "1 song appears more than once": "1 പാട്ട് ഒന്നിലധികം തവണയുണ്ട്",
+  "Remove 1 copy": "1 പകർപ്പ് നീക്കം ചെയ്യുക",
+  "Remove {0} copies": "{0} പകർപ്പുകൾ നീക്കം ചെയ്യുക",
+  "Tap a copy to keep or remove it": "നിലനിർത്താനോ നീക്കം ചെയ്യാനോ പകർപ്പിൽ ടാപ്പ് ചെയ്യുക",
+  "{0} songs appear more than once": "{0} പാട്ടുകൾ ഒന്നിലധികം തവണയുണ്ട്"
 }

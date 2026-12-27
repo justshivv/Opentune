@@ -4886,5 +4886,10 @@
   "Up to date": "Ενημερωμένο",
   "Update available": "Διαθέσιμη ενημέρωση",
   "Update now": "Ενημέρωση τώρα",
-  "The watch isn't on Wi-Fi. Connect it and try again.": "Το ρολόι δεν είναι σε Wi-Fi. Συνδέστε το και δοκιμάστε ξανά."
+  "The watch isn't on Wi-Fi. Connect it and try again.": "Το ρολόι δεν είναι σε Wi-Fi. Συνδέστε το και δοκιμάστε ξανά.",
+  "1 song appears more than once": "1 τραγούδι εμφανίζεται πάνω από μία φορά",
+  "Remove 1 copy": "Αφαίρεση 1 αντιγράφου",
+  "Remove {0} copies": "Αφαίρεση {0} αντιγράφων",
+  "Tap a copy to keep or remove it": "Πάτησε ένα αντίγραφο για να το κρατήσεις ή να το αφαιρέσεις",
+  "{0} songs appear more than once": "{0} τραγούδια εμφανίζονται πάνω από μία φορά"
 }
