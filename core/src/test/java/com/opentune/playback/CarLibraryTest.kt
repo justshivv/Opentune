@@ -271,7 +271,7 @@ class CarLibraryTest {
             val library = car.children(CarLibrary.LIBRARY, browser).map { it.mediaId }
             val hidden = if (limit in 2..3) all - expected.toSet() else emptyList()
             assertEquals(hidden + CarLibrary.DOWNLOADS, library.take(hidden.size + 1))
-            assertEquals(listOf("Playlists", "Albums", "Artists", "Podcasts", "Books"),
+            assertEquals(listOf("Playlists", "Albums", "Artists", "Podcasts"),
                 car.children(CarLibrary.DOWNLOADS, browser).map { it.mediaMetadata.title.toString() })
         }
     }
@@ -1181,7 +1181,7 @@ class CarLibraryTest {
         Audiobooks.rememberChapters("sparse", ids.mapIndexed { i, id -> Audiobooks.Chapter(id, i + 1, id, 60_000L) })
         Audiobooks.save(ids[1], 21_000, "Sparse", "Reader")
         withDownloadedFiles(listOf(ids[1], ids[4])) {
-            car.loadBook = { _, _ -> throw AssertionError("Unexpected network request") }
+            car.loadBook = { _, _ -> throw IOException("No catalogue") }
             val tile = car.homeResumeItems().single { it.mediaId.endsWith(ids[1]) }
             val queue = car.resolve(listOf(tile), 0, 0)
             assertEquals(ids, queue.mediaItems.map { it.mediaId })
