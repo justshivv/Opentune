@@ -528,6 +528,7 @@ class PlaybackService : MediaLibraryService() {
                 }
                 if (!isYouTubeId(id) || Podcasts.isEpisode(id) || externalStreamKeyOf(uri) != null ||
                     uri.getQueryParameter("fallback") == "youtube") return sources.createMediaSource(mediaItem)
+                if (!isVideoOnlyUri(uri)) mediaItem.offlineCopy()?.let { return sources.createMediaSource(it) }
                 val token = java.util.UUID.randomUUID().toString()
                 val tagged = uri.buildUpon().appendQueryParameter("startup", token).build()
                 // Lossless for the song playing now, and for the next two readied ahead with Preload
@@ -2172,6 +2173,7 @@ class PlaybackService : MediaLibraryService() {
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            mediaItem?.let { Downloads.rememberCopy(it.toSong()) }
             if (mediaItem == null) skippedOnSpeaker.clear() else skippedOnSpeaker.remove(mediaItem)
             // A new song's wait is its own, also when it follows one still loading.
             SongFirst.waiting(false)
@@ -2723,11 +2725,11 @@ class PlaybackService : MediaLibraryService() {
         return when (playing) {
             is PlayingRendition.Downloaded -> Downloads.downloadedLoudness(id)
                 ?.takeIf { it.path == playing.path && it.measuredDb == null }
-                ?.let { scope.launch { settle(this, Downloads.measureLoudness(id)) } }
+                ?.let { scope.launch { settle(this, Downloads.measureLoudness(Downloads.playbackEntry(id)?.song?.videoId ?: id)) } }
             // A stream of a downloaded file goes by that file's figure: it's measured now if it has none.
             is PlayingRendition.External -> Downloads.downloadedLoudness(id)
                 ?.takeIf { it.measuredDb == null && !it.fromYouTube && sameRecording(playing, it) }
-                ?.let { scope.launch { settle(this, Downloads.measureLoudness(id)) } }
+                ?.let { scope.launch { settle(this, Downloads.measureLoudness(Downloads.playbackEntry(id)?.song?.videoId ?: id)) } }
             is PlayingRendition.Local -> if (com.opentune.data.local.LocalLoudness.checked(playing.uri.toUri())) null
             else scope.launch {
                 settle(this, com.opentune.data.local.LocalLoudness.prepare(applicationContext, playing.uri.toUri()))
@@ -4065,7 +4067,7 @@ class PlaybackService : MediaLibraryService() {
         // Stats describe the playing source; codec/quality come from the decoder.
         ExternalStreams.playing(item?.mediaId, key)
         NerdStats.onExternalSource(rendition?.provider)
-        val downloaded = item?.let { com.opentune.data.download.Downloads.entryNow(it.mediaId) }
+        val downloaded = item?.let { Downloads.playbackEntry(it.mediaId) }
             ?.takeIf { uri?.scheme == "file" && it.path == uri.path }
         val provider = when {
             item == null -> "No track selected"
@@ -5072,7 +5074,7 @@ class PlaybackService : MediaLibraryService() {
         val uri = item.localConfiguration?.uri ?: return
         // A music video is asked for by hand, and its file has no picture.
         if (videoIdOf(uri) == null || isVideoUri(uri) || isVideoOnlyUri(uri)) return
-        if (com.opentune.data.download.Downloads.entryNow(item.mediaId)?.state != com.opentune.data.download.DownloadState.DONE) return
+        if (Downloads.playbackEntry(item.mediaId)?.state != com.opentune.data.download.DownloadState.DONE) return
         val again = savedCopyAt != 0L && SystemClock.elapsedRealtime() - savedCopyAt < SAVED_COPY_AGAIN_MS
         savedCopyJob = scope.launch {
             delay(if (again) SAVED_COPY_SOON_MS else SAVED_COPY_MS)
@@ -5193,23 +5195,27 @@ class PlaybackService : MediaLibraryService() {
         val mediaId = item.mediaId
         val uri = item.localConfiguration?.uri?.let(::selectedUri)
         if (uri?.scheme == "file" && error.errorCode == PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND &&
-            com.opentune.data.isYouTubeId(mediaId) && com.opentune.data.download.Downloads.entryNow(mediaId) == null) {
-            // The user removed an offline copy after it was queued. Stream it
-            // without recreating the download they deliberately removed.
+            com.opentune.data.isYouTubeId(mediaId) && Downloads.playbackEntry(mediaId)?.path != uri.path) {
+            // A removed file may have been replaced under another ID while it was queued.
+            val replacement = Downloads.fileFor(mediaId)?.let { android.net.Uri.fromFile(it) }
+                ?: streamUri(mediaId, upgraded = false)
             val index = player.currentMediaItemIndex
             val position = player.currentPosition
-            player.replaceMediaItem(index, item.buildUpon().setUri(streamUri(mediaId, upgraded = false)).setMimeType(null).build())
+            player.replaceMediaItem(index, item.buildUpon().setUri(replacement).setMimeType(null).build())
             player.seekTo(index, position)
             player.prepare()
             return
         }
         if (uri?.scheme == "file" &&
             error.errorCode in setOf(PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED, PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED) &&
-            com.opentune.data.download.Downloads.entryNow(mediaId)?.path == uri.path) {
+            Downloads.playbackEntry(mediaId)?.path == uri.path) {
             // Old versions could mark a bad ranged response as complete. Repair it
-            // and let playback use the network instead of retrying the same file.
-            com.opentune.data.download.Downloads.markBroken(mediaId)
-            com.opentune.data.download.Downloads.enqueue(this, item.toSong())
+            // and let playback use the network instead of retrying the same file. Under whichever
+            // of its IDs it was played: left as it was, the next try offline would find it again.
+            Downloads.playbackEntry(mediaId)?.song?.let { owner ->
+                Downloads.markBroken(owner.videoId)
+                Downloads.enqueue(this, owner.toSong())
+            }
             val index = player.currentMediaItemIndex
             val position = player.currentPosition
             player.replaceMediaItem(index, item.buildUpon().setUri(streamUri(mediaId, upgraded = false)).setMimeType(null).build())

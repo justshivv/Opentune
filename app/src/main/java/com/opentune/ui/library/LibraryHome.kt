@@ -229,8 +229,7 @@ private val ARTIST_TILE_WIDTH = 104.dp
 private fun rememberPlaylistRows(nav: LibraryNav): List<LibraryPlaylistRow> {
     val records by History.records.collectAsState()
     val playlists by LibraryStore.playlists.collectAsState()
-    // Without progress ticks: each one had every song of every playlist counted again.
-    val downloadEntries by remember { Downloads.settled }.collectAsState(remember { Downloads.entries.value })
+    val downloadedCounts by remember(playlists) { Downloads.playlistCounts(playlists) }.collectAsState(Downloads.lastPlaylistCounts)
     val hearted by LibraryStore.savedLists.collectAsState()
     val signedIn by AccountStore.signedIn.collectAsState()
     val pinned = AppSettings.ui.collectAsState().value.pinnedPlaylists
@@ -246,15 +245,15 @@ private fun rememberPlaylistRows(nav: LibraryNav): List<LibraryPlaylistRow> {
     // Kept until what they're made from changes: made afresh on every recomposition of Library
     // (a swipe between its faces, a refresh), each row a new one, so everything sorted or
     // filtered from them below was worked out again each time too.
-    return remember(playlists, downloadEntries, hearted, ytPlaylists, pinned, playCounts, spotifyConnected, nav) {
-        playlistRows(nav, playlists, downloadEntries, hearted, ytPlaylists, pinned, playCounts, spotifyConnected)
+    return remember(playlists, downloadedCounts, hearted, ytPlaylists, pinned, playCounts, spotifyConnected, nav) {
+        playlistRows(nav, playlists, downloadedCounts, hearted, ytPlaylists, pinned, playCounts, spotifyConnected)
     }
 }
 
 private fun playlistRows(
     nav: LibraryNav,
     playlists: List<com.opentune.data.library.LocalPlaylist>,
-    downloadEntries: Map<String, com.opentune.data.download.DownloadEntry>,
+    downloadedCounts: Map<String, Int>,
     hearted: List<com.opentune.data.library.SavedList>,
     ytPlaylists: List<ShelfItem>,
     pinned: List<String>,
@@ -268,7 +267,7 @@ private fun playlistRows(
             p.spotifyId == null && p.synced -> "YouTube Music"
             else -> "On this phone"
         }
-        val saved = p.songs.count { downloadEntries[it.videoId]?.state == DownloadState.DONE }
+        val saved = downloadedCounts[p.id] ?: 0
         rows += LibraryPlaylistRow(p.id, p.name,
             (if (p.songs.size == 1) "1 song" else com.opentune.i18n.Tr.f("{0} songs", p.songs.size)) + if (saved > 0) com.opentune.i18n.Tr.f(" · {0} downloaded", saved) else "",
             p.coverUrl, p, pin = p.id, source = source,
@@ -1390,8 +1389,8 @@ fun DownloadsScreen(contentPadding: PaddingValues, actions: SongActions, onBack:
     // of whose songs were downloaded one by one; with how many are on the phone.
     val lists = remember(downloadedLists, entries) {
         downloadedLists.mapNotNull { l ->
-            val have = l.songIds.count { entries[it]?.state == DownloadState.DONE }
-            val kept = l.songIds.count { it in entries }
+            val have = l.songIds.count { l.entryOf(it, entries)?.state == DownloadState.DONE }
+            val kept = l.songIds.count { l.entryOf(it, entries) != null }
             if (com.opentune.data.download.DownloadedLists.shows(l, if (l.whole) kept else have)) l to have else null
         }
     }

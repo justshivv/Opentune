@@ -128,13 +128,29 @@ fun DownloadedListScreen(
     val known by produceState(emptyMap<String, Song>(), id, missingIds) {
         value = if (missingIds.isEmpty()) emptyMap() else withContext(Dispatchers.IO) { knownSongs(id, missingIds.toSet()) }
     }
+    // Older lists can still name the other YouTube ID. Resolve from cached metadata offline.
+    val missing = remember(known) { known.values.toList() }
+    val matched by remember(missing) { Downloads.selections(missing) }
+        .collectAsState(remember(missing) { Downloads.currentSelection(missing) })
+    val resolved = remember(entries, matched, saved) {
+        val owners = saved?.copies.orEmpty() + matched.owners
+        if (owners.isEmpty()) entries else entries + owners.mapNotNull { (id, owner) ->
+            // The song's own download, unless it isn't finished and the other is.
+            val copy = entries[owner]
+            if (copy == null || (id in entries && (entries[id]?.state == DownloadState.DONE || copy.state != DownloadState.DONE))) null else id to copy
+        }
+    }
     val hideExplicit = AppSettings.library.collectAsState().value.hideExplicit
     // Every song of it, which removing and cancelling go by; [rows] are those not hidden.
-    val everyRow = remember(saved, entries, known) {
-        saved?.songIds.orEmpty().mapNotNull { vid -> entries[vid]?.let { DownloadedRow(it.song.toSong(), it) } ?: known[vid]?.let { DownloadedRow(it, null) } }
+    val everyRow = remember(saved, resolved, known) {
+        saved?.songIds.orEmpty().mapNotNull { vid ->
+            val entry = resolved[vid]
+            // Under the list's own ID: two songs of it may share one download.
+            (known[vid] ?: entry?.song?.toSong()?.copy(videoId = vid))?.let { DownloadedRow(it, entry) }
+        }
     }
     val rows = remember(everyRow, hideExplicit) { everyRow.filterNot { hideExplicit && it.song.isExplicit == true } }
-    val counts = remember(saved, entries) { DownloadCounts.of(saved?.songIds.orEmpty(), entries) }
+    val counts = remember(saved, resolved) { DownloadCounts.of(saved?.songIds.orEmpty(), resolved) }
     val ready = remember(rows) { rows.filter { it.done }.map { it.song } }
 
     val search = remember(id) { PlaylistSearch() }
@@ -166,7 +182,7 @@ fun DownloadedListScreen(
     // The cover the page is coloured from and shows. Covers are kept on the phone as pages are
     // looked at (LibraryArtwork); with no connection and no kept copy of the list's own, the
     // downloaded songs' covers stand in, read from their files.
-    val artKey = remember(rows) { rows.filter { it.done }.map { it.song.videoId } }
+    val artKey = remember(rows) { rows.filter { it.done }.mapNotNull { it.entry?.song?.videoId } }
     val localArt = remember(artKey) { artKey.mapNotNull { id -> Downloads.artFor(id)?.toURI()?.toString() }.distinct().take(4) }
     val cover = remember(saved?.thumbnailUrl, localArt) { pageCover(saved?.thumbnailUrl, localArt) }
     LaunchedEffect(saved?.id) {
@@ -178,11 +194,11 @@ fun DownloadedListScreen(
     val downloadMissing: () -> Unit = {
         var asked = 0
         val missing = rows.filter { it.entry == null }.map { it.song }
-        val failed = rows.filter { it.entry?.state == DownloadState.FAILED }.map { it.song.videoId }
+        val failed = rows.mapNotNull { it.entry }.filter { it.state == DownloadState.FAILED }.map { it.song.videoId }.distinct()
         if (missing.isNotEmpty()) { Downloads.enqueueAll(context, missing); asked += missing.size }
         failed.forEach { Downloads.retry(context, it); asked++ }
         // Not even named on the phone any more: read from the list's page, when there's a connection.
-        val unknown = saved?.songIds.orEmpty().filter { it !in entries && it !in known }
+        val unknown = saved?.songIds.orEmpty().filter { it !in resolved && it !in known }
         if (unknown.isNotEmpty() && source == DownloadSource.ONLINE && AppSettings.isOnline()) {
             asked += unknown.size
             scope.launch {
@@ -198,7 +214,7 @@ fun DownloadedListScreen(
         title = { Text("Remove this download?") },
         text = { Text(com.opentune.i18n.Tr.f("Deletes the downloaded songs of {0} from this phone and takes it out of your library's downloads.", saved.title)) },
         confirmButton = { SheetButton("Remove", tone = SheetTone.Danger, onClick = {
-            Downloads.removeAll(context, everyRow.mapNotNull { r -> r.entry?.let { r.song } })
+            Downloads.removeIds(context, everyRow.mapNotNull { it.entry?.song?.videoId }.toSet() + saved.songIds)
             DownloadedLists.remove(saved.id)
             confirmRemove = false
             onBack()
@@ -222,7 +238,7 @@ fun DownloadedListScreen(
             source = source,
             actions = actions,
             onDownloadMissing = downloadMissing,
-            onCancel = { Downloads.cancelAll(context, everyRow.map { it.song }) },
+            onCancel = { Downloads.removeIds(context, everyRow.mapNotNull { it.entry?.song?.videoId }.toSet() + saved.songIds, onlyActive = true) },
             onOpenSource = {
                 when (source) {
                     DownloadSource.ONLINE -> onOpenOnline(id)
@@ -268,7 +284,7 @@ fun DownloadedListScreen(
                     onAddToQueue = { picked -> picked.forEach(actions.addToQueue) },
                     modifier = Modifier.align(Alignment.TopCenter),
                     onRemove = { ids ->
-                        ids.forEach { Downloads.remove(context, it) }
+                        Downloads.removeIds(context, ids.mapNotNull { resolved[it]?.song?.videoId }.toSet() + ids)
                         com.opentune.data.Pills.done(
                             if (ids.size == 1) com.opentune.i18n.Tr.t("Removed 1 download") else com.opentune.i18n.Tr.f("Removed {0} downloads", ids.size),
                             context,
@@ -337,7 +353,7 @@ fun DownloadedListScreen(
                                 when {
                                     r.done -> actions.playAll(playable, playable.indexOfFirst { it.videoId == song.videoId }.coerceAtLeast(0), false, saved.title)
                                     r.entry == null -> Downloads.enqueue(context, song)
-                                    r.entry.state == DownloadState.FAILED -> Downloads.retry(context, song.videoId)
+                                    r.entry.state == DownloadState.FAILED -> Downloads.retry(context, r.entry.song.videoId)
                                     else -> Unit
                                 }
                             },
@@ -354,7 +370,7 @@ fun DownloadedListScreen(
                                     r.entry == null -> IconButton(onClick = { Downloads.enqueue(context, song) }) {
                                         Icon(ImageVector.vectorResource(AppIcons.Download), "Download")
                                     }
-                                    r.entry.state == DownloadState.FAILED -> IconButton(onClick = { Downloads.retry(context, song.videoId) }) {
+                                    r.entry.state == DownloadState.FAILED -> IconButton(onClick = { Downloads.retry(context, r.entry.song.videoId) }) {
                                         Icon(ImageVector.vectorResource(AppIcons.Refresh), "Retry download", tint = MaterialTheme.colorScheme.error)
                                     }
                                     else -> Unit
