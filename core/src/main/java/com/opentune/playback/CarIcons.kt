@@ -21,6 +21,5 @@ internal object CarIcons {
     val QueueMusic = R.drawable.car_queue_music
     val Radio = R.drawable.car_radio
     val Shuffle = R.drawable.car_shuffle
-    val SortByAlpha = R.drawable.car_sort_by_alpha
     val Storage = R.drawable.car_storage
 }
