@@ -36,7 +36,8 @@ object LogExport {
         clean(text)
     }
 
-    private fun clean(text: String) = STREAM_QUERY.replace(text, "googlevideo.com/…").replace(SERVER_SECRET, "$1…")
+    /** [text] without what would let anyone else in: signed stream addresses and a music server's sign-in. */
+    internal fun clean(text: String) = STREAM_QUERY.replace(text, "googlevideo.com/…").replace(SERVER_SECRET, "$1…")
 
     private val STREAM_QUERY = Regex("""googlevideo\.com/\S*""")
     /** A music server URL's token, salt and password, which let anyone sign in to it. */

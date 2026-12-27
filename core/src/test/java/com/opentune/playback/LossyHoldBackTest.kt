@@ -163,8 +163,10 @@ class LossyHoldBackTest {
         assertTrue(control.shouldContinueLoading(at(-150, 155, loading = 1)))
         assertFalse(control.shouldContinueLoading(at(-150, 160, loading = 1)))
         // 20 s of a left: b too, up to two minutes in all.
-        assertTrue(control.shouldContinueLoading(at(-20, 80, loading = 1)))
-        assertFalse(control.shouldContinueLoading(at(-20, 120, loading = 1)))
+        assertTrue("on from its first seconds", control.shouldContinueLoading(at(-20, 30, loading = 1)))
+        assertTrue(control.shouldContinueLoading(at(-20, 79, loading = 1)))
+        assertFalse("a minute of it at most: it may be skipped", control.shouldContinueLoading(at(-20, 80, loading = 1)))
+        assertFalse(control.shouldContinueLoading(at(-70, 120, loading = 1)))
         assertTrue(control.shouldContinuePreloading(PlayerId.UNSET, streamed, androidx.media3.exoplayer.source.MediaSource.MediaPeriodId(1), 5_000_000L))
         assertFalse(control.shouldContinuePreloading(PlayerId.UNSET, streamed, androidx.media3.exoplayer.source.MediaSource.MediaPeriodId(1), 10_000_000L))
     }

@@ -360,7 +360,9 @@ class PlaybackService : MediaLibraryService() {
         val stashed = videoAudioStash?.takeIf { it.first == id }?.second
         val token = stashed?.let(::startupToken)
         val selected = if (token != null) startupSelections[token]?.selected else stashed
-        return videoAudioUri(id, stashed, selected, ExternalStreams.cached(id)?.takeUnless { it.lossless && !it.picked && ExternalStreams.slowHold() })
+        return videoAudioUri(id, stashed, selected, ExternalStreams.cached(id)?.let {
+            if (it.lossless && !it.picked && ExternalStreams.slowHold()) ExternalStreams.saavnFor(id) else it
+        })
     }
 
     /**
@@ -3221,7 +3223,7 @@ class PlaybackService : MediaLibraryService() {
                 if (player.duration > 0 && left < UPGRADE_MIN_REMAINING_MS) { tell("Too close to the end of the song to switch"); return@launch }
                 val candidates = ExternalStreams.alternatives(id).ifEmpty { listOf(lossless) }
                 val ok = swapToBestAnswering(player, id, candidates, existing, quiet = quiet || (retries > 0 && !asked))
-                if (!ok && player.currentMediaItem?.mediaId == id) {
+                if (!ok && player.currentMediaItem?.mediaId == id && !ExternalStreams.slowHold()) {
                     ExternalStreams.swapFailed(id, swapNotes.map { (provider, why) -> "$provider: $why" })
                     updateExternalStats()
                 }
@@ -3339,7 +3341,7 @@ class PlaybackService : MediaLibraryService() {
                 upgradeAsked = false
                 val job = scope.launch {
                     val switched = swapToBestAnswering(player, id, better, playing, quiet = true)
-                    if (!switched && player.currentMediaItem?.mediaId == id) {
+                    if (!switched && player.currentMediaItem?.mediaId == id && !ExternalStreams.slowHold()) {
                         ExternalStreams.swapFailed(id, swapNotes.map { (provider, why) -> "$provider: $why" })
                     }
                     updateExternalStats()
@@ -3401,7 +3403,8 @@ class PlaybackService : MediaLibraryService() {
         val songs = upcoming.map { it.toSong() }
         val wanted = aheadPlanned(
             songs, preload,
-            allowed = SourceRegistry.eligible().mapTo(HashSet()) { it.tier },
+            // While the connection is too slow for lossless none is looked for, and it is again once that's over.
+            allowed = SourceRegistry.eligible().mapTo(HashSet()) { it.tier }.apply { if (ExternalStreams.slowHold()) remove(SourceTier.LOSSLESS) },
             at = plan.sources,
         ) { song ->
             val uri = upcoming.firstOrNull { it.mediaId == song.videoId }?.localConfiguration?.uri
@@ -3541,7 +3544,7 @@ class PlaybackService : MediaLibraryService() {
      */
     private suspend fun readyAhead(song: com.opentune.data.model.Song, tiers: Set<SourceTier>) {
         val blocks = ArrayList<suspend () -> Unit>()
-        if (SourceTier.LOSSLESS in tiers && !ExternalStreams.slowHold() && SourceRegistry.eligible(SourceTier.LOSSLESS).isNotEmpty()) blocks += {
+        if (SourceTier.LOSSLESS in tiers && SourceRegistry.eligible(SourceTier.LOSSLESS).isNotEmpty()) blocks += {
             awaitForegroundLookup(song.videoId, { ExternalStreams.playingVideoId }, ExternalStreams::awaitingFirstLossless)
             val found = ExternalStreams.find(song, song.durationMillis(), beforePlayback = true, losslessOnly = true)
             if (found?.lossless == true) withContext(Dispatchers.Main) { startAheadOnLossless(song.videoId) }
@@ -5109,7 +5112,9 @@ class PlaybackService : MediaLibraryService() {
             // All of it is on the phone: it plays whatever the connection does.
             if (preloadCache?.cache?.let { cache -> cacheKeyOf(uri)?.let { AudioCache.holdsWhole(cache, it) } } == true) continue
             Log.d(TAG, "Song ahead ${item.mediaId} was readied on ${ahead.label}; it starts in normal quality instead")
-            player.replaceMediaItem(index, item.buildUpon().setUri(fallbackUri(item.mediaId, uri)).setMimeType(null).build())
+            // Opened afresh where JioSaavn's isn't known yet, so it's still asked for.
+            val address = ExternalStreams.saavnFor(item.mediaId)?.let { externalStreamUri(item.mediaId, it.key) } ?: trackUri(item.mediaId)
+            player.replaceMediaItem(index, item.buildUpon().setUri(address).setMimeType(null).build())
         }
     }
 
@@ -5123,6 +5128,8 @@ class PlaybackService : MediaLibraryService() {
         while (true) {
             delay(1_000)
             val player = mediaSession?.player as? ExoPlayer ?: continue
+            // On Wi-Fi it's more likely that file's server: another's is tried once it stops (see [watchStall]).
+            if (!ExternalStreams.onMobileData()) continue
             if (!player.isPlaying || PlaybackRequests.switchingStream || swapRamping || crossfade?.blending == true) continue
             val item = player.currentMediaItem ?: continue
             val id = item.mediaId

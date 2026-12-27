@@ -15,7 +15,7 @@ internal class LosslessHold(private val clock: () -> Long) {
     /** [kbps] is what the file it couldn't keep up with takes, where known. */
     @Synchronized fun begin(metered: Boolean, kbps: Int? = null) {
         held = true
-        needKbps = maxOf(FAST_KBPS, (kbps ?: 0) * 3L / 2)
+        needKbps = ((kbps ?: 0) * 3L / 2).coerceIn(FAST_KBPS, FASTEST_KBPS)
         onMetered = metered
         fastSince = null
     }
@@ -39,6 +39,8 @@ internal class LosslessHold(private val clock: () -> Long) {
     companion object {
         /** About twice what a CD-quality FLAC needs. */
         const val FAST_KBPS = 2_000L
+        /** As much as is ever asked for: one hi-res file mustn't keep CD quality away from a connection that's fine for it. */
+        const val FASTEST_KBPS = 4_000L
         private const val ENOUGH_BYTES = 256 * 1024L
         private const val ENOUGH_MS = 2_000L
         const val STEADY_MS = 3 * 60_000L

@@ -32,12 +32,12 @@ object AppLog {
         lines.addLast(line)
         while (lines.size > MAX_LINES) lines.removeFirst()
         val to = dir ?: return
-        writer.execute { unwritten = runCatching { write(to, line) }.isFailure }
+        writer.execute { if (runCatching { write(to, LogExport.clean(line)) }.isFailure) unwritten = true }
     }
 
     private const val MAX_FILE = 1_000_000L
     @Volatile private var dir: File? = null
-    /** The newest line didn't reach the file (a full phone, say). */
+    /** Some lines didn't reach the file (a full phone, say). */
     @Volatile private var unwritten = false
     private val writer = java.util.concurrent.Executors.newSingleThreadExecutor { Thread(it, "AppLog").apply { isDaemon = true } }
 
@@ -56,7 +56,9 @@ object AppLog {
         val kept = runCatching { writer.submit(java.util.concurrent.Callable {
             listOf("app-log-before.txt", "app-log.txt").map { File(from, it) }.filter { it.exists() }.flatMap { it.readLines() }
         }).get() }.getOrNull()
-        return if (kept == null || unwritten) kept.orEmpty() + snapshot() else kept
+        if (kept != null && !unwritten) return kept
+        val there = kept.orEmpty().toHashSet()
+        return kept.orEmpty() + snapshot().flatMap { LogExport.clean(it).lines() }.filterNot { it in there }
     }
 
     @Synchronized

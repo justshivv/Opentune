@@ -125,7 +125,8 @@ internal class LossyHoldBack(
                 (isFlac && !whole() && if (later) over(own, flacStartUs, rest) else over(ahead, flacAheadUs, rest)) ||
                 (item != null && streamed(item) && saving() && when {
                     !p.playWhenReady -> over(ahead, if (isFlac) SAVING_FLAC_PAUSED_US else SAVING_PAUSED_US, rest)
-                    later -> !(isFlac && whole()) && over(own, SAVING_NEXT_US, rest) && over(ahead, SAVING_AHEAD_US, rest)
+                    later -> !(isFlac && whole()) && over(own, SAVING_NEXT_US, rest) &&
+                        (over(ahead, SAVING_AHEAD_US, rest) || over(own, SAVING_START_US, rest))
                     // Just started, it may well be skipped: what's fetched past that is thrown away.
                     p.playbackPositionUs < SAVING_SETTLED_US -> over(ahead, SAVING_START_US, rest)
                     else -> over(ahead, SAVING_AHEAD_US, rest)

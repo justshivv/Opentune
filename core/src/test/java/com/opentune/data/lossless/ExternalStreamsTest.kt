@@ -140,7 +140,7 @@ class ExternalStreamsTest {
     @Test fun aSongAheadStartsInNormalQualityWhileTheConnectionIsTooSlowThoughItsFlacWasFound() = kotlinx.coroutines.runBlocking {
         AppSettings.init(RuntimeEnvironment.getApplication())
         AppSettings.updatePlayback { it.copy(wifiQuality = AudioQuality.MAX, mobileQuality = AudioQuality.MAX, losslessWifiOnly = false, losslessOffSpeaker = false, jioSaavnQuality = true) }
-        val now = android.os.SystemClock.elapsedRealtime()
+        val now = System.nanoTime() / 1_000_000
         val flac = ExternalStreams.Rendition("slow-flac", "https://example.com/flac", "FLAC", true, now)
         val saavn = ExternalStreams.Rendition("slow-saavn", "https://example.com/320", "320", false, now,
             provider = JioSaavnStreamSource.provider, kbps = 320)

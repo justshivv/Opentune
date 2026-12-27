@@ -21,9 +21,10 @@ class AppLogTest {
         val folder = java.nio.file.Files.createTempDirectory("log").toFile()
         java.io.File(folder, "app-log.txt").writeText("12-27 14:42:00.000 W PlaybackService: Better stream stalled\n")
         AppLog.keepIn(folder)
-        AppLog.add('I', "Test", "opened again")
+        AppLog.add('I', "Test", "opened again https://music.example/rest/stream?u=me&t=secret-token&s=salt")
         val all = AppLog.all()
         assertEquals(2, all.size)
+        assertTrue("no sign-in on the phone's storage", "secret-token" !in java.io.File(folder, "app-log.txt").readText())
         assertTrue(all.first().endsWith("Better stream stalled"))
         val noise = (1..2_000).map { "12-27 15:00:00.000 D OpenTune: TIMING something or other $it" }
         val failed = listOf("12-27 14:50:00.000 W OpenTune: failed", "    java.io.IOException: no route",
