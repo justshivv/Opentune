@@ -11,13 +11,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -768,7 +766,7 @@ object StreamResolver {
         refusalsByClient.clear()
         preferred = null
         upgrades.clear()
-        late?.cancel()
+        late.newSession()
         InnerTubeXResolver.onSessionChanged()
     }
 
@@ -851,29 +849,10 @@ object StreamResolver {
     private var switchedAt = 0L
 
     /** InnerTubeX still at work on a song the other engine has served by now. */
-    private var late: Job? = null
-
-    /** Whether InnerTubeX last answered, but late. */
-    private var wasLate = false
-
-    /**
-     * Leaves InnerTubeX's [work] to finish, so a slow phone gets its set-up done once rather
-     * than stopped and started again each time. One at a time: they'd slow each other down, and
-     * the song now starting. Ending with nothing costs it the lead, as does being late twice running.
-     */
-    @Synchronized
-    private fun letFinish(work: Deferred<Result<Stream?>>) {
-        if (late?.isActive == true) return work.cancel()
-        late = resolverScope.launch {
-            val answered = try { work.await().getOrNull() != null } finally { work.cancel() }
-            if (!answered || wasLate) lead(Engine.OWN)
-            wasLate = answered && !wasLate
-        }
-    }
+    private val late = LateAttempt { lead(Engine.OWN) }
 
     private fun onEngineWorked(e: Engine, videoId: String) {
-        // In time again: how an older song's attempt ends says nothing any more.
-        if (e == Engine.INNERTUBEX) { late?.cancel(); wasLate = false }
+        if (e == Engine.INNERTUBEX) late.inTime() else late.gaveUp()
         lead(e)
         served(e, videoId)
     }
@@ -947,16 +926,17 @@ object StreamResolver {
             val firstEngine = engine
             val secondEngine = if (firstEngine == Engine.INNERTUBEX) Engine.OWN else Engine.INNERTUBEX
             fun ask(e: Engine) = if (e == Engine.INNERTUBEX) itx else own
+            val session = late.session
             EngineRace.run(
                 resolverScope, TrackLog.about(videoId), ENGINE_HEDGE_MS, ask(firstEngine), ask(secondEngine),
                 started = { TrackLog.d(TAG, "${firstEngine.label} has no stream for $videoId after ${ENGINE_HEDGE_MS}ms; asking ${secondEngine.label} beside it") },
             )?.let { won ->
-                val late = won.late
-                if (late != null && firstEngine == Engine.INNERTUBEX) {
+                val slow = won.late
+                if (slow != null && firstEngine == Engine.INNERTUBEX) {
                     served(secondEngine, videoId)
-                    letFinish(late)
+                    late.letFinish(slow, session)
                 } else {
-                    late?.cancel()
+                    slow?.cancel()
                     onEngineWorked(if (won.first) firstEngine else secondEngine, videoId)
                 }
                 won.value
