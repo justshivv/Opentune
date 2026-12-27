@@ -1,6 +1,7 @@
 package com.opentune.ui.settings
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -35,6 +36,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.HorizontalAlignmentLine
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.semantics.Role
@@ -42,6 +44,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.opentune.data.settings.AUTOMIX_LENGTHS
@@ -144,7 +147,6 @@ internal fun TransitionContent() {
                     title = "Crossfade",
                     selected = selected,
                     opened = opened,
-                    reduced = still,
                     onSelect = { select(BlendMode.CROSSFADE) },
                     picture = {
                         TransitionPreview(
@@ -179,7 +181,6 @@ internal fun TransitionContent() {
                     title = "Automix",
                     selected = selected,
                     opened = opened,
-                    reduced = still,
                     beta = true,
                     onSelect = { select(BlendMode.AUTOMIX) },
                     picture = {
@@ -373,6 +374,10 @@ private val MIN_STAGE_HEIGHT = 48.dp
  * above; with neither picked both wait side by side. Cards
  * travel on springs as one piece — the opening card passes over
  * the closing one — and stand still under Reduce animation.
+ *
+ * What stands under the cards goes straight to its new place:
+ * the grid's height takes in what one card gives up as the other
+ * grows, where the lower edge of the two would dip and come back.
  */
 @Composable
 private fun BlendModeGrid(
@@ -381,7 +386,9 @@ private fun BlendModeGrid(
     card: @Composable (mode: BlendMode, opened: State<Float>) -> Unit,
 ) {
     val modes = listOf(BlendMode.CROSSFADE, BlendMode.AUTOMIX)
-    val spec = if (reduced) tween<Float>(0) else spring(dampingRatio = 0.9f, stiffness = 220f)
+    val spec = if (reduced) tween<Float>(0) else spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 260f)
+    // Run out to less than a pixel: by default it stops a hundredth short, a jump of some 9 dp at an open card's height.
+    val rest = 0.0005f
     val motions = modes.mapIndexed { index, mode ->
         val wide = mode == selected
         val waiting = selected == BlendMode.OFF
@@ -392,11 +399,11 @@ private fun BlendModeGrid(
                     waiting -> index * 0.5f
                     else -> 0f
                 },
-                spec, label = "cardX",
+                spec, rest, label = "cardX",
             ),
-            width = animateFloatAsState(if (wide) 1f else 0.5f, spec, label = "cardWidth"),
-            row = animateFloatAsState(if (wide) 1f else 0f, spec, label = "cardRow"),
-            opened = animateFloatAsState(if (wide) 1f else 0f, spec, label = "cardOpen"),
+            width = animateFloatAsState(if (wide) 1f else 0.5f, spec, rest, label = "cardWidth"),
+            row = animateFloatAsState(if (wide) 1f else 0f, spec, rest, label = "cardRow"),
+            opened = animateFloatAsState(if (wide) 1f else 0f, spec, rest, label = "cardOpen"),
         )
     }
     Layout(
@@ -410,10 +417,16 @@ private fun BlendModeGrid(
         val rowStep = (SMALL_CARD_HEIGHT + CARD_GAP).toPx()
         val placeables = measurables.mapIndexed { i, measurable ->
             val width = (motions[i].width.value * (total + gap) - gap).roundToInt().coerceIn(1, total)
-            measurable.measure(Constraints.fixedWidth(width))
+            // The card is the least width; the most is what it opens to, which its options are laid out at.
+            measurable.measure(Constraints(minWidth = width, maxWidth = total))
         }
         val tops = motions.map { (it.row.value * rowStep).roundToInt() }
-        val height = placeables.indices.maxOf { tops[it] + placeables[it].height }
+        val closed = placeables.map { it[ClosedHeight] }
+        val grown = placeables.indices.sumOf { placeables[it].height - closed[it] }
+        val height = maxOf(
+            placeables.indices.maxOf { tops[it] + placeables[it].height },
+            closed.max() + tops.sum().coerceAtMost(rowStep.roundToInt()) + grown,
+        )
         layout(total, height) {
             placeables.forEachIndexed { i, placeable ->
                 placeable.place(
@@ -425,6 +438,9 @@ private fun BlendModeGrid(
         }
     }
 }
+
+/** How tall a blend's card is while it waits, for [BlendModeGrid]. */
+private val ClosedHeight = HorizontalAlignmentLine(::maxOf)
 
 private class CardMotion(
     val x: State<Float>,
@@ -438,19 +454,25 @@ private class CardMotion(
  * the picture while it is the picked one. Small, the picture
  * fills what the card has left; open, it grows into the big
  * stage every effect picture stands on.
+ *
+ * The options are laid out once, at the width the card opens to
+ * (its most), and the card uncovers them as it grows. At the
+ * width of the moment their text broke anew on every frame and
+ * the page below jumped. They are made ready once the page has
+ * landed, so the tap itself has nothing to build.
  */
 @Composable
 private fun BlendCard(
     title: String,
     selected: Boolean,
     opened: State<Float>,
-    reduced: Boolean,
     beta: Boolean = false,
     onSelect: () -> Unit,
     picture: @Composable () -> Unit,
     options: @Composable ColumnScope.() -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
+    val ready = LocalPreviewLive.current
     Layout(
         contents = listOf(
             { BlendCardHeader(title, beta, selected, opened) },
@@ -463,15 +485,12 @@ private fun BlendCard(
                 ) { picture() }
             },
             {
-                Column {
-                    AnimatedVisibility(
-                        visible = selected,
-                        enter = if (reduced) fadeIn(tween(0)) else expandVertically(tween(220)) + fadeIn(tween(220)),
-                        exit = if (reduced) fadeOut(tween(0)) else shrinkVertically(tween(180)) + fadeOut(tween(180)),
-                    ) {
-                        Column { options() }
-                    }
-                }
+                if (selected || ready) Column(
+                    // Not there for TalkBack until the card is picked.
+                    (if (selected) Modifier else Modifier.clearAndSetSemantics {})
+                        .graphicsLayer { alpha = opened.value.coerceIn(0f, 1f) },
+                    content = options,
+                )
             },
         ),
         modifier = Modifier
@@ -490,7 +509,9 @@ private fun BlendCard(
     ) { (header, stage, extras), constraints ->
         val pad = EffectStageInset.roundToPx()
         val space = 10.dp.roundToPx()
-        val inner = (constraints.maxWidth - pad * 2).coerceAtLeast(0)
+        val width = constraints.minWidth
+        val openWidth = constraints.maxWidth
+        val inner = (width - pad * 2).coerceAtLeast(0)
         val headerPlaceable = header.first().measure(Constraints(maxWidth = inner))
         val smallStage = (SMALL_CARD_HEIGHT.roundToPx() - pad * 2 - headerPlaceable.height - space)
             .coerceAtLeast(MIN_STAGE_HEIGHT.roundToPx())
@@ -498,13 +519,18 @@ private fun BlendCard(
         val stageHeight = (smallStage + (EffectStageHeight.roundToPx() - smallStage) * open)
             .roundToInt().coerceAtLeast(1)
         val stagePlaceable = stage.first().measure(Constraints.fixed(inner, stageHeight))
-        val extrasPlaceable = extras.firstOrNull()?.measure(Constraints(maxWidth = constraints.maxWidth))
+        val extrasPlaceable = extras.firstOrNull()?.measure(Constraints(maxWidth = openWidth))
         val stageTop = pad + headerPlaceable.height + space
-        val height = stageTop + stageHeight + (extrasPlaceable?.height ?: 0) + pad
-        layout(constraints.maxWidth, height) {
+        val extrasShown = ((extrasPlaceable?.height ?: 0) * open).roundToInt()
+        val height = stageTop + stageHeight + extrasShown + pad
+        layout(width, height, mapOf(ClosedHeight to stageTop + smallStage + pad)) {
             headerPlaceable.place(pad, pad)
             stagePlaceable.place(pad, stageTop)
-            extrasPlaceable?.place(0, stageTop + stageHeight)
+            // From the side reading starts on. Closed, they aren't placed at all: nothing to draw or touch.
+            if (open > 0f) extrasPlaceable?.place(
+                if (layoutDirection == LayoutDirection.Rtl) width - openWidth else 0,
+                stageTop + stageHeight,
+            )
         }
     }
 }

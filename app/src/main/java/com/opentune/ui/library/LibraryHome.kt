@@ -28,7 +28,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -549,7 +548,7 @@ fun LibraryScreen(contentPadding: PaddingValues, actions: SongActions, nav: Libr
                 if (radioTab) null else LibraryShortcut(ImageVector.vectorResource(AppIcons.Radio), "Radio", "Live stations", nav.radio),
                 LibraryShortcut(
                     ImageVector.vectorResource(AppIcons.LibraryMusic), "Duplicates",
-                    if (duplicateGroups.isEmpty()) "None found" else "${duplicateGroups.size} groups",
+                    if (duplicateGroups.isEmpty()) "None found" else songCount(duplicateGroups.size),
                     { showDuplicates = true },
                 ),
             )
@@ -2756,53 +2755,4 @@ internal fun songKeys(songs: List<com.opentune.data.model.Song>): List<String> {
 private fun removeWithUndo(id: String, index: Int) {
     val removed = LibraryStore.removeUndoably(id, index) ?: return
     com.opentune.data.Pills.withAction(com.opentune.i18n.Tr.f("Removed \"{0}\"", removed.song.title), "Undo") { LibraryStore.undoRemove(removed) }
-}
-
-/** The same song twice in Liked Music, grouped; removing stays the listener's call. */
-@Composable
-private fun DuplicatesSheet(groups: List<com.opentune.data.library.Duplicates.Group>, onDismiss: () -> Unit) {
-    com.opentune.ui.components.FloatingCard(
-        onDismiss = onDismiss,
-        expandable = true,
-        startExpanded = false,
-        header = {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
-                Text("Duplicates", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                Text(
-                    if (groups.isEmpty()) "No duplicates in Liked Music"
-                    else "${groups.size} songs appear more than once",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        },
-    ) {
-        Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState())) {
-            groups.forEach { group ->
-                val first = group.songs.first()
-                Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
-                    Text("${first.title}  ×${group.songs.size}", style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    group.songs.forEach { song ->
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                listOfNotNull(song.artist, song.albumName, song.durationText).joinToString(" · "),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
-                            if (song.videoId == group.keep.videoId) {
-                                Text("Keep", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-                            } else {
-                                TextButton(onClick = { LibraryStore.setLiked(song.toSong(), false) }) {
-                                    Text("Remove", style = MaterialTheme.typography.labelLarge)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            Spacer(Modifier.height(8.dp))
-        }
-    }
 }

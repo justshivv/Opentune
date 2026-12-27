@@ -4886,5 +4886,10 @@
   "Up to date": "최신 상태",
   "Update available": "업데이트 가능",
   "Update now": "지금 업데이트",
-  "The watch isn't on Wi-Fi. Connect it and try again.": "워치가 Wi-Fi에 연결되어 있지 않습니다. 연결한 후 다시 시도하세요."
+  "The watch isn't on Wi-Fi. Connect it and try again.": "워치가 Wi-Fi에 연결되어 있지 않습니다. 연결한 후 다시 시도하세요.",
+  "1 song appears more than once": "1곡이 두 번 이상 있습니다",
+  "Remove 1 copy": "사본 1개 삭제",
+  "Remove {0} copies": "사본 {0}개 삭제",
+  "Tap a copy to keep or remove it": "사본을 탭하여 유지하거나 삭제하세요",
+  "{0} songs appear more than once": "{0}곡이 두 번 이상 있습니다"
 }

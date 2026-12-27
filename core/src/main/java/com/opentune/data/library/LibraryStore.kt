@@ -456,6 +456,15 @@ object LibraryStore {
             val rest = d.liked.filterNot { it.videoId == song.videoId }
             d.copy(liked = if (liked) listOf(SongRef.of(song).copy(likedAt = System.currentTimeMillis())) + rest else rest, disliked = if (liked) d.disliked - song.videoId else d.disliked)
         }
+        tellOfLike(song, liked)
+        // Songs only: an episode or a chapter can be hours long.
+        if (liked && com.opentune.data.settings.AppSettings.playback.value.downloadOnLike && !com.opentune.data.download.spokenDownload(song.videoId)) {
+            appContext?.let { com.opentune.data.download.Downloads.enqueue(it, song) }
+        }
+    }
+
+    /** Passes a like made or taken back here on to YouTube Music and Spotify, where they're connected. */
+    private fun tellOfLike(song: Song, liked: Boolean) {
         if (AccountStore.signedIn.value && !song.videoId.startsWith("local:")) {
             scope.launch {
                 runCatching { Innertube.rate(song.videoId, if (liked) LikeStatus.LIKE else LikeStatus.INDIFFERENT) }
@@ -464,10 +473,43 @@ object LibraryStore {
         }
         // And in Spotify's Liked Songs, when Spotify is connected.
         com.opentune.data.spotify.SpotifyLikes.liked(song, liked)
-        // Songs only: an episode or a chapter can be hours long.
-        if (liked && com.opentune.data.settings.AppSettings.playback.value.downloadOnLike && !com.opentune.data.download.spokenDownload(song.videoId)) {
-            appContext?.let { com.opentune.data.download.Downloads.enqueue(it, song) }
+    }
+
+    /** Songs [removeLikesUndoably] took out of Liked Music, and where each one was. */
+    class RemovedLikes internal constructor(internal val places: List<Pair<Int, SongRef>>, internal val token: Long)
+
+    /**
+     * Takes the songs [ids] out of Liked Music here at once, and on YouTube Music and Spotify
+     * only once [UNDO_MS] has passed without [undoRemoveLikes].
+     */
+    @Synchronized
+    fun removeLikesUndoably(ids: Set<String>): RemovedLikes? {
+        val places = doc.value.liked.withIndex().filter { it.value.videoId in ids }.map { it.index to it.value }
+        if (places.isEmpty()) return null
+        update { d -> d.copy(liked = d.liked.filterNot { it.videoId in ids }) }
+        val removed = RemovedLikes(places, ++removals)
+        waiting[removed.token] = scope.launch {
+            kotlinx.coroutines.delay(UNDO_MS)
+            synchronized(this@LibraryStore) {
+                if (waiting.remove(removed.token) == null) return@launch
+                // One liked again by hand meanwhile stays liked there too.
+                places.forEach { (_, song) -> if (doc.value.liked.none { it.videoId == song.videoId }) tellOfLike(song.toSong(), false) }
+            }
         }
+        return removed
+    }
+
+    /** Puts [removed] back where they were. Called late, they were already unliked elsewhere, so they're liked there again. */
+    @Synchronized
+    fun undoRemoveLikes(removed: RemovedLikes) {
+        update { d ->
+            val liked = d.liked.toMutableList()
+            removed.places.forEach { (at, song) -> if (liked.none { it.videoId == song.videoId }) liked.add(at.coerceAtMost(liked.size), song) }
+            d.copy(liked = liked)
+        }
+        val held = waiting.remove(removed.token)
+        held?.cancel()
+        if (held == null) removed.places.forEach { (_, song) -> tellOfLike(song.toSong(), true) }
     }
 
     // Every change to a playlist below is made here at once and, for one kept

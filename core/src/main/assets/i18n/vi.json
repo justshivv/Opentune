@@ -4886,5 +4886,10 @@
   "Up to date": "Mới nhất",
   "Update available": "Có bản cập nhật",
   "Update now": "Cập nhật ngay",
-  "The watch isn't on Wi-Fi. Connect it and try again.": "Đồng hồ chưa kết nối Wi-Fi. Hãy kết nối rồi thử lại."
+  "The watch isn't on Wi-Fi. Connect it and try again.": "Đồng hồ chưa kết nối Wi-Fi. Hãy kết nối rồi thử lại.",
+  "1 song appears more than once": "1 bài hát xuất hiện nhiều lần",
+  "Remove 1 copy": "Xóa 1 bản sao",
+  "Remove {0} copies": "Xóa {0} bản sao",
+  "Tap a copy to keep or remove it": "Nhấn vào một bản sao để giữ lại hoặc xóa",
+  "{0} songs appear more than once": "{0} bài hát xuất hiện nhiều lần"
 }

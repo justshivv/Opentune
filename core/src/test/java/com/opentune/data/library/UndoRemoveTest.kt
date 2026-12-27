@@ -30,4 +30,21 @@ class UndoRemoveTest {
         LibraryStore.undoRemove(removed)
         assertEquals(listOf("b"), LibraryStore.playlist(id)!!.songs.map { it.videoId })
     }
+
+    @Test fun likesTakenOutTogetherComeBackWhereTheyWere() {
+        LibraryStore.importJson(Json.parseToJsonElement("{}"))
+        listOf("d", "c", "b", "a").forEach { LibraryStore.setLiked(song(it), true) }
+        fun liked() = LibraryStore.liked.value.map { it.videoId }
+        val before = LibraryStore.liked.value
+        val removed = LibraryStore.removeLikesUndoably(setOf("a", "c", "d"))!!
+        assertEquals(listOf("b"), liked())
+        LibraryStore.undoRemoveLikes(removed)
+        assertEquals(before, LibraryStore.liked.value)
+        // One liked again by hand before Undo isn't there twice.
+        val again = LibraryStore.removeLikesUndoably(setOf("c"))!!
+        LibraryStore.setLiked(song("c"), true)
+        LibraryStore.undoRemoveLikes(again)
+        assertEquals(listOf("c", "a", "b", "d"), liked())
+        assertEquals(null, LibraryStore.removeLikesUndoably(setOf("gone")))
+    }
 }

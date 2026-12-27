@@ -4886,5 +4886,10 @@
   "Up to date": "Aggiornato",
   "Update available": "Aggiornamento disponibile",
   "Update now": "Aggiorna ora",
-  "The watch isn't on Wi-Fi. Connect it and try again.": "L’orologio non è connesso al Wi-Fi. Connettilo e riprova."
+  "The watch isn't on Wi-Fi. Connect it and try again.": "L’orologio non è connesso al Wi-Fi. Connettilo e riprova.",
+  "1 song appears more than once": "1 brano compare più di una volta",
+  "Remove 1 copy": "Rimuovi 1 copia",
+  "Remove {0} copies": "Rimuovi {0} copie",
+  "Tap a copy to keep or remove it": "Tocca una copia per tenerla o rimuoverla",
+  "{0} songs appear more than once": "{0} brani compaiono più di una volta"
 }

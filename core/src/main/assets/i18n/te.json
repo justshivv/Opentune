@@ -4886,5 +4886,10 @@
   "Up to date": "తాజాగా ఉంది",
   "Update available": "అప్‌డేట్ అందుబాటులో ఉంది",
   "Update now": "ఇప్పుడే అప్‌డేట్ చేయండి",
-  "The watch isn't on Wi-Fi. Connect it and try again.": "వాచ్ Wi-Fiలో లేదు. దాన్ని కనెక్ట్ చేసి మళ్లీ ప్రయత్నించండి."
+  "The watch isn't on Wi-Fi. Connect it and try again.": "వాచ్ Wi-Fiలో లేదు. దాన్ని కనెక్ట్ చేసి మళ్లీ ప్రయత్నించండి.",
+  "1 song appears more than once": "1 పాట ఒకటి కంటే ఎక్కువ సార్లు ఉంది",
+  "Remove 1 copy": "1 కాపీని తీసివేయండి",
+  "Remove {0} copies": "{0} కాపీలను తీసివేయండి",
+  "Tap a copy to keep or remove it": "ఉంచడానికి లేదా తీసివేయడానికి కాపీని నొక్కండి",
+  "{0} songs appear more than once": "{0} పాటలు ఒకటి కంటే ఎక్కువ సార్లు ఉన్నాయి"
 }
