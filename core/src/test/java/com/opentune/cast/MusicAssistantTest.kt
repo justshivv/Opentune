@@ -1329,6 +1329,38 @@ class MusicAssistantTest {
         override fun close() = server.close()
     }
 
+    /** On the home network the server's first words can be there before the call that opened the connection is done. */
+    @Test fun aServerThatSpeaksAtOnceIsHeard() {
+        val late = object : okhttp3.OkHttpClient() {
+            override fun newWebSocket(request: okhttp3.Request, listener: okhttp3.WebSocketListener) =
+                super.newWebSocket(request, listener).also { Thread.sleep(500) }
+        }
+        PretendServer("good-token").use { server ->
+            val client = MaClient(server.url, { "good-token" }, late)
+            try {
+                assertEquals("srv1", runBlocking { client.connect() }.serverId)
+                assertEquals(1, server.connections.get())
+            } finally {
+                client.closeNow()
+            }
+        }
+    }
+
+    /** Nobody there: said as soon as it's known, not once the wait for an answer is over. */
+    @Test fun aServerThatIsntThereIsSaidAtOnce() {
+        val late = object : okhttp3.OkHttpClient() {
+            override fun newWebSocket(request: okhttp3.Request, listener: okhttp3.WebSocketListener) =
+                super.newWebSocket(request, listener).also { Thread.sleep(500) }
+        }
+        val port = java.net.ServerSocket(0).use { it.localPort }
+        val client = MaClient("ws://127.0.0.1:$port/ws", { "good-token" }, late)
+        val began = System.nanoTime()
+        val failure = runCatching { runBlocking { client.connect() } }.exceptionOrNull()
+        assertTrue("$failure", failure is java.io.IOException)
+        assertTrue((System.nanoTime() - began) / 1_000_000 < 5_000)
+        client.closeNow()
+    }
+
     @Test fun signsInAndReadsAPartialList() {
         PretendServer("good-token").use { server ->
             val client = MaClient(server.url, { "good-token" }, okhttp3.OkHttpClient())
