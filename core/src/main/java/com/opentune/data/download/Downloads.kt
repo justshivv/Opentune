@@ -994,7 +994,7 @@ object Downloads {
 
     @Synchronized
     private fun remove(context: Context, videoId: String, onlyActive: Boolean, onlySmart: Boolean = false,
-                       onlyPending: Boolean = false, refill: Boolean = true) {
+                       onlyPending: Boolean = false, refill: Boolean = true, keepPart: Boolean = false) {
         // Withdraw ownership first: progress, failure and completion callbacks can
         // never resurrect the row while WorkManager stops its coroutine.
         // Recheck ownership in the atomic update: a manual save can promote an
@@ -1009,6 +1009,8 @@ object Downloads {
         if (workId != null) manager.cancelWorkById(workId) else manager.cancelUniqueWork(workName(videoId))
         entry.upgrade?.let { runCatching { java.util.UUID.fromString(it.workId) }.getOrNull() }?.let(manager::cancelWorkById)
         val directory = dir
+        // At once, not with the rest below: a new download of the same one may be going on from it by then.
+        if (!keepPart) directory?.let { d -> listOf("part", "part.version").forEach { File(d, "${downloadKey(videoId)}.$it").delete() } }
         scope.launch {
             entry.exportUri?.let { DownloadExport.unpublish(context, it) }
             entry.path?.let { File(it).delete() }
@@ -1017,8 +1019,6 @@ object Downloads {
                 val key = downloadKey(videoId)
                 entry.workId?.let { File(d, "$key.$it").deleteRecursively() }
                 entry.upgrade?.let { File(d, "$key.${it.workId}").deleteRecursively() }
-                File(d, "$key.part").delete()
-                File(d, "$key.part.version").delete()
                 if (entry.workId == null) File(d, "$key.lyrics.json").delete()
             }
         }
@@ -1092,7 +1092,7 @@ object Downloads {
     @Synchronized
     fun retry(context: Context, videoId: String) {
         val e = _entries.value[videoId]?.takeIf { it.state == DownloadState.FAILED } ?: return
-        remove(context, videoId, onlyActive = false, refill = false) // replaces the failed row below
+        remove(context, videoId, onlyActive = false, refill = false, keepPart = true) // replaces the failed row below
         val preferred = if (spokenDownload(videoId)) null else com.opentune.data.lossless.ExternalStreams.downloadPreference(videoId)
         put(videoId) {
             DownloadEntry(e.song, workId = null, preferLossless = e.preferLossless || preferred != null,

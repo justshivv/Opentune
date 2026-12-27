@@ -173,10 +173,13 @@ class SpokenDownloadTest {
             .chunked(2).map { it.toInt(16).toByte() }.toByteArray()
         val asked = java.util.Collections.synchronizedList(mutableListOf<String?>())
         var ranges = true
+        var careless = false
         val client = OkHttpClient.Builder().addInterceptor { chain ->
             val range = chain.request().header("Range")
             asked += range
-            val from = if (ranges && chain.request().header("If-Range") == "\"v1\"") range?.removePrefix("bytes=")?.removeSuffix("-")?.toInt() ?: 0 else 0
+            val from = if (ranges && (careless && range != null || chain.request().header("If-Range") == "\"v1\"")) range?.removePrefix("bytes=")?.removeSuffix("-")?.toInt() ?: 0 else 0
+            if (from >= header.size) return@addInterceptor okhttp3.Response.Builder().request(chain.request()).protocol(okhttp3.Protocol.HTTP_1_1)
+                .message("Range").code(416).header("Content-Range", "bytes */${header.size}").body(okhttp3.ResponseBody.create(null, "")).build()
             // The first time it stops partway.
             val sent = header.drop(from).take(if (asked.size == 1) 20 else header.size).toByteArray()
             val body = object : okhttp3.ResponseBody() {
@@ -201,6 +204,15 @@ class SpokenDownloadTest {
             assertArrayEquals(header, SpokenDownload.fetch("book:drop/later.mp3", dir, client) {}.readBytes())
             assertEquals(listOf(null, "bytes=20-"), asked)
             assertTrue(dir.listFiles().orEmpty().none { ".part" in it.name })
+            // All of it was here already.
+            val key = downloadKey("book:drop/whole.mp3")
+            File(dir, "$key.part").writeBytes(header); File(dir, "$key.part.version").writeText("\"v1\"")
+            assertArrayEquals(header, SpokenDownload.fetch("book:drop/whole.mp3", dir, client) {}.readBytes())
+            // Another version by now, from a host that sends its rest all the same: started over.
+            File(dir, "$key.part").writeBytes(ByteArray(20)); File(dir, "$key.part.version").writeText("\"v0\"")
+            asked.clear(); asked += "earlier"; careless = true
+            assertTrue(runCatching { SpokenDownload.fetch("book:drop/whole.mp3", dir, client) {} }.isFailure)
+            assertArrayEquals(header, SpokenDownload.fetch("book:drop/whole.mp3", dir, client) {}.readBytes())
         } finally { dir.deleteRecursively() }
     }
 

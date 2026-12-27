@@ -119,9 +119,17 @@ internal object SpokenDownload {
             val request = Request.Builder().url(url).header("User-Agent", com.opentune.playback.DIRECT_AGENT).header("Accept-Encoding", "identity")
             if (have > 0) request.header("Range", "bytes=$have-").header("If-Range", version!!)
             http.newCall(request.build()).execute().use { response ->
-                val rest = have > 0 && response.code == 206 && response.header("Content-Range").orEmpty().startsWith("bytes $have-")
-                // Nothing after what's here: not a part of this file, then.
-                if (response.code == 416) version = null
+                // Removed meanwhile, its files are gone and stay so.
+                currentCoroutineContext().ensureActive()
+                val sent = listOf("ETag", "Last-Modified").mapNotNull { response.header(it) }
+                if (response.code == 416) {
+                    // Stopped with all of it here, or not a part of this file after all.
+                    if (response.header("Content-Range") == "bytes */$have") return
+                    version = null
+                }
+                // Some hosts don't look at If-Range: the rest of another version is no use.
+                if (response.code == 206 && sent.isNotEmpty() && version !in sent) version = null
+                val rest = version != null && have > 0 && response.code == 206 && response.header("Content-Range").orEmpty().startsWith("bytes $have-")
                 // A host that doesn't do ranges, or has another version by now, sends all of it again.
                 if (!rest && response.code != 200) throw IOException("Audio unavailable")
                 if (response.header("Content-Type").orEmpty().substringBefore(';').trim().lowercase() in PAGES) throw IOException("Expected audio")
@@ -137,6 +145,7 @@ internal object SpokenDownload {
                 }
                 val buffer = ByteArray(64 * 1024)
                 val input = body.byteStream()
+                if (rest && part.length() != have) throw IOException("Incomplete audio")
                 java.io.FileOutputStream(part, rest).use { output ->
                     while (true) {
                         currentCoroutineContext().ensureActive()
@@ -149,7 +158,7 @@ internal object SpokenDownload {
                         progress(if (length > 0) total.toFloat() / length else 0f)
                     }
                 }
-                if (length >= 0 && total != length) throw IOException("Incomplete audio")
+                if ((length >= 0 && total != length) || part.length() != total) throw IOException("Incomplete audio")
             }
         }
         var whole = false
@@ -178,7 +187,8 @@ internal object SpokenDownload {
             if (!part.renameTo(target)) throw IOException("Could not save audio")
             target
         } finally {
-            if (whole || version == null) { part.delete(); mark.delete() }
+            // Nor kept on a phone that's nearly full: it would hold up its own next try, which waits for room.
+            if (whole || version == null || parts.usableSpace < KEEP_FREE_BYTES) { part.delete(); mark.delete() }
         }
     } }
 
@@ -186,6 +196,7 @@ internal object SpokenDownload {
     private const val MAX_STARTED_OVER = 3
     /** Tries in a row that brought nothing: some half a minute without a connection. */
     private const val MAX_STUCK = 4
+    private const val KEEP_FREE_BYTES = 1_000_000_000L
     private const val DROP_WAIT_MS = 2_000L
 
     private val PAGES = setOf("text/html", "application/xhtml+xml")
