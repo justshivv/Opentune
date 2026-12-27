@@ -1,6 +1,8 @@
 package com.opentune.playback
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertNull
 import org.junit.Test
 
@@ -82,5 +84,29 @@ class LoudnessSourceTest {
 
     @Test fun theMusicOnThePhoneIsNotTheDownloadsBusiness() {
         assertNull(pickLoudness(PlayingRendition.Local("content://media/external/audio/media/1"), 7.0, youtubeFile))
+    }
+
+    @Test fun aStreamGoesByItsDownloadThenItsEarlierPlayThenYouTube() {
+        val playing = PlayingRendition.External("key-1", "Lossless", "flac")
+        val earlier = LoudnessPick(4.0, LoudnessOrigin.STREAM, -1.0)
+        val download = DownloadedLoudness("/a.flac", -2.5, fromYouTube = false, renditionKey = "key-1", provider = "Lossless", codec = "flac")
+        assertEquals(LoudnessPick(-2.5, LoudnessOrigin.DOWNLOAD), pickLoudness(playing, 7.0, download, earlier))
+        // Both there: its own figure, not YouTube's.
+        assertEquals(earlier, pickLoudness(playing, 7.0, null, earlier))
+        assertEquals(earlier, pickLoudness(playing, null, null, earlier))
+        assertEquals(LoudnessPick(7.0, LoudnessOrigin.YOUTUBE), pickLoudness(playing, 7.0, null, null))
+        // And never for YouTube's own stream.
+        assertEquals(LoudnessPick(7.0, LoudnessOrigin.YOUTUBE), pickLoudness(PlayingRendition.YouTube, 7.0, null, earlier))
+    }
+
+    @Test fun aStreamLevelledByYouTubesFigureIsStillMeasured() {
+        fun measures(origin: LoudnessOrigin?, peak: Double? = null, better: Boolean = true) =
+            measuresStream(origin?.let { LoudnessPick(3.0, it, peak) }) { better }
+        assertTrue(measures(null))
+        assertTrue(measures(LoudnessOrigin.YOUTUBE))
+        assertFalse(measures(LoudnessOrigin.DOWNLOAD))
+        assertFalse("measured whole", measures(LoudnessOrigin.STREAM, peak = -1.0))
+        assertTrue("measured in part", measures(LoudnessOrigin.STREAM))
+        assertFalse("as good as it gets", measures(LoudnessOrigin.STREAM, better = false))
     }
 }

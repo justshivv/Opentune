@@ -2832,15 +2832,15 @@ class PlaybackService : MediaLibraryService() {
 
     /**
      * The loudness figure that belongs to the recording [item] plays, and whose it is (see
-     * [pickLoudness]). An add-on or JioSaavn stream with no downloaded file of its own goes by
-     * what an earlier play of it measured (see [StreamLoudness]).
+     * [pickLoudness]), an add-on's or JioSaavn's stream by what an earlier play of it measured
+     * among them (see [StreamLoudness]).
      */
     private fun loudnessPickFor(item: MediaItem): LoudnessPick? = when (val playing = playingRendition(item)) {
         PlayingRendition.Other -> null
         is PlayingRendition.Local -> com.opentune.data.local.LocalLoudness.figureFor(playing.uri.toUri())
             ?.let { (db, peak) -> LoudnessPick(db, LoudnessOrigin.FILE, peak) }
-        is PlayingRendition.External -> pickLoudness(playing, StreamResolver.loudnessDbFor(item.mediaId), Downloads.downloadedLoudness(item.mediaId))
-            ?: streamKeyFor(item, playing)?.let(StreamLoudness::figureFor)?.let { (db, peak) -> LoudnessPick(db, LoudnessOrigin.STREAM, peak) }
+        is PlayingRendition.External -> pickLoudness(playing, StreamResolver.loudnessDbFor(item.mediaId), Downloads.downloadedLoudness(item.mediaId),
+            streamKeyFor(item, playing)?.let(StreamLoudness::figureFor)?.let { (db, peak) -> LoudnessPick(db, LoudnessOrigin.STREAM, peak) })
         else -> pickLoudness(playing, StreamResolver.loudnessDbFor(item.mediaId), Downloads.downloadedLoudness(item.mediaId))
     }
 
@@ -2883,8 +2883,8 @@ class PlaybackService : MediaLibraryService() {
     }
 
     /**
-     * Names the song playing to [StreamLoudness]: its stream, when it has no figure of its own or
-     * only one from part of a play, is measured as it plays. Returns that stream's key (null when
+     * Names the song playing to [StreamLoudness]: its stream, when it has no figure of its own
+     * (YouTube's isn't) or only one from part of a play, is measured as it plays. Returns that stream's key (null when
      * there's none to measure) and the song's length.
      */
     private fun nameStreamPlay(player: ExoPlayer): Pair<String?, Long> {
@@ -2902,9 +2902,7 @@ class PlaybackService : MediaLibraryService() {
             }
         }
         val key = external?.takeIf { normalizing }?.let { streamKeyFor(item, it) }?.takeIf { key ->
-            val pick = loudnessPickFor(item)
-            pick == null || (pick.origin == LoudnessOrigin.STREAM && pick.truePeakDb == null &&
-                (blendMs == null || StreamLoudness.thin(key, durationMs, blendMs)))
+            measuresStream(loudnessPickFor(item)) { blendMs == null || StreamLoudness.thin(key, durationMs, blendMs) }
         }
         StreamLoudness.play(key, periodPlaying(player), durationMs, levelling = normalizing)
         return key to durationMs

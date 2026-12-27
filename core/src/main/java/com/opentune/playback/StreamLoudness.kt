@@ -24,9 +24,9 @@ import kotlinx.serialization.json.Json
 
 /**
  * Add-on and JioSaavn streams measured as they play (see [LoudnessMeter]): no file to measure
- * ahead and no figure from YouTube, so the main player's own decoded audio is metered while
- * the song plays, before any effect touches it, and the figure is kept for the next time that
- * same stream plays. The first play goes unlevelled; later ones don't.
+ * ahead, and YouTube's figure only stands in for its own (see [pickLoudness]), so the main
+ * player's own decoded audio is metered while the song plays, before any effect touches it, and
+ * the figure is kept for the next time that same stream plays. The first play goes by YouTube's figure, or unlevelled without one.
  *
  * Every piece of audio is known by the play it belongs to: Media3 tells the sink which period
  * (one play of one queue item: a repeat, a reload or a return to it is another) each stream is
