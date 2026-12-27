@@ -155,6 +155,8 @@ object Player {
     private var fallbackGen = -1
     /** Whether the listener wants sound: true from play until pause. */
     @Volatile private var wanted = false
+    /** The song played to its end and nothing followed: its engine is done, so play or a seek opens it again. */
+    @Volatile private var over = false
     private var upgradeJob: Job? = null
     private var aheadJob: Job? = null
     /** How long the song playing has been heard; read every quarter second (see listenStarted). */
@@ -221,7 +223,13 @@ object Player {
     @Volatile internal var intercept: ((com.opentune.data.together.Together.Control) -> Boolean)? = null
 
     fun play() { if (!wanted) toggle() }
-    fun pause() { if (wanted) toggle() }
+    fun pause() {
+        if (!wanted) return
+        // Nothing to pause yet, or the song couldn't play: a toggle would open it again.
+        if (synchronized(gate) { engine } == null) {
+            if (intercept?.invoke(com.opentune.data.together.Together.Control.PlayPause) != true) pauseAll()
+        } else toggle()
+    }
 
     // ---- Editing the queue -----------------------------------------------------------
     // The song playing never changes here; only what comes before and after it.
@@ -369,6 +377,7 @@ object Player {
     fun toggle() {
         if (intercept?.invoke(com.opentune.data.together.Together.Control.PlayPause) == true) return
         val e = synchronized(gate) { engine } ?: return current?.let { open(_index.value) } ?: Unit
+        if (over && !wanted) return open(_index.value)
         wanted = !wanted
         _wanted.value = wanted
         if (wanted) e.play() else e.pause()
@@ -462,7 +471,7 @@ object Player {
         if (byHand && intercept?.invoke(com.opentune.data.together.Together.Control.Seek(ms)) == true) return
         // A chain or a fade set for the old place in the song is set again from the new one on the next tick.
         synchronized(gate) { if (prepared?.linked == true) dropPrepared() }
-        synchronized(gate) { engine }?.seek(ms)
+        if (over) open(_index.value, ms, paused = !wanted) else synchronized(gate) { engine }?.seek(ms)
         if (byHand) _seeks.tryEmit(Unit)
     }
 
@@ -534,6 +543,9 @@ object Player {
         _quality.value = null
         wanted = !paused
         _wanted.value = wanted
+        over = false
+        // The song before may have left the bus running, which would play this one.
+        if (paused) AudioBus.pause()
         _playing.value = false
         val playedAt = Library.played(song)
         Recommender.played()
@@ -612,7 +624,7 @@ object Player {
                 }
             },
             onStarted = { if (current(gen, late.v)) _loading.value = false },
-            onPlaying = { on -> if (current(gen, late.v)) { _playing.value = on; if (on) _loading.value = false } },
+            onPlaying = { on -> if (current(gen, late.v)) { _playing.value = on && wanted; if (on) _loading.value = false } },
             onEnd = { if (current(gen, late.v)) ended() },
             onError = { message ->
                 val e = late.v
@@ -732,6 +744,7 @@ object Player {
     }
 
     private fun ended() {
+        over = true
         if (_sleep.value == Sleep.EndOfSong) {
             _sleep.value = null
             pauseAll()
@@ -837,7 +850,7 @@ object Player {
             address, startAtMs = { 0 }, autoplay = false,
             onReady = { ms -> p.duration = ms },
             onStarted = { if (current(p.gen, late.v)) _loading.value = false },
-            onPlaying = { on -> if (current(p.gen, late.v)) _playing.value = on },
+            onPlaying = { on -> if (current(p.gen, late.v)) _playing.value = on && wanted },
             onEnd = { if (current(p.gen, late.v)) ended() },
             onError = { message ->
                 System.err.println("Player: ${song.videoId}: the next song didn't load ahead: $message")
@@ -873,6 +886,7 @@ object Player {
             ++generation
         }
         p.gen = gen
+        over = false
         if (fresh) {
             wanted = true
             _wanted.value = true
@@ -1032,7 +1046,7 @@ object Player {
             FfmpegEngine(
                 upgrade.flac?.url ?: upgrade.saavn!!, startAtMs = startAt, autoplay = wanted,
                 onReady = {}, onStarted = onStarted,
-                onPlaying = { on -> if (current(gen, late.v)) _playing.value = on },
+                onPlaying = { on -> if (current(gen, late.v)) _playing.value = on && wanted },
                 onEnd = onEnd, onError = onError,
                 headers = upgrade.flac?.headers ?: emptyMap(),
             )
@@ -1121,7 +1135,7 @@ object Player {
                 }
             }
             if (run != queueRun || _index.value != at) return@launch
-            if (at + 1 in _queue.value.indices) open(at + 1) else _playing.value = false
+            if (at + 1 in _queue.value.indices) open(at + 1) else pauseAll()
         }
     }
 

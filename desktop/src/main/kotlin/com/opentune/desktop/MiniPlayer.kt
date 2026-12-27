@@ -516,7 +516,6 @@ private fun MiniVolume(
     size: Dp = if (small) 26.dp else 32.dp,
     iconSize: Dp = if (small) 16.dp else 20.dp,
 ) {
-    var before by remember { mutableStateOf(0.8) }
     val icon = when {
         volume <= 0.0 -> Glyph.VolumeOff
         volume < 0.35 -> Glyph.VolumeMute
@@ -526,7 +525,7 @@ private fun MiniVolume(
     val percent = (volume * 100).toInt()
     MiniButton(
         icon, if (volume <= 0.0) "Unmute" else "Volume $percent%: click to mute, scroll to change",
-        { if (volume > 0.0) { before = volume; Player.setVolume(0.0) } else Player.setVolume(before.takeIf { it > 0 } ?: 0.8) },
+        { Player.toggleMute() },
         tint, wash, Modifier.volumeWheel(), small = small, size = size, iconSize = iconSize,
     )
 }
