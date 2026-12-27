@@ -197,7 +197,7 @@ object StreamLoudness {
      * [blendMs] of its start and end play elsewhere (the crossfade's players).
      */
     fun thin(key: String, durationMs: Long, blendMs: Long): Boolean =
-        kept[key]?.let { it.method != METHOD || it.seconds * 1000 < BLENDED * (durationMs - 2 * blendMs) } ?: true
+        kept[key]?.let { it.method != METHOD || durationMs <= 0 || it.seconds * 1000 < BLENDED * (durationMs - 2 * blendMs) } ?: true
 
     /**
      * The play under way is [period] (Media3's period for it: a new one for each play, even of
@@ -292,6 +292,8 @@ object StreamLoudness {
         // the play named is the next stream's, if it's still the one when that begins. Audio
         // this sink stops reading (passed through to a receiver) is no one's at once.
         periodAhead = period
+        // Still being heard, though the rest of it isn't measured.
+        if (period != null) this.period?.let { periodBefore = it }
         setPeriod(null)
     }
 

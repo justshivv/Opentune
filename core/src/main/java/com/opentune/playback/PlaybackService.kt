@@ -2839,9 +2839,32 @@ class PlaybackService : MediaLibraryService() {
         PlayingRendition.Other -> null
         is PlayingRendition.Local -> com.opentune.data.local.LocalLoudness.figureFor(playing.uri.toUri())
             ?.let { (db, peak) -> LoudnessPick(db, LoudnessOrigin.FILE, peak) }
-        is PlayingRendition.External -> pickLoudness(playing, StreamResolver.loudnessDbFor(item.mediaId), Downloads.downloadedLoudness(item.mediaId),
-            streamKeyFor(item, playing)?.let(StreamLoudness::figureFor)?.let { (db, peak) -> LoudnessPick(db, LoudnessOrigin.STREAM, peak) })
+        is PlayingRendition.External -> {
+            val youtube = StreamResolver.loudnessDbFor(item.mediaId)
+            val key = streamKeyFor(item, playing)
+            val own = key?.let(StreamLoudness::figureFor)?.let { (db, peak) -> LoudnessPick(db, LoudnessOrigin.STREAM, peak) }
+                // From only part of the song (a quiet first half, say), it's no better than YouTube's for all of it.
+                ?.takeIf { youtube == null || it.truePeakDb != null || !StreamLoudness.thin(key, durationOf(item), blendMs() ?: 0L) }
+            pickLoudness(playing, youtube, Downloads.downloadedLoudness(item.mediaId), own)
+        }
         else -> pickLoudness(playing, StreamResolver.loudnessDbFor(item.mediaId), Downloads.downloadedLoudness(item.mediaId))
+    }
+
+    private fun durationOf(item: MediaItem?): Long {
+        val player = mediaSession?.player
+        return player?.duration?.takeIf { it > 0 && player.currentMediaItem?.mediaId == item?.mediaId } ?: item?.mediaMetadata?.durationMs ?: 0L
+    }
+
+    /**
+     * With crossfade on, the second player plays each song's start, so a play here never hears
+     * all of it: a figure from all but that is as good as it gets, and isn't measured again.
+     */
+    private fun blendMs(): Long? = AppSettings.playback.value.let {
+        when {
+            it.automix -> if (it.automixSeconds > 0) it.automixSeconds * 1000L else AUTOMIX_BLEND_MS
+            it.crossfadeSeconds > 0 -> it.crossfadeSeconds * 1000L
+            else -> null
+        }
     }
 
     /** The lasting identity of the stream [item] plays as [playing], for its measured figure. */
@@ -2891,16 +2914,8 @@ class PlaybackService : MediaLibraryService() {
         val item = player.currentMediaItem
         val normalizing = AppSettings.playback.value.loudnessNormalization && !BitPerfectUsb.active
         val external = item?.let(::playingRendition) as? PlayingRendition.External
-        val durationMs = player.duration.takeIf { it > 0 } ?: item?.mediaMetadata?.durationMs ?: 0L
-        // With crossfade on, the second player plays each song's start, so a play here never hears
-        // all of it: a figure from all but that is as good as it gets, and isn't measured again.
-        val blendMs = AppSettings.playback.value.let {
-            when {
-                it.automix -> if (it.automixSeconds > 0) it.automixSeconds * 1000L else AUTOMIX_BLEND_MS
-                it.crossfadeSeconds > 0 -> it.crossfadeSeconds * 1000L
-                else -> null
-            }
-        }
+        val durationMs = durationOf(item)
+        val blendMs = blendMs()
         val key = external?.takeIf { normalizing }?.let { streamKeyFor(item, it) }?.takeIf { key ->
             measuresStream(loudnessPickFor(item)) { blendMs == null || StreamLoudness.thin(key, durationMs, blendMs) }
         }
@@ -3028,11 +3043,13 @@ class PlaybackService : MediaLibraryService() {
                     when {
                         !pb.loudnessNormalization -> LoudnessState.OFF
                         BitPerfectUsb.active -> LoudnessState.BYPASSED
-                        loudnessRetry?.isActive == true || loudnessMeasure?.isActive == true || pendingSelection -> LoudnessState.WAITING
+                        loudnessMeasure?.isActive == true || pendingSelection -> LoudnessState.WAITING
                         // Only a song long enough to leave a figure says it'll be levelled next time.
                         // Only while its audio is reaching the meter: not with its play still unknown.
                         streamKey != null && StreamLoudness.hearing(periodPlaying(player)) &&
                             StreamLoudness.mayKeep(streamDurationMs, player.currentPosition) -> LoudnessState.MEASURING_PLAY
+                        // Behind that: YouTube is asked once more for a stream's too, and mostly has nothing.
+                        loudnessRetry?.isActive == true -> LoudnessState.WAITING
                         else -> LoudnessState.UNAVAILABLE
                     },
                     route = route,
