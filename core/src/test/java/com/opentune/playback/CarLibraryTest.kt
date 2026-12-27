@@ -395,7 +395,6 @@ class CarLibraryTest {
             assertEquals(long.map { it.videoId }.toSet(), shuffled.mediaItems.map { it.mediaId }.toSet())
             // Played as the phone's own shuffle: the button shows on, and off puts the list's order back.
             val service = Robolectric.buildService(PlaybackService::class.java).create()
-            var controller: androidx.media3.session.MediaController? = null
             try {
                 val session = service.get().onGetSession(MediaSession.ControllerInfo.createTestOnlyControllerInfo("car", 0, 0, 0, 0, true, Bundle.EMPTY, true))!!
                 val player = session.player
@@ -415,17 +414,23 @@ class CarLibraryTest {
                 assertEquals(ids[100], order().first())
                 assertTrue(order() != ids.drop(100))
                 assertEquals(ids.toSet(), order().toSet())
-                val building = androidx.media3.session.MediaController.Builder(context, session.token).buildAsync()
-                while (!building.isDone) { org.robolectric.shadows.ShadowLooper.idleMainLooper(); Thread.sleep(5) }
-                controller = building.get()
-                val phone = PlayerConnection(context)
-                PlayerConnection::class.java.getDeclaredField("controller").apply { isAccessible = true }.set(phone, controller)
-                PlayerConnection::class.java.getDeclaredMethod("publishShuffle", Player::class.java).apply { isAccessible = true }.invoke(phone, controller)
-                assertEquals(ShuffleMode.ON, phone.shuffleMode.value)
-                com.opentune.data.connect.ConnectionConnectPlayer { phone }.setShuffle(false, smart = false)
+                // Pressed twice more in a row: on again, then off, with nothing lost or played twice.
+                val button = PlayerConnection(context)
+                button.toggleShuffle(player)
+                assertEquals(listOf(ids[100]) + (ids - ids[100]), order())
+                button.toggleShuffle(player)
+                assertTrue(CarQueue.shuffling && order() != listOf(ids[100]) + (ids - ids[100]))
+                button.toggleShuffle(player)
                 org.robolectric.shadows.ShadowLooper.idleMainLooper()
                 assertEquals(listOf(ids[100]) + (ids - ids[100]), order())
                 assertTrue(!button())
+                // One started on an episode still shuffles, and a queue put back from last time stays shuffled.
+                val mixed = listOf(Song("book:first/1.mp3", "Chapter", "Reader", null)) + long.take(60)
+                start(list(mixed, 0), true)
+                assertTrue(CarQueue.shuffling && order() != mixed.map { it.videoId })
+                SingleSongPlayback.reset(null, null)
+                CarQueue.restored(mixed.map { it.toMediaItem() }, 0)
+                assertTrue(CarQueue.shuffling)
                 // A book's chapters keep their order, and shuffle goes off.
                 start(shuffled, true)
                 val chapters = (1..3).map { Song("book:shuffled/$it.mp3", "Chapter $it", "Reader", null) }
@@ -435,7 +440,6 @@ class CarLibraryTest {
                 assertTrue(!button())
             } finally {
                 SingleSongPlayback.reset(null, null)
-                controller?.release()
                 service.destroy()
             }
         } finally {

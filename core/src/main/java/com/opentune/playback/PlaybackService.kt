@@ -1143,7 +1143,7 @@ class PlaybackService : MediaLibraryService() {
         // A saved queue with no songs in it has no index to start at.
         if (items.isEmpty()) return
         player.setMediaItems(items, saved.index.coerceIn(items.indices), saved.positionMs.coerceAtLeast(0))
-        player.shuffleModeEnabled = saved.shuffle
+        if (saved.shuffle) CarQueue.restored(items, player.currentMediaItemIndex)
         player.repeatMode = saved.repeat
     }
 
@@ -1211,7 +1211,7 @@ class PlaybackService : MediaLibraryService() {
             items.map { SongRef.of(it.toSong()) }, player.currentMediaItemIndex, player.currentPosition,
             source = items.getOrNull(player.currentMediaItemIndex)?.queueSource ?: items.firstNotNullOfOrNull { it.queueSource },
             tiers = tiers.takeIf { t -> t.any { it != QueueTier.CONTEXT } },
-            shuffle = player.shuffleModeEnabled,
+            shuffle = player.shuffleModeEnabled || CarQueue.shuffling,
             repeat = player.repeatMode,
         )
     }
@@ -1505,25 +1505,6 @@ class PlaybackService : MediaLibraryService() {
         }
     }
 
-    /**
-     * The car's and the notification's shuffle button: the app's own shuffle, so it shows the same
-     * everywhere. The player's shuffle mode put songs added later, and those not played yet, behind
-     * the one playing, where they never came up.
-     */
-    private fun toggleShuffle() {
-        scope.launch {
-            val kept = connectPlayer
-            // None is kept while nothing has played for a while.
-            val p = kept ?: PlayerConnection(this@PlaybackService)
-            try {
-                if (kept == null) p.connect() else kotlinx.coroutines.withTimeoutOrNull(5_000) { p.connected.first { it } }
-                com.opentune.data.connect.ConnectionConnectPlayer { p }.setShuffle(p.shuffleMode.value == ShuffleMode.OFF, smart = false)
-            } finally {
-                if (kept == null) p.disconnect()
-            }
-        }
-    }
-
     private fun releaseConnect() {
         connectLetGo?.cancel()
         connectLetGo = null
@@ -1667,7 +1648,7 @@ class PlaybackService : MediaLibraryService() {
                 ACTION_LIKE -> player.currentMediaItem?.toSong()?.let { song ->
                     LibraryStore.setLiked(song, !LibraryStore.isLiked(song.videoId))
                 }
-                ACTION_SHUFFLE -> if (player is ExoPlayer) toggleShuffle() else player.shuffleModeEnabled = !player.shuffleModeEnabled
+                ACTION_SHUFFLE -> PlayerConnection(this@PlaybackService).toggleShuffle(player)
                 CarSeekControls.REPEAT, CarSeekControls.RADIO -> {
                     if (!hasCarControls(session, controller) || player !is ExoPlayer ||
                         com.opentune.data.connect.Connect.controlling.value != null
@@ -1732,9 +1713,10 @@ class PlaybackService : MediaLibraryService() {
             val queue = withContext(Dispatchers.IO) {
                 car.resolve(mediaItems, startIndex, startPositionMs, currentItem = current)
             }
-            // The app has put its own queue in order already.
-            if (controller.packageName == packageName || CarLibrary.keepsCurrentQueue(queue.mediaItems)) queue
-            else CarQueue.start(player, queue, shuffleAll = mediaItems.singleOrNull()?.mediaId?.startsWith(CarLibrary.SHUFFLE) == true)
+            val asked = mediaItems.singleOrNull()?.mediaId
+            // The app has put its own queue in order already, and one resumed goes on as it was.
+            if (controller.packageName == packageName || asked == CarLibrary.RESUME_QUEUE) queue
+            else CarQueue.start(player, queue, shuffleAll = asked?.startsWith(CarLibrary.SHUFFLE) == true)
         }
 
         override fun onGetLibraryRoot(
@@ -1852,7 +1834,7 @@ class PlaybackService : MediaLibraryService() {
     private fun mediaButtons(carControls: Boolean): List<CommandButton> {
         val player = mediaSession?.player
         val liked = player?.currentMediaItem?.mediaId?.let(LibraryStore::isLiked) == true
-        val shuffle = player?.shuffleModeEnabled == true || (player is ExoPlayer && CarQueue.shuffling)
+        val shuffle = player?.shuffleModeEnabled == true || CarQueue.shuffling
         if (!carControls || player !is ExoPlayer || com.opentune.data.connect.Connect.controlling.value != null) {
             return mediaButtons(liked, shuffle, player?.repeatMode ?: Player.REPEAT_MODE_OFF)
         }
