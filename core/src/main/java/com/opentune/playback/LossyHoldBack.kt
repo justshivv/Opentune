@@ -23,9 +23,10 @@ import androidx.media3.exoplayer.upstream.Allocator
  *   one): enough for it to start on its FLAC at once, not its whole file before it's reached.
  * While [whole] says so, a FLAC is fetched as far as any other stream instead.
  * - While [saving] (Data saver, see [com.opentune.data.DataPolicy]), for a song that comes over
- *   the network: the song playing at most [SAVING_AHEAD_US] ahead ([SAVING_FLAC_AHEAD_US] for a
- *   FLAC), a song after it its first [SAVING_NEXT_US] (enough to start at once, or to blend into;
- *   a FLAC song ahead as far as [whole] asks, a choice made for it), and while paused only
+ *   the network: at most [SAVING_AHEAD_US] past the place, in the song playing and on into the
+ *   next. Before that reaches it, the next has only its first [SAVING_NEXT_US] (enough to start at
+ *   once, or to blend into), all a FLAC gets ahead of its turn unless [whole] asks for more, a
+ *   choice made for it. While paused, only
  *   [SAVING_PAUSED_US] past the place ([SAVING_FLAC_PAUSED_US] for a FLAC), until play.
  * - A music video is capped at [videoAheadUs], bounding the video sample memory held ahead
  *   to the time cap and its resume gap instead of what the base control's time and byte
@@ -124,8 +125,8 @@ internal class LossyHoldBack(
                 (isFlac && !whole() && if (later) over(own, flacStartUs, rest) else over(ahead, flacAheadUs, rest)) ||
                 (item != null && streamed(item) && saving() && when {
                     !p.playWhenReady -> over(ahead, if (isFlac) SAVING_FLAC_PAUSED_US else SAVING_PAUSED_US, rest)
-                    later -> !(isFlac && whole()) && over(own, SAVING_NEXT_US, rest)
-                    isFlac -> over(ahead, SAVING_FLAC_AHEAD_US, rest)
+                    later -> !(isFlac && whole()) && over(own, SAVING_NEXT_US, rest) &&
+                        (over(ahead, SAVING_AHEAD_US, rest) || over(own, SAVING_START_US, rest))
                     // Just started, it may well be skipped: what's fetched past that is thrown away.
                     p.playbackPositionUs < SAVING_SETTLED_US -> over(ahead, SAVING_START_US, rest)
                     else -> over(ahead, SAVING_AHEAD_US, rest)
@@ -165,13 +166,11 @@ internal class LossyHoldBack(
     }
 
     companion object {
-        /** Saving data, how far ahead of the place the song playing is fetched. */
+        /** Saving data, how far past the place songs are fetched, a FLAC too: with less, a short stretch without signal stopped it. */
         const val SAVING_AHEAD_US = 120_000_000L
         /** Saving data, the same until the song has played [SAVING_SETTLED_US]. */
         const val SAVING_START_US = 60_000_000L
         const val SAVING_SETTLED_US = 30_000_000L
-        /** Saving data, a FLAC's: a minute of one is several megabytes, and a skip throws it away. */
-        const val SAVING_FLAC_AHEAD_US = 30_000_000L
         /** Saving data and paused, how far past the place is kept ready, so play starts at once. */
         const val SAVING_PAUSED_US = 30_000_000L
         const val SAVING_FLAC_PAUSED_US = 15_000_000L

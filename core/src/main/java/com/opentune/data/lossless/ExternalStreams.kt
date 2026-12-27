@@ -104,7 +104,10 @@ object ExternalStreams {
      */
     suspend fun findJioSaavn(song: Song, durationMs: Long): Rendition? {
         if (!allowed(false) || (saavnMissUntil[song.videoId] ?: 0) > now()) return null
-        cached(song.videoId)?.takeIf { it.mimeType == null }?.let { return it }
+        // A FLAC found for it isn't an answer while the connection is too slow for one.
+        val slow = slowHold()
+        cached(song.videoId)?.takeIf { it.mimeType == null && (!slow || !it.lossless || it.picked) }?.let { return it }
+        if (slow) saavnFor(song.videoId)?.let { return it }
         val lookup = saavnInFlight.computeIfAbsent(song.videoId) {
             background.async(start = kotlinx.coroutines.CoroutineStart.LAZY) { lookupJioSaavn(song, durationMs) }
         }
@@ -163,6 +166,17 @@ object ExternalStreams {
 
     /** Lossless is held back: sound is on the phone's speaker and the setting asks for that. */
     fun speakerHold(): Boolean = AppSettings.playback.value.losslessOffSpeaker && AppSettings.onPhoneSpeaker()
+
+    /** The connection couldn't keep up with lossless lately: no song is started on it or moved to it. One already on it isn't cut off. */
+    fun slowHold(): Boolean = LosslessHold.now.holds(::onMobileData)
+
+    @Volatile private var lastOnMobile = false
+
+    /** On mobile data, or on it last with no signal now: a gap in it is no Wi-Fi, and one in Wi-Fi no weak mobile signal. */
+    fun onMobileData(): Boolean {
+        AppSettings.unmeteredNow()?.let { lastOnMobile = !it }
+        return lastOnMobile
+    }
 
     private val losslessInFlight = ConcurrentHashMap<String, kotlinx.coroutines.Deferred<Rendition?>>()
 

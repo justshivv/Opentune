@@ -70,6 +70,16 @@ class TrackerGuardTest {
         assertFalse(g.broke("page blank"))
     }
 
+    @Test fun aFailureThatMayBeTheConnectionsIsntRemembered() {
+        val memory = Memory()
+        val g = guard(memory)
+        g.shouldBlock("www.googletagmanager.com")
+        assertTrue(g.broke("load error -2", remember = false))
+        assertFalse(g.blocking)
+        assertTrue(memory.off.isEmpty())
+        assertTrue(guard(memory).blocking)
+    }
+
     @Test fun theNextSignInStartsWithoutBlockingWhileTheMemoryHolds() {
         val memory = Memory()
         guard(memory).apply { shouldBlock("www.googletagmanager.com"); broke("page blank") }

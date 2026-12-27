@@ -2576,7 +2576,7 @@ private fun settingsSections(
                     NavRow(
                         "Downloaded songs",
                         onOpenDownloads,
-                        summary = com.opentune.i18n.Tr.f("{0} songs · {1}", done.size, Formatter.formatShortFileSize(context, done.sumOf { it.bytes })),
+                        summary = com.opentune.i18n.Tr.f("{0} songs · {1}", done.count { !com.opentune.data.download.isSpoken(it) }, Formatter.formatShortFileSize(context, done.sumOf { it.bytes })),
                         icon = ImageVector.vectorResource(AppIcons.DownloadDone),
                     )
                 },

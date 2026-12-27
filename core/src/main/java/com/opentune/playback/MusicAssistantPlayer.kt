@@ -547,7 +547,8 @@ class MusicAssistantPlayer(
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
-        Log.w(TAG, "couldn't cast ${item.mediaId}", e)
+        if (com.opentune.data.download.spokenDownload(item.mediaId)) Log.w(TAG, "Could not cast spoken audio")
+        else Log.w(TAG, "couldn't cast ${item.mediaId}", e)
         null
     }
 

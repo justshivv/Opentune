@@ -4,6 +4,7 @@ import android.content.Context
 import com.opentune.data.DebugLog as Log
 import com.opentune.data.library.LibraryStore
 import com.opentune.data.library.SongRef
+import com.opentune.data.model.Song
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
@@ -116,7 +117,8 @@ object SpotifySync {
     }
 
     @Serializable
-    private data class Saved(val lastSynced: Long = 0, val found: Map<String, SongRef> = emptyMap(), val mixes: List<Mix> = emptyList(), val creditsReset: Boolean = false, val lastAttempt: Long = 0)
+    private data class Saved(val lastSynced: Long = 0, val found: Map<String, SongRef> = emptyMap(), val mixes: List<Mix> = emptyList(), val creditsReset: Boolean = false, val lastAttempt: Long = 0,
+        val missed: Map<String, Long> = emptyMap())
 
     /** The fewest songs found for a mix to be worth showing. */
     private const val MIX_MIN = 6
@@ -160,6 +162,8 @@ object SpotifySync {
     private var file: File? = null
     /** YouTube Music's song for each Spotify song id found so far. */
     private val found = ConcurrentHashMap<String, SongRef>()
+    /** When each Spotify song id was last searched for with nothing close enough found (see [spotifyMissStands]). */
+    private val missed = ConcurrentHashMap<String, Long>()
     /** Matches saved before credits were kept whole: used only when a song's new search fails. */
     private val earlier = ConcurrentHashMap<String, SongRef>()
     /** Reading the saved state; a sync waits for it. */
@@ -182,6 +186,8 @@ object SpotifySync {
                 // again, so their credits come back whole; they are kept aside
                 // for a song whose new search fails, which keeps its old match.
                 if (saved.creditsReset) found.putAll(saved.found) else earlier.putAll(saved.found)
+                val now = System.currentTimeMillis()
+                missed.putAll(saved.missed.filterValues { spotifyMissStands(it, now) })
                 _mixes.value = saved.mixes
                 _status.update { it.copy(lastSynced = saved.lastSynced, lastAttempt = saved.lastAttempt) }
             }
@@ -333,6 +339,9 @@ object SpotifySync {
                     )
                 }
             }
+            // Signing in asks for every song afresh, but only once: picking up after a lost
+            // connection doesn't search again for the ones already not found.
+            if (request.force && act.trigger != Trigger.RECONNECT) missed.clear()
             // The attempt is kept before reading, so a failure (or the
             // app dying mid-read) backs automatic looks off instead of
             // re-triggering on every page and tab.
@@ -491,7 +500,7 @@ object SpotifySync {
                 // Nothing read or nothing found (a failed read, YouTube Music refusing searches):
                 // the songs kept stay, and no version is kept, so the next sync reads it again
                 // instead of holding an empty playlist as up to date for good.
-                com.opentune.data.DebugLog.i(TAG, "${list.name}: no songs this time (${items.size} read); trying again next sync")
+                com.opentune.data.DebugLog.i(TAG, "${list.name}: no songs this time (${items.size} read); reading it again next sync")
                 LibraryStore.putSpotifyPlaylistRefs(list.id, list.name, have[list.id]?.songs.orEmpty(), null, list.imageUrl)
             } else {
                 LibraryStore.putSpotifyPlaylistRefs(list.id, list.name, songs, revision, list.imageUrl)
@@ -541,14 +550,26 @@ object SpotifySync {
         save(gen, _status.value.lastSynced)
     }
 
-    /** Each song found on YouTube Music, in order; ones not found are left out. */
-    private suspend fun matchAll(items: List<SpotifyLibrary.Item>): List<SongRef> = coroutineScope {
+    /** A song's search, replaced in tests. */
+    internal var search: suspend (Spotify.Track, answered: (Int) -> Unit) -> Song? = { track, answered -> PlaylistImport.match(track, answered = answered) }
+
+    /**
+     * Each song found on YouTube Music, in order; ones not found are left out, and not searched
+     * for again for a while.
+     */
+    internal suspend fun matchAll(items: List<SpotifyLibrary.Item>): List<SongRef> = coroutineScope {
         val gate = Semaphore(PARALLEL)
+        val now = System.currentTimeMillis()
+        // Explicit songs are kept out of the answers then: not finding one says nothing of YouTube Music.
+        fun hidden() = com.opentune.data.settings.AppSettings.library.value.hideExplicit
         items.map { item ->
             async {
-                val ref = found[item.uri] ?: gate.withPermit {
+                val ref = found[item.uri] ?: if (spotifyMissStands(missed[item.uri], now)) null else gate.withPermit {
                     val matched = try {
-                        PlaylistImport.match(item.track)
+                        var given = 0
+                        val hid = hidden()
+                        // An empty answer may be YouTube Music turning searches away, or part of one that failed.
+                        search(item.track) { given = it }.also { if (it == null && given > 0 && !hid && !hidden()) missed[item.uri] = now }
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
@@ -568,10 +589,19 @@ object SpotifySync {
     private fun save(gen: Long, lastSynced: Long) {
         if (!isCurrent(gen)) return
         val f = file ?: return
-        runCatching { f.writeText(json.encodeToString(Saved.serializer(), Saved(lastSynced, HashMap(found), _mixes.value, creditsReset, _status.value.lastAttempt))) }
+        runCatching { f.writeText(json.encodeToString(Saved.serializer(), Saved(lastSynced, HashMap(found), _mixes.value, creditsReset, _status.value.lastAttempt, HashMap(missed)))) }
             .onFailure { Log.w(TAG, "couldn't save", it) }
     }
 }
+
+private const val MISS_MS = 7 * 24 * 60 * 60_000L
+
+/**
+ * Whether a song not found at [at] is still taken as not on YouTube Music: for a week, after
+ * which it's searched for again the next time its playlist is read. A playlist that had changed
+ * used to search for all its missing songs each time, hundreds of them in a long one.
+ */
+internal fun spotifyMissStands(at: Long?, now: Long): Boolean = at != null && now - at in 0 until MISS_MS
 
 /**
  * Whether an automatic look is due: the last completed sync is at least

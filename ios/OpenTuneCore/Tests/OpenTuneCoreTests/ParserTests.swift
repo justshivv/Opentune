@@ -234,6 +234,25 @@ final class LibraryTests: XCTestCase {
         XCTAssertTrue(third.searches.isEmpty)
     }
 
+    func testALibraryThatCannotBeReadIsKeptAside() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        LibraryStore(directory: folder).toggleLike(Song(videoId: "a", title: "A", artist: "X"))
+        let file = folder.appendingPathComponent("library.json")
+        // One entry that can't be read is enough to fail the whole file.
+        let broken = try String(contentsOf: file, encoding: .utf8).replacingOccurrences(of: "\"videoId\"", with: "\"id\"")
+        try broken.write(to: file, atomically: true, encoding: .utf8)
+
+        let store = LibraryStore(directory: folder)
+        XCTAssertTrue(store.liked.isEmpty)
+        store.recordSearch("something")
+
+        let aside = try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { $0.hasPrefix("library-unreadable") }
+        XCTAssertEqual(aside.count, 1)
+        XCTAssertEqual(try String(contentsOf: folder.appendingPathComponent(try XCTUnwrap(aside.first)), encoding: .utf8), broken)
+        XCTAssertEqual(LibraryStore(directory: folder).searches, ["something"])
+    }
+
     func testALibraryFromBeforePlaylistsStillOpens() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }

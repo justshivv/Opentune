@@ -240,6 +240,7 @@ class MaClient(
                 throw MaException(MaException.TIMED_OUT, "No answer from $url")
             }
         } catch (e: Exception) {
+            handshake.cancel()
             socket?.cancel()
             socket = null
             throw e
@@ -292,6 +293,14 @@ class MaClient(
     private inner class Listener(private val handshake: CompletableDeferred<MaServerInfo>) : WebSocketListener() {
         /** The server's first message has come; everything after it (the `auth` reply too) is a reply or an event. */
         @Volatile private var greeted = false
+
+        /**
+         * Taken as the connection here, before anything the server says is read: on the home network its
+         * first words can come before [connect] has the socket in hand, and they were dropped as another's.
+         */
+        override fun onOpen(webSocket: WebSocket, response: Response) {
+            if (ready === handshake && !handshake.isCompleted) socket = webSocket
+        }
 
         override fun onMessage(webSocket: WebSocket, text: String) {
             if (webSocket !== socket) return
@@ -367,9 +376,10 @@ class MaClient(
     }
 
     private fun lost(ws: WebSocket, handshake: CompletableDeferred<MaServerInfo>, cause: Throwable) {
+        // Told first: it can fail before [connect] has the socket in hand, which waits on this.
+        if (!handshake.isCompleted) handshake.completeExceptionally(cause)
         if (ws !== socket) return
         socket = null
-        if (!handshake.isCompleted) handshake.completeExceptionally(cause)
         waiting.values.forEach { it.completeExceptionally(MaException(MaException.LOST, "Connection lost")) }
         _link.update { if (it.state == MaLink.State.OPEN) it.copy(state = MaLink.State.LOST) else it }
         if (refusal != null || users == 0 || retry?.isActive == true) return

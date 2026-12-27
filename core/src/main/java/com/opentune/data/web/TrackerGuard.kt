@@ -84,14 +84,15 @@ class TrackerGuard(
     /**
      * The page failed (blank, stalled, error on the page itself). Returns true when this is the
      * moment to load it again without blocking. Only when something was actually blocked: a failure
-     * with nothing blocked is not ours to fix, and loading again would change nothing.
+     * with nothing blocked is not ours to fix, and loading again would change nothing. [remember]
+     * for a sign a lost connection or a server's fault doesn't give; else the next sign-in blocks again.
      */
     @Synchronized
-    fun broke(reason: String): Boolean {
+    fun broke(reason: String, remember: Boolean = true): Boolean {
         if (!blocking || blocked.get() == 0) return false
         blocking = false
-        memory.switchedOff(site, now())
-        log("Tracker blocking switched off for $site after ${blocked.get()} blocked request(s): $reason")
+        if (remember) memory.switchedOff(site, now())
+        log("Tracker blocking switched off for $site ${if (remember) "from now on" else "this time"} after ${blocked.get()} blocked request(s): $reason")
         return true
     }
 

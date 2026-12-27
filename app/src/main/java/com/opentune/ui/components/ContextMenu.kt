@@ -362,7 +362,7 @@ fun SongContextMenu(
         if (actions != null) add(MenuEntry("Dislike", ImageVector.vectorResource(AppIcons.ThumbDownOffAlt), 0) { actions.dislike(song) })
         add(MenuEntry("Add to playlist", ImageVector.vectorResource(AppIcons.PlaylistAdd), 0) { next = "playlist" })
         onRemoveFromPlaylist?.let { add(MenuEntry("Remove from this playlist", ImageVector.vectorResource(AppIcons.RemoveCircleOutline), 0) { it() }) }
-        if (!local) add(
+        if (com.opentune.data.download.downloadable(song.videoId)) add(
             when (download?.state) {
                 DownloadState.DONE -> MenuEntry("Remove download", ImageVector.vectorResource(AppIcons.DeleteOutline)) { Downloads.remove(context, download.song.videoId) }
                 DownloadState.QUEUED, DownloadState.DOWNLOADING -> MenuEntry("Cancel download", ImageVector.vectorResource(AppIcons.DeleteOutline)) { Downloads.remove(context, download.song.videoId) }

@@ -328,6 +328,16 @@ object Cast {
             val hls = Radio.station(id)?.hls == true
             return@withContext media(url, if (hls) "application/x-mpegurl" else "audio/mpeg", live = true)
         }
+        if (com.opentune.data.download.spokenDownload(id)) {
+            Downloads.fileFor(id)?.let { file ->
+                val type = when (file.extension) {
+                    "wav" -> "audio/wav"
+                    "aac" -> "audio/aac"
+                    else -> typeOf(file.extension) ?: "audio/mpeg"
+                }
+                return@withContext media(publish(CastServer.Source.OnPhone(file, type), host), type)
+            }
+        }
         if (com.opentune.data.audiobooks.Audiobooks.isChapter(id)) {
             return@withContext media(com.opentune.data.audiobooks.Audiobooks.urlOf(id), "audio/mpeg")
         }
@@ -392,7 +402,7 @@ object Cast {
     /** Looks up [item]'s stream ahead of time, when it's a YouTube song, so casting it starts at once. */
     suspend fun warm(item: MediaItem) = withContext(Dispatchers.IO) {
         val id = item.mediaId
-        if (Radio.isRadio(id) || LocalMusic.isLocal(id) || Subsonic.isSubsonic(id) || com.opentune.data.telegram.Telegram.isTelegram(id) || Downloads.fileFor(id) != null) return@withContext
+        if (!com.opentune.data.isYouTubeId(id) || Downloads.fileFor(id) != null) return@withContext
         runCatching { youtube(id, fresh = false) }
         Unit
     }

@@ -25,6 +25,7 @@ object Core {
      */
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     fun init(app: Application, phone: Boolean = true, form: String = if (phone) "phone" else "tv") {
+        AppLog.keepIn(app.noBackupFilesDir)
         // Media3's warnings and errors (a failed load, a decoder that won't
         // start) into the app's own log as well as logcat, for "Copy log".
         androidx.media3.common.util.Log.setLogger(object : androidx.media3.common.util.Log.Logger {

@@ -12,6 +12,7 @@ import org.bytedeco.ffmpeg.global.avcodec
 import org.bytedeco.javacv.FFmpegFrameRecorder
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -107,6 +108,74 @@ class PlayerFlowTest {
             assertNull(crashed.get())
         } finally {
             Thread.setDefaultUncaughtExceptionHandler(before)
+        }
+    }
+
+    @Test fun aSongLoadedPausedStaysSilentOverOnePlaying() {
+        CaptureDevice.install(paced = true)
+        Player.playAll(listOf(song("paused-before", 440.0, 10.0)), 0)
+        waitFor(5_000, "the first song") { Player.positionMs() > 300 }
+        Player.playAll(listOf(song("paused-over", 880.0, 10.0)), 0, atMs = 2_000, paused = true)
+        waitFor(5_000, "the paused song to load") { !Player.loading.value }
+        Thread.sleep(500)
+        assertFalse(Player.playing.value)
+        assertEquals(2_000.0, Player.positionMs().toDouble(), 50.0)
+        Player.play()
+        waitFor(5_000, "it to play from there") { Player.playing.value && Player.positionMs() > 2_300 }
+    }
+
+    @Test fun aSongPausedWhileItLoadsIsShownPaused() {
+        CaptureDevice.install(paced = true)
+        Player.playAll(listOf(song("paused-loading", 440.0, 5.0)), 0)
+        Player.pause()
+        waitFor(5_000, "the song to load") { !Player.loading.value }
+        Thread.sleep(300)
+        assertFalse(Player.playing.value)
+    }
+
+    @Test fun pauseAfterASongThatCouldNotPlayDoesNotOpenItAgain() {
+        CaptureDevice.install(paced = true)
+        files["gone-pause"] = Files.createTempDirectory("gone").resolve("missing.flac").toString()
+        Player.playAll(listOf(Song("gone-pause", "Gone", "Test", null)), 0)
+        waitFor(6_000, "the failure") { Player.error.value == "Couldn't play Gone" }
+        Player.pause()
+        assertFalse(Player.loading.value)
+        assertEquals("Couldn't play Gone", Player.error.value)
+    }
+
+    @Test fun playAfterTheLastSongPlaysItAgain() {
+        val autoplay = AppSettings.playback.value.autoplay
+        Player.upNextFor = { emptyList() }
+        try {
+            // AutoPlay off, and on with nothing found to follow.
+            for (on in listOf(false, true)) {
+                CaptureDevice.install(paced = true)
+                AppSettings.updatePlayback { it.copy(autoplay = on) }
+                Player.playAll(listOf(song("last-$on", 440.0, 2.0)), 0)
+                waitFor(6_000, "the song to end") { !Player.wantsPlay.value }
+                Player.toggle()
+                waitFor(3_000, "it to play again") { Player.playing.value && Player.positionMs() in 100..1_500 }
+                waitFor(6_000, "it to end again") { !Player.wantsPlay.value }
+                Player.seekTo(1_000)
+                waitFor(3_000, "the seek after the end") { !Player.loading.value && Player.positionMs() in 900..1_100 }
+                assertFalse(Player.playing.value)
+            }
+        } finally {
+            Player.upNextFor = null
+            AppSettings.updatePlayback { it.copy(autoplay = autoplay) }
+        }
+    }
+
+    @Test fun mutingRemembersTheVolume() {
+        val was = Player.volume.value
+        try {
+            Player.setVolume(0.2)
+            Player.toggleMute()
+            assertEquals(0.0, Player.volume.value, 0.0)
+            Player.toggleMute()
+            assertEquals(0.2, Player.volume.value, 0.0)
+        } finally {
+            Player.setVolume(was)
         }
     }
 

@@ -1,7 +1,9 @@
 package com.opentune.playback
 
 import com.opentune.data.connect.meant
+import com.opentune.data.lossless.Draining
 import com.opentune.data.lossless.ExternalStreams
+import com.opentune.data.lossless.LosslessHold
 import com.opentune.data.lossless.SourceRegistry
 import com.opentune.data.lossless.SourceTier
 import com.opentune.data.model.artworkAt
@@ -54,6 +56,7 @@ import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.collect.ImmutableList
 import kotlinx.coroutines.guava.future
 import com.opentune.data.DebugLog as Log
+import com.opentune.data.download.spokenDownload
 import com.opentune.data.isYouTubeId
 import com.opentune.data.subsonic.Subsonic
 import com.opentune.data.listenbrainz.ListenBrainz
@@ -358,7 +361,9 @@ class PlaybackService : MediaLibraryService() {
         val stashed = videoAudioStash?.takeIf { it.first == id }?.second
         val token = stashed?.let(::startupToken)
         val selected = if (token != null) startupSelections[token]?.selected else stashed
-        return videoAudioUri(id, stashed, selected, ExternalStreams.cached(id))
+        return videoAudioUri(id, stashed, selected, ExternalStreams.cached(id)?.let {
+            if (it.lossless && !it.picked && ExternalStreams.slowHold()) ExternalStreams.saavnFor(id) else it
+        })
     }
 
     /**
@@ -540,7 +545,8 @@ class PlaybackService : MediaLibraryService() {
                 // Lossless for the song playing now, and for the next two readied ahead with Preload
                 // upcoming songs on (see prefetchAhead): any other song ExoPlayer opens early starts on
                 // YouTube or JioSaavn, and its FLAC is fetched once it plays (scheduleUpgrade).
-                val selection = StartupSelection(mediaItem.toSong(), uri, losslessNow = { nowPlayingId.let { it == null || it == id } || id in losslessAhead })
+                val selection = StartupSelection(mediaItem.toSong(), uri, losslessNow = { nowPlayingId.let { it == null || it == id } || id in losslessAhead },
+                    keptWhole = { keptWhole(externalStreamUri(id, it.key)) })
                 // Selection wraps the cache, so external audio never enters a YouTube cache entry.
                 val choosing = ResolvingDataSource.Factory(cached) { spec ->
                     startupSelections[token] = selection
@@ -647,7 +653,9 @@ class PlaybackService : MediaLibraryService() {
             .setMediaSourceFactory(qualitySources)
             .setLoadControl(
                 LossyHoldBack(loadControl, LOSSY_AHEAD_MS * 1_000L, FLAC_AHEAD_MS * 1_000L,
-                    flac = { item -> item.localConfiguration?.uri?.let { externalStreamKeyOf(selectedUri(it)) } != null },
+                    // JioSaavn's isn't one; a stream no longer on record is taken for one.
+                    flac = { item -> item.localConfiguration?.uri?.let { externalStreamKeyOf(selectedUri(it)) }
+                        ?.let { ExternalStreams.get(item.mediaId, it)?.lossless != false } == true },
                     flacStartUs = FLAC_START_AHEAD_MS * 1_000L,
                     playing = { nowPlayingId },
                     whole = { wholeFlacAhead },
@@ -693,6 +701,12 @@ class PlaybackService : MediaLibraryService() {
         player.addListener(playerListener)
         player.addAnalyticsListener(PipelineTelemetry)
         player.addAnalyticsListener(periodWatch)
+        player.addAnalyticsListener(object : androidx.media3.exoplayer.analytics.AnalyticsListener {
+            override fun onBandwidthEstimate(eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, totalLoadTimeMs: Int, totalBytesLoaded: Long, bitrateEstimate: Long) {
+                // A switch's own player and a blend's share the meter, and hold its connection open with nothing left to fetch.
+                if (!PlaybackRequests.switchingStream && crossfade?.blending != true) LosslessHold.now.fetched(totalBytesLoaded, totalLoadTimeMs.toLong())
+            }
+        })
         // Where the song is being heard, for pictures that move with
         // the sound; read on the main thread, where the player lives.
         // The stem room delays the sound by its sorting window; the
@@ -888,7 +902,7 @@ class PlaybackService : MediaLibraryService() {
                             )
                         }
                         // Then the network, into the same cache, YouTube's stream or a FLAC alike: the end
-                        // of the song playing (a FLAC is fetched only half a minute to a minute ahead, so
+                        // of the song playing (a FLAC is fetched only two minutes ahead, so
                         // its end often isn't in yet when it's read) and the next song's first half minute
                         // (under Data saver only its first 10 s are fetched ahead). The player then plays
                         // those bytes from the cache.
@@ -987,6 +1001,7 @@ class PlaybackService : MediaLibraryService() {
             }
         }
         scope.launch { guardQuality() }
+        scope.launch { guardBuffer() }
         // A stream picked in Search's Add-ons tab that came in after its song had started.
         scope.launch {
             PlaybackRequests.picked.collect { id ->
@@ -1008,7 +1023,7 @@ class PlaybackService : MediaLibraryService() {
                 if (player.currentMediaItem?.mediaId != id) return@collect
                 upgradeJob?.join()
                 if (player.currentMediaItem?.mediaId != id || id == tooSlowFor) return@collect
-                val better = ExternalStreams.cached(id)?.takeIf { it.lossless && ExternalStreams.allowed(true) } ?: return@collect
+                val better = ExternalStreams.cached(id)?.takeIf { it.lossless && losslessWanted() } ?: return@collect
                 val playing = player.currentMediaItem?.localConfiguration?.uri ?: return@collect
                 // A better stream answering late never takes a song out of
                 // video mode: the user picked the picture over the upgrade.
@@ -1101,6 +1116,7 @@ class PlaybackService : MediaLibraryService() {
         }
         // Likes changed anywhere (the app, the widget) show on the heart at once.
         scope.launch { LibraryStore.liked.collect { refreshButtons() } }
+        scope.launch { CarQueue.changes.collect { refreshButtons() } }
         scope.launch {
             combine(
                 History.records,
@@ -1230,12 +1246,14 @@ class PlaybackService : MediaLibraryService() {
         val saved = QueueStore.load() ?: return
         val items = saved.songs.mapIndexed { i, ref ->
             ref.toSong().copy(queueTier = saved.tiers?.getOrNull(i) ?: QueueTier.CONTEXT, queueSource = saved.source).toMediaItem()
+                .let { item -> placeAfterRestart(saved, i)?.let(item::atListPosition) ?: item }
         }
         // A saved queue with no songs in it has no index to start at.
         if (items.isEmpty()) return
         player.setMediaItems(items, saved.index.coerceIn(items.indices), saved.positionMs.coerceAtLeast(0))
         restoredEpisode = items[saved.index.coerceIn(items.indices)].mediaId
-        player.shuffleModeEnabled = saved.shuffle
+        if (saved.shuffle && saved.mixed) CarQueue.restored(items, player.currentMediaItemIndex, saved.order)
+        else player.shuffleModeEnabled = saved.shuffle
         player.repeatMode = saved.repeat
     }
 
@@ -1270,6 +1288,8 @@ class PlaybackService : MediaLibraryService() {
             }
         }
         player.addListener(watch)
+        // With no song to move, the player says nothing of it.
+        val shuffles = scope.launch { CarQueue.changes.collect { touched = true } }
         try {
             while (true) {
                 delay(QUEUE_SAVE_MS)
@@ -1291,6 +1311,7 @@ class PlaybackService : MediaLibraryService() {
                 withContext(Dispatchers.IO) { QueueStore.save(saved) }
             }
         } finally {
+            shuffles.cancel()
             player.removeListener(watch)
         }
     }
@@ -1303,7 +1324,10 @@ class PlaybackService : MediaLibraryService() {
             items.map { SongRef.of(it.toSong()) }, player.currentMediaItemIndex, player.currentPosition,
             source = items.getOrNull(player.currentMediaItemIndex)?.queueSource ?: items.firstNotNullOfOrNull { it.queueSource },
             tiers = tiers.takeIf { t -> t.any { it != QueueTier.CONTEXT } },
-            shuffle = player.shuffleModeEnabled,
+            shuffle = player.shuffleModeEnabled || CarQueue.shuffling(player),
+            mixed = !player.shuffleModeEnabled && CarQueue.shuffling(player),
+            order = CarQueue.order(),
+            places = items.map { it.albumSpot.run { trackNumber?.takeIf { n -> n > 0 } ?: listPosition } }.takeIf { p -> p.any { it != null } },
             repeat = player.repeatMode,
         )
     }
@@ -1597,6 +1621,9 @@ class PlaybackService : MediaLibraryService() {
         }
     }
 
+    /** Works the shuffle buttons of the car and the notification; never connected, only for what it does to a queue. */
+    private val shuffler = lazy { PlayerConnection(this) }
+
     private fun releaseConnect() {
         connectLetGo?.cancel()
         connectLetGo = null
@@ -1609,6 +1636,7 @@ class PlaybackService : MediaLibraryService() {
     override fun onDestroy() {
         carConnection?.type?.removeObserver(carConnectionObserver)
         carConnection = null
+        if (shuffler.isInitialized()) shuffler.value.disconnect()
         if (com.opentune.playback.nativeout.NativeOutputProvider.onBitPerfectDsp === bitPerfectDspHook) {
             com.opentune.playback.nativeout.NativeOutputProvider.onBitPerfectDsp = null
         }
@@ -1743,7 +1771,9 @@ class PlaybackService : MediaLibraryService() {
                 ACTION_LIKE -> player.currentMediaItem?.toSong()?.let { song ->
                     LibraryStore.setLiked(song, !LibraryStore.isLiked(song.videoId))
                 }
-                ACTION_SHUFFLE -> player.shuffleModeEnabled = !player.shuffleModeEnabled
+                // A speaker has a shuffle of its own, one command rather than its whole queue sent again.
+                ACTION_SHUFFLE -> if (player is MusicAssistantPlayer) player.shuffleModeEnabled = !player.shuffleModeEnabled
+                    else shuffler.value.toggleShuffle(player)
                 CarSeekControls.REPEAT, CarSeekControls.RADIO -> {
                     if (!hasCarControls(session, controller) || player !is ExoPlayer ||
                         com.opentune.data.connect.Connect.controlling.value != null
@@ -1793,7 +1823,10 @@ class PlaybackService : MediaLibraryService() {
             controller: MediaSession.ControllerInfo,
             mediaItems: MutableList<MediaItem>,
         ): ListenableFuture<MutableList<MediaItem>> = scope.future {
-            withContext(Dispatchers.IO) { mediaItems.map { car.toQueueItem(it) }.toMutableList() }
+            withContext(Dispatchers.IO) { mediaItems.flatMap {
+                // The car's Shuffle row stands for its whole list.
+                if (it.mediaId.startsWith(CarLibrary.SHUFFLE)) car.resolve(listOf(it), 0, 0L).mediaItems.mapIndexed { i, song -> song.atListPosition(i) }.shuffled() else listOf(car.toQueueItem(it))
+            }.toMutableList() }
         }
 
         override fun onSetMediaItems(
@@ -1805,9 +1838,13 @@ class PlaybackService : MediaLibraryService() {
         ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> = scope.future {
             val player = mediaSession.player
             val current = if (player is FadingSessionPlayer || player is MusicAssistantPlayer) player.currentMediaItem else null
-            withContext(Dispatchers.IO) {
+            val queue = withContext(Dispatchers.IO) {
                 car.resolve(mediaItems, startIndex, startPositionMs, currentItem = current)
             }
+            val asked = mediaItems.singleOrNull()?.mediaId
+            // The app has put its own queue in order already, and one resumed goes on as it was.
+            if (controller.packageName == packageName || asked == CarLibrary.RESUME_QUEUE) queue
+            else CarQueue.start(player, queue, shuffleAll = asked?.startsWith(CarLibrary.SHUFFLE) == true)
         }
 
         override fun onGetLibraryRoot(
@@ -1925,7 +1962,7 @@ class PlaybackService : MediaLibraryService() {
     private fun mediaButtons(carControls: Boolean): List<CommandButton> {
         val player = mediaSession?.player
         val liked = player?.currentMediaItem?.mediaId?.let(LibraryStore::isLiked) == true
-        val shuffle = player?.shuffleModeEnabled == true
+        val shuffle = player != null && (player.shuffleModeEnabled || (player !is MusicAssistantPlayer && CarQueue.shuffling(player)))
         if (!carControls || player !is ExoPlayer || com.opentune.data.connect.Connect.controlling.value != null) {
             return mediaButtons(liked, shuffle, player?.repeatMode ?: Player.REPEAT_MODE_OFF)
         }
@@ -2083,6 +2120,9 @@ class PlaybackService : MediaLibraryService() {
             })
         }
         if (songs.isNotEmpty()) {
+            // A new queue: a shuffle of the last one goes with it.
+            SingleSongPlayback.reset(null, null)
+            if (player !is MusicAssistantPlayer && player.shuffleModeEnabled) player.shuffleModeEnabled = false
             player.setMediaItems(songs.map { it.toMediaItem() }, 0, 0L)
             player.prepare()
         }
@@ -2377,7 +2417,7 @@ class PlaybackService : MediaLibraryService() {
         override fun onPlayerError(error: PlaybackException) {
             val item = mediaSession?.player?.currentMediaItem
             val external = item?.localConfiguration?.uri?.let(::externalStreamKeyOf) != null
-            if (external) Log.e(TAG, "External playback failed: ${error.errorCodeName}")
+            if (external || item?.mediaId?.let(::spokenDownload) == true) Log.e(TAG, "External playback failed: ${error.errorCodeName}")
             else Log.e(TAG, "Playback error on ${item?.mediaId}: ${error.errorCodeName}", error)
             recover(error)
         }
@@ -3228,7 +3268,7 @@ class PlaybackService : MediaLibraryService() {
             revertHold = revertHold - id
         }
         if (id != stalls.first || asked) { stalls = "" to 0; tooSlowFor = null }
-        if (asked) shortStalls.clear()
+        if (asked) { shortStalls.clear(); LosslessHold.now.end() }
         if (id == tooSlowFor) return
         // Video mode is a rendition the user picked: upgrading it away would
         // swap the picture out from under them mid-song. Its audio side
@@ -3247,7 +3287,7 @@ class PlaybackService : MediaLibraryService() {
         // A song whose source isn't chosen yet may well start on its FLAC: "upgrading" waits for that.
         val token = startupToken(uri)
         fun choosing() = token != null && startupSelections[token]?.selected == null
-        fun announce() { if (asked || (!quiet && ExternalStreams.allowed(true))) NerdStats.onUpgrade(id) }
+        fun announce() { if (asked || (!quiet && losslessWanted())) NerdStats.onUpgrade(id) }
         if (!choosing()) announce()
         // Asked for from the menu: say how it went, whatever the outcome.
         fun tell(message: String) { if (asked) PlaybackRequests.report(message) }
@@ -3281,14 +3321,14 @@ class PlaybackService : MediaLibraryService() {
             if (alreadyExternal() && !force) return@launch
             // While a FLAC may replace it, the stream playing now is fetched only a minute ahead.
             // The account's own better stream (Premium's 256 kbps) replaces it the same way.
-            if (ExternalStreams.allowed(true) || AppSettings.playback.value.qualityUpgrade) lossyHeldBack = coroutineContext[Job]
+            if (losslessWanted() || AppSettings.playback.value.qualityUpgrade) lossyHeldBack = coroutineContext[Job]
             val duration = player.duration.takeIf { it > 0 } ?: item.toSong().durationMillis()
             // The FLAC search (every add-on at once) and JioSaavn go out together, and
             // whichever answers first is acted on. JioSaavn usually does and is played
             // while the FLAC is still being verified; a verified FLAC then takes over,
             // so a lossy stream found first never keeps a lossless one from playing,
             // and a FLAC found first doesn't wait for JioSaavn at all.
-            val flac = if (Podcasts.isEpisode(id)) null else async {
+            val flac = if (Podcasts.isEpisode(id) || ExternalStreams.slowHold()) null else async {
                 ExternalStreams.find(item.toSong(), duration, force = force,
                     beforePlayback = AppSettings.effectiveAudioQuality == com.opentune.data.settings.AudioQuality.MAX,
                     losslessOnly = true)
@@ -3338,7 +3378,7 @@ class PlaybackService : MediaLibraryService() {
             if (player.currentMediaItem?.mediaId != id) return@launch
             val playing = player.currentMediaItem?.localConfiguration?.uri ?: return@launch
             updateExternalStats()
-            if (lossless != null && ExternalStreams.allowed(lossless.lossless)) {
+            if (lossless != null && ExternalStreams.allowed(lossless.lossless) && !(lossless.lossless && ExternalStreams.slowHold())) {
                 val existing = externalStreamKeyOf(selectedUri(playing))?.let { ExternalStreams.get(id, it) }
                 if (existing?.lossless == true && com.opentune.data.addons.AddonResolver.qualityScore(lossless.bits, lossless.sampleRate, lossless.codec) <=
                     com.opentune.data.addons.AddonResolver.qualityScore(existing.bits, existing.sampleRate, existing.codec)) { tell("Already playing the best quality there is for this song"); return@launch }
@@ -3349,7 +3389,7 @@ class PlaybackService : MediaLibraryService() {
                 if (player.duration > 0 && left < UPGRADE_MIN_REMAINING_MS) { tell("Too close to the end of the song to switch"); return@launch }
                 val candidates = ExternalStreams.alternatives(id).ifEmpty { listOf(lossless) }
                 val ok = swapToBestAnswering(player, id, candidates, existing, quiet = quiet || (retries > 0 && !asked))
-                if (!ok && player.currentMediaItem?.mediaId == id) {
+                if (!ok && player.currentMediaItem?.mediaId == id && !ExternalStreams.slowHold()) {
                     ExternalStreams.swapFailed(id, swapNotes.map { (provider, why) -> "$provider: $why" })
                     updateExternalStats()
                 }
@@ -3448,14 +3488,14 @@ class PlaybackService : MediaLibraryService() {
             val uri = selectedUri(raw)
             val playing = externalStreamKeyOf(uri)?.let { ExternalStreams.get(id, it) }
             fun score(r: ExternalStreams.Rendition) = com.opentune.data.addons.AddonResolver.qualityScore(r.bits, r.sampleRate, r.codec)
-            val better = ExternalStreams.alternatives(id).filter { playing?.lossless != true || score(it) > score(playing) }
+            val better = ExternalStreams.alternatives(id).filterNot { it.lossless && ExternalStreams.slowHold() }.filter { playing?.lossless != true || score(it) > score(playing) }
             val known = better.isNotEmpty()
             // A verified stream needs a handoff, not another catalog search or its retry backoff.
             if (player.currentPosition < if (known) UPGRADE_SETTLE_MS else GUARD_SETTLE_MS) continue
             if (now - lastAt < if (known) VERIFIED_RETRY_GAP_MS else GUARD_GAP_MS) continue
             val wanted = when {
-                ExternalStreams.allowed(true) && playing?.lossless == true -> better.isNotEmpty()
-                ExternalStreams.allowed(true) -> better.isNotEmpty() || ExternalStreams.missWasTransient(id) || !ExternalStreams.losslessSearched(id)
+                losslessWanted() && playing?.lossless == true -> better.isNotEmpty()
+                losslessWanted() -> better.isNotEmpty() || ExternalStreams.missWasTransient(id) || !ExternalStreams.losslessSearched(id)
                 ExternalStreams.allowed(false) -> playing == null && !isUpgradedUri(uri) && ExternalStreams.saavnFor(id) != null
                 else -> false
             }
@@ -3467,7 +3507,7 @@ class PlaybackService : MediaLibraryService() {
                 upgradeAsked = false
                 val job = scope.launch {
                     val switched = swapToBestAnswering(player, id, better, playing, quiet = true)
-                    if (!switched && player.currentMediaItem?.mediaId == id) {
+                    if (!switched && player.currentMediaItem?.mediaId == id && !ExternalStreams.slowHold()) {
                         ExternalStreams.swapFailed(id, swapNotes.map { (provider, why) -> "$provider: $why" })
                     }
                     updateExternalStats()
@@ -3529,7 +3569,8 @@ class PlaybackService : MediaLibraryService() {
         val songs = upcoming.map { it.toSong() }
         val wanted = aheadPlanned(
             songs, preload,
-            allowed = SourceRegistry.eligible().mapTo(HashSet()) { it.tier },
+            // While the connection is too slow for lossless none is looked for, and it is again once that's over.
+            allowed = SourceRegistry.eligible().mapTo(HashSet()) { it.tier }.apply { if (ExternalStreams.slowHold()) remove(SourceTier.LOSSLESS) },
             at = plan.sources,
         ) { song ->
             val uri = upcoming.firstOrNull { it.mediaId == song.videoId }?.localConfiguration?.uri
@@ -3705,7 +3746,7 @@ class PlaybackService : MediaLibraryService() {
         if (lookedAgain.size > 256) lookedAgain.clear()
         if (!lookAgainForFlac(playing = player.currentMediaItem?.mediaId == id,
                 ahead = AppSettings.playback.value.preloadUpcoming && id in losslessAhead,
-                losslessAllowed = ExternalStreams.allowed(true),
+                losslessAllowed = losslessWanted(),
                 firstForThisOpening = token !in lookedAgain, searching = aheadLookups.looking(id))) return
         lookedAgain += token
         aheadLookups.again(item.toSong())
@@ -3721,7 +3762,7 @@ class PlaybackService : MediaLibraryService() {
     private fun startAheadOnLossless(id: String) {
         val player = mediaSession?.player as? ExoPlayer ?: return
         if (!AppSettings.playback.value.preloadUpcoming || id !in losslessAhead) return
-        if (crossfade?.blending == true || !ExternalStreams.allowed(true)) return
+        if (crossfade?.blending == true || !losslessWanted()) return
         // The same files StartupSelection would start the song on, had it been asked now.
         val rendition = ExternalStreams.cached(id)?.takeIf { it.lossless && it.mimeType == null } ?: return
         val indices = player.upcomingPlayOrder().drop(1).take(PREFETCH_LOSSLESS_AHEAD)
@@ -3808,6 +3849,8 @@ class PlaybackService : MediaLibraryService() {
                 if (moved && score(best) <= playing) { pending.clear(); continue }
                 if (player.currentMediaItem?.mediaId != id) break
                 if (player.duration > 0 && player.duration - player.currentPosition < UPGRADE_MIN_REMAINING_MS) break
+                // The song stalled on one while this was looking for a better one.
+                if (best.lossless && !best.picked && ExternalStreams.slowHold()) break
                 if (swapToUpgrade(player, id, externalStreamUri(id, best.key), quiet = quiet)) {
                     moved = true
                     playing = score(best)
@@ -4277,6 +4320,8 @@ class PlaybackService : MediaLibraryService() {
             uri?.let(::startupToken) != null -> "Loading audio…"
             LocalMusic.isLocal(item.mediaId) -> "Local file"
             Radio.isRadio(item.mediaId) -> "Internet radio"
+            uri?.scheme == "file" && spokenDownload(item.mediaId) -> "Downloaded file"
+            com.opentune.data.audiobooks.Audiobooks.isChapter(item.mediaId) -> "Audiobook"
             com.opentune.data.podcasts.PodcastFeeds.isFeedEpisode(item.mediaId) -> "Podcast feed"
             Subsonic.isSubsonic(item.mediaId) -> "Your music server"
             com.opentune.data.telegram.Telegram.isTelegram(item.mediaId) -> "Telegram"
@@ -5205,13 +5250,91 @@ class PlaybackService : MediaLibraryService() {
     /** Stops too short for [STALL_FALLBACK_MS], which cut the song in and out for as long as it played. */
     private val shortStalls = ShortStalls(SHORT_STALLS_HOLD, SHORT_STALLS_WITHIN_MS, SEEK_SETTLE_MS, SystemClock::elapsedRealtime)
 
-    private fun noteStall(mediaId: String, tooOften: Boolean) {
+    private fun noteStall(mediaId: String, tooOften: Boolean, rendition: ExternalStreams.Rendition?) {
         stalls = mediaId to (if (stalls.first == mediaId) stalls.second + 1 else 1)
         if (tooOften || stalls.second >= STALLS_HOLD) {
             tooSlowFor = mediaId
             // A search still going would put the song back up. A switch under way ends by itself: it may be what's heard.
             if (!PlaybackRequests.switchingStream) { upgradeJob?.cancel(); NerdStats.onUpgrade(null) }
             Log.i(TAG, "The better streams of $mediaId kept stalling; it stays on the one it has")
+        }
+        // On mobile data once is enough: what stopped this song would stop the next. On Wi-Fi it's more likely this file's server.
+        if (rendition?.lossless == true && ExternalStreams.onMobileData()) {
+            holdLossless(rendition)
+            // One still looking for a better file would put the song back up.
+            if (!PlaybackRequests.switchingStream) { upgradeJob?.cancel(); NerdStats.onUpgrade(null) }
+        }
+    }
+
+    /** Songs play in normal quality until the connection has been fast for a while (see [LosslessHold]), the next ones too if they were readied on a FLAC. */
+    private fun holdLossless(rendition: ExternalStreams.Rendition?) {
+        // Where its bitrate isn't known, about what a stereo FLAC of its kind takes.
+        val kbps = rendition?.kbps ?: rendition?.sampleRate?.let { rate -> (rate / 1000.0 * (rendition.bits ?: 16) * 2 * 0.65).roundToInt() }
+        LosslessHold.now.begin(kbps)
+        Log.i(TAG, "The connection is too slow for lossless; songs play in normal quality until it's steady")
+        scope.launch {
+            // A blend under way keeps the queue as it is until it's over.
+            while (crossfade?.blending == true) delay(500)
+            if (ExternalStreams.slowHold()) aheadToNormalQuality()
+        }
+    }
+
+    /** The next songs, where they were readied on a FLAC, start in normal quality. */
+    private fun aheadToNormalQuality() {
+        val player = mediaSession?.player as? ExoPlayer ?: return
+        for (index in player.upcomingPlayOrder().drop(1).take(PREFETCH_LOSSLESS_AHEAD)) {
+            val item = player.getMediaItemAt(index)
+            val uri = item.localConfiguration?.uri?.let(::selectedUri) ?: continue
+            val ahead = externalStreamKeyOf(uri)?.let { ExternalStreams.get(item.mediaId, it) }?.takeIf { it.lossless && !it.picked } ?: continue
+            // All of it is on the phone: it plays whatever the connection does.
+            if (keptWhole(uri)) continue
+            Log.d(TAG, "Song ahead ${item.mediaId} was readied on ${ahead.label}; it starts in normal quality instead")
+            // Opened afresh where JioSaavn's isn't known yet, so it's still asked for.
+            val address = ExternalStreams.saavnFor(item.mediaId)?.let { externalStreamUri(item.mediaId, it.key) } ?: trackUri(item.mediaId)
+            player.replaceMediaItem(index, item.buildUpon().setUri(address).setMimeType(null).build())
+        }
+    }
+
+    /** Whether all of the stream [uri] is in the song cache. */
+    private fun keptWhole(uri: Uri): Boolean = preloadCache?.cache?.let { cache ->
+        // A song opened on its FLAC from the start is there under its whole address.
+        listOfNotNull(cacheKeyOf(uri), uri.toString()).any { AudioCache.holdsWhole(cache, it) }
+    } == true
+
+    /** Whether a song may be started on lossless, or moved to it. */
+    private fun losslessWanted() = ExternalStreams.allowed(true) && !ExternalStreams.slowHold()
+
+    private val draining = Draining()
+
+    /** Moves a lossless song coming in slower than it plays onto normal quality while there's still some of it left to play. */
+    private suspend fun guardBuffer() {
+        while (true) {
+            delay(1_000)
+            val player = mediaSession?.player as? ExoPlayer ?: continue
+            if (!player.playWhenReady) playWhenReadyFlow(player).first { it }
+            if (!player.isPlaying || PlaybackRequests.switchingStream || swapRamping || crossfade?.blending == true) continue
+            val item = player.currentMediaItem ?: continue
+            val id = item.mediaId
+            val uri = item.localConfiguration?.uri?.let(::selectedUri) ?: continue
+            // Once a song. One picked by hand is left until it really stops (see [watchStall]).
+            if (id == tooSlowFor) continue
+            val rendition = externalStreamKeyOf(uri)?.let { ExternalStreams.get(id, it) }?.takeIf { it.lossless } ?: continue
+            // All of it is in already.
+            if (player.duration > 0 && player.bufferedPosition >= player.duration - 1_000) continue
+            // Asked at each look while a lossless song is still coming in, so it's known which it was on when
+            // the signal goes; not for any other song, as it takes several calls into Android each time.
+            // On Wi-Fi it's more likely that file's server: another's is tried once it stops (see [watchStall]).
+            if (!ExternalStreams.onMobileData() || rendition.picked) continue
+            if (!draining.look(uri.toString(), player.bufferedPosition - player.currentPosition, player.isLoading)) continue
+            Log.w(TAG, "Lossless stream for $id is running out at ${player.currentPosition}ms; moving to normal quality")
+            tooSlowFor = id
+            stalls = id to 0
+            holdLossless(rendition)
+            upgradeJob?.cancel()
+            upgradeAsked = false
+            NerdStats.onUpgrade(null)
+            if (player.duration > 0 && player.duration - player.currentPosition < UPGRADE_MIN_REMAINING_MS) continue
+            upgradeJob = scope.launch { swapToUpgrade(player, id, fallbackUri(id, uri), quiet = true) }
         }
     }
 
@@ -5243,6 +5366,8 @@ class PlaybackService : MediaLibraryService() {
             Log.w(TAG, "Better stream for ${item.mediaId} ${if (tooOften) "kept stopping" else "stalled for ${STALL_FALLBACK_MS}ms"} at ${at}ms; back to the one before it")
             StreamResolver.dropUpgrade(item.mediaId)
             val stalled = selectedUri(uri)
+            // Before it's let go of, and before the stream to go back to is chosen: this says whether that may be lossless.
+            noteStall(item.mediaId, tooOften, externalStreamKeyOf(stalled)?.let { ExternalStreams.get(item.mediaId, it) })
             externalStreamKeyOf(stalled)?.let { ExternalStreams.failed(item.mediaId, it) }
             val index = player.currentMediaItemIndex
             swappingTo = item.mediaId
@@ -5252,8 +5377,7 @@ class PlaybackService : MediaLibraryService() {
             player.seekTo(index, at)
             player.prepare()
             PlaybackRequests.report("The better stream kept stopping, so this song went back to the one before it")
-            noteStall(item.mediaId, tooOften)
-            if (item.mediaId != tooSlowFor) upgradeAgainSoon(item.mediaId)
+            if (item.mediaId != tooSlowFor && !ExternalStreams.slowHold()) upgradeAgainSoon(item.mediaId)
         }
     }
 
@@ -5356,7 +5480,7 @@ class PlaybackService : MediaLibraryService() {
      */
     private fun fallbackUri(mediaId: String, failed: android.net.Uri?): android.net.Uri {
         beforeSwap?.takeIf { it.first == mediaId }?.second?.takeIf { it != failed }
-            ?.let(::externalStreamKeyOf)?.takeIf { ExternalStreams.get(mediaId, it) != null }
+            ?.let(::externalStreamKeyOf)?.takeIf { key -> ExternalStreams.get(mediaId, key)?.let { !(it.lossless && ExternalStreams.slowHold()) } == true }
             ?.let { return externalStreamUri(mediaId, it) }
         ExternalStreams.saavnFor(mediaId)?.let { return externalStreamUri(mediaId, it.key) }
         return youtubeFallbackUri(mediaId)
@@ -5391,16 +5515,21 @@ class PlaybackService : MediaLibraryService() {
     private var addonRetries: Pair<String, Int> = "" to 0
     private var addonRetry: Job? = null
 
+    /** Chapters and episodes whose file was found broken and fetched again, this run. */
+    private val repaired = HashSet<String>()
+
     private fun recover(error: PlaybackException) {
         val player = mediaSession?.player as? ExoPlayer ?: return
         val item = player.currentMediaItem ?: return
         val mediaId = item.mediaId
+        val logId = if (spokenDownload(mediaId)) "spoken audio" else mediaId
+        fun fallbackUri() = if (spokenDownload(mediaId)) trackUri(mediaId) else streamUri(mediaId, upgraded = false)
         val uri = item.localConfiguration?.uri?.let(::selectedUri)
         if (uri?.scheme == "file" && error.errorCode == PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND &&
-            com.opentune.data.isYouTubeId(mediaId) && Downloads.playbackEntry(mediaId)?.path != uri.path) {
+            com.opentune.data.download.downloadable(mediaId) && Downloads.playbackEntry(mediaId)?.path != uri.path) {
             // A removed file may have been replaced under another ID while it was queued.
             val replacement = Downloads.fileFor(mediaId)?.let { android.net.Uri.fromFile(it) }
-                ?: streamUri(mediaId, upgraded = false)
+                ?: fallbackUri()
             val index = player.currentMediaItemIndex
             val position = player.currentPosition
             player.swapStream(index, item.buildUpon().setUri(replacement).setMimeType(null).build())
@@ -5416,11 +5545,12 @@ class PlaybackService : MediaLibraryService() {
             // of its IDs it was played: left as it was, the next try offline would find it again.
             Downloads.playbackEntry(mediaId)?.song?.let { owner ->
                 Downloads.markBroken(owner.videoId)
-                Downloads.enqueue(this, owner.toSong())
+                // A long file the host itself has broken would come back the same each time: once, then it's streamed.
+                if (!spokenDownload(owner.videoId) || repaired.add(owner.videoId)) Downloads.enqueue(this, owner.toSong())
             }
             val index = player.currentMediaItemIndex
             val position = player.currentPosition
-            player.swapStream(index, item.buildUpon().setUri(streamUri(mediaId, upgraded = false)).setMimeType(null).build())
+            player.swapStream(index, item.buildUpon().setUri(fallbackUri()).setMimeType(null).build())
             player.seekTo(index, position)
             player.prepare()
             return
@@ -5429,7 +5559,7 @@ class PlaybackService : MediaLibraryService() {
         // plays on from its file.
         val file = if (uri?.scheme != "file") com.opentune.data.download.Downloads.fileFor(mediaId) else null
         if (file != null && (error.errorCode in IO_ERRORS || !AppSettings.isOnline())) {
-            Log.w(TAG, "Stream for $mediaId failed (${error.errorCodeName}); playing its download")
+            Log.w(TAG, "Stream for $logId failed (${error.errorCodeName}); playing its download")
             val index = player.currentMediaItemIndex
             val position = player.currentPosition
             player.swapStream(index, item.buildUpon().setUri(android.net.Uri.fromFile(file)).setMimeType(null).build())
@@ -5468,7 +5598,7 @@ class PlaybackService : MediaLibraryService() {
             // A size the listener chose wouldn't play (this phone couldn't decode it after all,
             // or its link was refused): the video goes on at Auto, where it stands, and stays on
             // Auto for the session. If Auto fails too, the branch below takes it back to the song.
-            Log.w(TAG, "Music video for $mediaId failed at ${chosenHeight}p (${error.errorCodeName}); trying Auto")
+            Log.w(TAG, "Music video for $logId failed at ${chosenHeight}p (${error.errorCodeName}); trying Auto")
             autoVideoOnly += mediaId
             StreamResolver.forgetVideo(mediaId)
             val cache = AudioCache.get(this)
@@ -5489,7 +5619,7 @@ class PlaybackService : MediaLibraryService() {
             // same place, out of video mode, rather than the retry and skip below, which
             // took the listener to the next song for tapping Video. The held picture is
             // forgotten, so the next tap resolves afresh.
-            Log.w(TAG, "Music video for $mediaId failed (${error.errorCodeName}); back to the song")
+            Log.w(TAG, "Music video for $logId failed (${error.errorCodeName}); back to the song")
             StreamResolver.forgetVideo(mediaId)
             // The video's cache key doesn't say which format filled it: a half-cached
             // picture from one format, finished from another, never parses. Cleared, so
@@ -5525,14 +5655,14 @@ class PlaybackService : MediaLibraryService() {
             val raw = item.localConfiguration?.uri
             val index = player.currentMediaItemIndex
             val position = player.currentPosition
-            Log.w(TAG, "Add-on stream for $mediaId failed (${error.errorCodeName}) at ${position}ms; asking ${addonFile.provider} again")
+            Log.w(TAG, "Add-on stream for $logId failed (${error.errorCodeName}) at ${position}ms; asking ${addonFile.provider} again")
             addonRetry?.cancel()
             addonRetry = scope.launch {
                 val fresh = withContext(Dispatchers.IO) { runCatching { ExternalStreams.renewPlaying(mediaId, addonKey) }.getOrNull() }
                 // Skipped, swapped or already playing again meanwhile: nothing to do.
                 if (player.currentMediaItem?.mediaId != mediaId || player.currentMediaItem?.localConfiguration?.uri != raw || player.playerError == null) return@launch
                 if (fresh != null) {
-                    Log.i(TAG, "${addonFile.provider} gave $mediaId a new link; carrying on at ${position}ms")
+                    Log.i(TAG, "${addonFile.provider} gave $logId a new link; carrying on at ${position}ms")
                     player.seekTo(index, position)
                     player.prepare()
                 } else {
@@ -5544,7 +5674,7 @@ class PlaybackService : MediaLibraryService() {
             return
         }
         if (uri != null && (isUpgradedUri(uri) || externalStreamKeyOf(uri) != null)) {
-            Log.w(TAG, "Upgraded stream for $mediaId failed (${error.errorCodeName}); back to the one before it")
+            Log.w(TAG, "Upgraded stream for $logId failed (${error.errorCodeName}); back to the one before it")
             StreamResolver.dropUpgrade(mediaId)
             externalStreamKeyOf(uri)?.let { ExternalStreams.failed(mediaId, it) }
             val index = player.currentMediaItemIndex
@@ -5562,19 +5692,19 @@ class PlaybackService : MediaLibraryService() {
             .any { it is StreamResolver.PermanentlyUnplayableException }
 
         if (!permanent && retriedMediaId != mediaId) {
-            Log.w(TAG, "Retrying $mediaId after ${error.errorCodeName}")
+            Log.w(TAG, "Retrying $logId after ${error.errorCodeName}")
             retriedMediaId = mediaId
             player.prepare()
             return
         }
         failedInRow++
         if (failedInRow >= MAX_FAILED_IN_ROW) {
-            Log.w(TAG, "$failedInRow tracks in a row failed (last: $mediaId, ${error.errorCodeName}); stopping")
+            Log.w(TAG, "$failedInRow tracks in a row failed (last: $logId, ${error.errorCodeName}); stopping")
             failedInRow = 0
             return
         }
         if (player.hasNextMediaItem()) {
-            Log.w(TAG, "Skipping $mediaId after ${error.errorCodeName}")
+            Log.w(TAG, "Skipping $logId after ${error.errorCodeName}")
             player.seekToNextMediaItem()
             player.prepare()
         }
@@ -5793,7 +5923,7 @@ class PlaybackService : MediaLibraryService() {
         /** How far ahead a stream that a FLAC may replace is fetched; past the 30 s the player wants at least. */
         const val LOSSY_AHEAD_MS = 60_000L
         /** How far ahead a FLAC is fetched: a skip partway costs the part heard and this much. */
-        const val FLAC_AHEAD_MS = 60_000L
+        const val FLAC_AHEAD_MS = 120_000L
         /** How much of a song ahead's FLAC is fetched before it plays, unless the whole of it is asked for. */
         const val FLAC_START_AHEAD_MS = 10_000L
         const val BACK_BUFFER_MS = 30_000

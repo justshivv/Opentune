@@ -344,7 +344,7 @@ fun LibraryScreen(contentPadding: PaddingValues, actions: SongActions, nav: Libr
             com.opentune.ui.spotify.SpotifyConnection.syncIfDue()
         }
     }
-    val doneCount = finished.size
+    val doneCount = remember(finished) { finished.count { !com.opentune.data.download.isSpoken(it) } }
     // How many songs the phone itself holds, for the On this phone tile: read
     // while the permission is there (without it the count can't be known, and
     // the tile keeps its plain label). Follows the Local music settings, so
@@ -1379,7 +1379,7 @@ fun DownloadsScreen(contentPadding: PaddingValues, actions: SongActions, onBack:
     val songOrder by com.opentune.data.download.DownloadOrder.order.collectAsState()
     val hideExplicit = AppSettings.library.collectAsState().value.hideExplicit
     val wholeList = remember(entries, songOrder) {
-        val newest = entries.values.sortedByDescending { it.addedAt }
+        val newest = entries.values.filterNot { com.opentune.data.download.isSpoken(it) }.sortedByDescending { it.addedAt }
         val byId = newest.associateBy { it.song.videoId }
         com.opentune.data.download.DownloadOrder.apply(newest.map { it.song.videoId }).mapNotNull { byId[it] }
     }
@@ -1395,7 +1395,24 @@ fun DownloadsScreen(contentPadding: PaddingValues, actions: SongActions, onBack:
     }
     val artists = remember(list) { com.opentune.data.download.DownloadGroups.byArtist(list) }
     val albums = remember(list) { com.opentune.data.download.DownloadGroups.byAlbum(list) }
-    var tab by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(DownloadsTab.SONGS) }
+    // Books and feeds' episodes have pages of their own, so they aren't played or shuffled in with the songs.
+    val episodes = remember(entries) { com.opentune.data.download.downloadedEpisodes(entries.values) }
+    val chapters = remember(entries) { com.opentune.data.download.downloadedChapters(entries.values) }
+    var chosenTab by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<DownloadsTab?>(null) }
+    val tabs = DownloadsTab.entries.filter { (it != DownloadsTab.EPISODES || episodes.isNotEmpty()) && (it != DownloadsTab.CHAPTERS || chapters.isNotEmpty()) }
+    // With only spoken downloads, those are what's shown first.
+    val tab = chosenTab?.takeIf { it in tabs } ?: when {
+        list.isNotEmpty() -> DownloadsTab.SONGS
+        lists.isNotEmpty() -> DownloadsTab.PLAYLISTS
+        episodes.isNotEmpty() -> DownloadsTab.EPISODES
+        chapters.isNotEmpty() -> DownloadsTab.CHAPTERS
+        else -> DownloadsTab.SONGS
+    }
+    val spoken = when (tab) {
+        DownloadsTab.EPISODES -> episodes
+        DownloadsTab.CHAPTERS -> chapters
+        else -> null
+    }
     var tabMenuOpen by remember { mutableStateOf(false) }
     val search = remember { com.opentune.ui.browse.PlaylistSearch() }
     val searching = search.open
@@ -1414,7 +1431,7 @@ fun DownloadsScreen(contentPadding: PaddingValues, actions: SongActions, onBack:
     androidx.activity.compose.BackHandler(enabled = group != null) { opened = null }
     // The songs shown, which Play, Shuffle and a tap play: a group's, or all of them.
     var localOrder by remember { mutableStateOf<List<String>?>(null) }
-    val shownSongs = group?.entries ?: localOrder?.let { ids ->
+    val shownSongs = group?.entries ?: spoken ?: localOrder?.let { ids ->
         val byId = list.associateBy { it.song.videoId }
         ids.mapNotNull { byId[it] } + list.filter { it.song.videoId !in ids }
     } ?: list
@@ -1450,7 +1467,16 @@ fun DownloadsScreen(contentPadding: PaddingValues, actions: SongActions, onBack:
         }
     }
     val ready = remember(shownSongs) { shownSongs.filter { it.state == DownloadState.DONE }.map { it.song.toSong() } }
-    val queueName = group?.title ?: "Downloads"
+    // A name of their own for books and episodes, or Play there would pause the songs playing from here.
+    val queueName = group?.title ?: if (spoken != null) tab.label else "Downloads"
+    /** Plays the song or chapter at [at] with the rest of this list, a chapter only with its own book. */
+    fun playFrom(at: Int) {
+        val id = ready.getOrNull(at)?.videoId ?: return
+        if (tab != DownloadsTab.CHAPTERS || group != null) return actions.playAll(ready, at, false, queueName)
+        val byId = ready.associateBy { it.videoId }
+        val ids = com.opentune.data.download.chaptersAround(ready.map { it.videoId }, id)
+        actions.playAll(ids.mapNotNull(byId::get), ids.indexOf(id), false, queueName)
+    }
     // Songs can be picked together, as on a playlist: long-press one and Select, then remove
     // the picked downloads (or add them to a playlist or the queue) at once.
     val selection = com.opentune.ui.components.rememberSongSelection()
@@ -1480,8 +1506,8 @@ fun DownloadsScreen(contentPadding: PaddingValues, actions: SongActions, onBack:
         }
     }
     val band = com.opentune.ui.components.rememberRubberBand()
-    com.opentune.ui.browse.ListPageTint(coverUrl = list.firstOrNull()?.song?.thumbnailUrl, seed = LIKED_SEED) {
-        if (moreOpen) DownloadsMoreSheet(ready, list.firstOrNull()?.song?.thumbnailUrl, actions, reordering, { reordering = it }) { moreOpen = false }
+    com.opentune.ui.browse.ListPageTint(coverUrl = (spoken ?: list).firstOrNull()?.song?.thumbnailUrl, seed = LIKED_SEED) {
+        if (moreOpen) DownloadsMoreSheet(ready, (spoken ?: list).firstOrNull()?.song?.thumbnailUrl, actions, reordering, { on: Boolean -> reordering = on }.takeIf { spoken == null }) { moreOpen = false }
         androidx.compose.runtime.CompositionLocalProvider(com.opentune.ui.components.LocalSongSelection provides selection) { com.opentune.ui.components.PageBackdropScope {
             com.opentune.ui.components.GlassPage(Modifier.fillMaxSize(), overlay = {
                 if (group == null) com.opentune.ui.browse.PlaylistSearchHeader(search) {
@@ -1495,11 +1521,11 @@ fun DownloadsScreen(contentPadding: PaddingValues, actions: SongActions, onBack:
                             Box {
                                 IconButton(onClick = { sortOpen = true }) { Icon(ImageVector.vectorResource(AppIcons.Sort), "Sort") }
                                 androidx.compose.material3.DropdownMenu(sortOpen, { sortOpen = false }, shape = AppShapes.large) {
-                                    DownloadsTab.entries.forEach { t ->
+                                    tabs.forEach { t ->
                                         androidx.compose.material3.DropdownMenuItem(
                                             text = { Text(com.opentune.ui.theme.tr(t.label), fontWeight = if (t == tab) FontWeight.SemiBold else null) },
                                             trailingIcon = if (t == tab) ({ Icon(ImageVector.vectorResource(AppIcons.Check), null) }) else null,
-                                            onClick = { tab = t; opened = null; sortOpen = false },
+                                            onClick = { chosenTab = t; opened = null; sortOpen = false },
                                         )
                                     }
                                     androidx.compose.material3.HorizontalDivider()
@@ -1557,7 +1583,7 @@ fun DownloadsScreen(contentPadding: PaddingValues, actions: SongActions, onBack:
                             }
                         } else {
                             Column {
-                                val latest = list.firstOrNull()?.song
+                                val latest = (spoken ?: list).firstOrNull()?.song
                                 com.opentune.ui.browse.ListHero(
                                     cover = { m ->
                                         Artwork(latest?.thumbnailUrl?.artworkAt(com.opentune.data.model.PLAYER_ART_PX), m, shape = androidx.compose.ui.graphics.RectangleShape)
@@ -1571,7 +1597,7 @@ fun DownloadsScreen(contentPadding: PaddingValues, actions: SongActions, onBack:
                                         style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.Bold),
                                         color = MaterialTheme.colorScheme.onSurface,
                                     )
-                                    if (list.isNotEmpty()) {
+                                    if (list.isNotEmpty() && spoken == null) {
                                         Spacer(Modifier.height(6.dp))
                                         Text(
                                             com.opentune.i18n.Tr.f("{0} songs", list.size) + "  \u2022  " + formatTotalDuration(fileSeconds),
@@ -1598,7 +1624,7 @@ fun DownloadsScreen(contentPadding: PaddingValues, actions: SongActions, onBack:
                         }
                     },
                 ) {
-                    if (group == null && list.isEmpty()) {
+                    if (group == null && spoken == null && list.isEmpty() && !(tab == DownloadsTab.PLAYLISTS && lists.isNotEmpty())) {
                         item {
                             if (wholeList.isNotEmpty()) MessageState(ImageVector.vectorResource(AppIcons.Download), "Explicit songs are hidden", Modifier.padding(top = 32.dp))
                             else MessageState(ImageVector.vectorResource(AppIcons.Download), "No downloads yet", Modifier.padding(top = 32.dp), message = "Pick Download from any song's menu to keep it for offline listening.")
@@ -1647,12 +1673,20 @@ fun DownloadsScreen(contentPadding: PaddingValues, actions: SongActions, onBack:
                             return@ListPageList
                         }
                     }
-                    if (group != null) item {
-                        PlayButtons(
-                            onPlay = { actions.playAll(ready, 0, false, queueName) },
-                            onShuffle = { actions.playAll(ready, 0, true, queueName) },
+                    if (group != null || spoken != null) item {
+                        val books = tab == DownloadsTab.CHAPTERS && group == null
+                        val progress by com.opentune.data.audiobooks.Audiobooks.progress.collectAsState()
+                        // A book goes on where it was left: started again, its place would be lost.
+                        val from = remember(chapters, progress, books) {
+                            if (books) com.opentune.data.download.chapterToPlay(chapters.filter { it.state == DownloadState.DONE }) else 0
+                        }
+                        if (from != null) PlayButtons(
+                            onPlay = { playFrom(from) },
+                            onShuffle = if (books) null else ({ actions.playAll(ready, 0, true, queueName) }),
                             showPause = actions.queueSource == queueName && actions.currentVideoId != null && actions.isSounding,
-                            onToggle = if (actions.queueSource == queueName && actions.currentVideoId != null) actions.togglePlayPause else null,
+                            // A chapter that has ended gives way to the one Play starts next.
+                            onToggle = if (actions.queueSource == queueName && actions.currentVideoId != null &&
+                                !(books && !actions.isPlaying && progress.values.any { it.chapterId == actions.currentVideoId && (it.finished || it.chapterEnded) })) actions.togglePlayPause else null,
                             busy = actions.queueSource == queueName && actions.currentVideoId != null && actions.isPlaying && !actions.isSounding,
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
                         )
@@ -1670,7 +1704,7 @@ fun DownloadsScreen(contentPadding: PaddingValues, actions: SongActions, onBack:
                                         song = if (e.state == DownloadState.FAILED) song.copy(durationText = "Failed · tap to retry") else song,
                                         onClick = {
                                             when (e.state) {
-                                                DownloadState.DONE -> actions.playAll(ready, ready.indexOfFirst { it.videoId == song.videoId }.coerceAtLeast(0), false, queueName)
+                                                DownloadState.DONE -> playFrom(ready.indexOfFirst { it.videoId == song.videoId }.coerceAtLeast(0))
                                                 DownloadState.FAILED -> Downloads.retry(context, song.videoId)
                                                 else -> Unit
                                             }
@@ -1682,7 +1716,7 @@ fun DownloadsScreen(contentPadding: PaddingValues, actions: SongActions, onBack:
                                         tag = if (e.state == DownloadState.DONE) ({ DownloadQualityTag(e) }) else null,
                                     )
                                 }
-                                if (group == null && reordering && shownSongs.size > 1) {
+                                if (group == null && spoken == null && reordering && shownSongs.size > 1) {
                                     Icon(
                                         ImageVector.vectorResource(AppIcons.DragHandle), null,
                                         Modifier.size(48.dp).longPressDraggableHandle().padding(12.dp),
@@ -1702,7 +1736,7 @@ fun DownloadsScreen(contentPadding: PaddingValues, actions: SongActions, onBack:
 
 
 @Composable
-private fun DownloadsMoreSheet(songs: List<Song>, cover: String?, actions: SongActions, reordering: Boolean, onReordering: (Boolean) -> Unit, onDismiss: () -> Unit) {
+private fun DownloadsMoreSheet(songs: List<Song>, cover: String?, actions: SongActions, reordering: Boolean, onReordering: ((Boolean) -> Unit)?, onDismiss: () -> Unit) {
     com.opentune.ui.components.FloatingCard(
         onDismiss = onDismiss,
         contentPadding = PaddingValues(0.dp),
@@ -1726,7 +1760,8 @@ private fun DownloadsMoreSheet(songs: List<Song>, cover: String?, actions: SongA
         Column {
             com.opentune.ui.components.MenuRow(ImageVector.vectorResource(AppIcons.PlaylistPlay), "Play next") { close(); songs.asReversed().forEach(actions.playNext) }
             com.opentune.ui.components.MenuRow(ImageVector.vectorResource(AppIcons.QueueMusic), "Add to queue") { close(); songs.forEach(actions.addToQueue) }
-            com.opentune.ui.components.MenuRow(
+            // Books and episodes keep their own order.
+            if (onReordering != null) com.opentune.ui.components.MenuRow(
                 ImageVector.vectorResource(AppIcons.DragHandle),
                 if (reordering) "Done reordering" else "Reorder songs",
             ) { onReordering(!reordering); close() }
@@ -1778,7 +1813,7 @@ internal fun DownloadQualityTag(entry: com.opentune.data.download.DownloadEntry)
 }
 
 private enum class DownloadsTab(val label: String) {
-    SONGS("Songs"), ARTISTS("Artists"), ALBUMS("Albums"), PLAYLISTS("Playlists"),
+    SONGS("Songs"), ARTISTS("Artists"), ALBUMS("Albums"), PLAYLISTS("Playlists"), EPISODES("Podcasts"), CHAPTERS("Audiobooks"),
 }
 
 /**

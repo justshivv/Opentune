@@ -457,7 +457,8 @@ object LibraryStore {
             d.copy(liked = if (liked) listOf(SongRef.of(song).copy(likedAt = System.currentTimeMillis())) + rest else rest, disliked = if (liked) d.disliked - song.videoId else d.disliked)
         }
         tellOfLike(song, liked)
-        if (liked && com.opentune.data.settings.AppSettings.playback.value.downloadOnLike) {
+        // Songs only: an episode or a chapter can be hours long.
+        if (liked && com.opentune.data.settings.AppSettings.playback.value.downloadOnLike && !com.opentune.data.download.spokenDownload(song.videoId)) {
             appContext?.let { com.opentune.data.download.Downloads.enqueue(it, song) }
         }
     }
