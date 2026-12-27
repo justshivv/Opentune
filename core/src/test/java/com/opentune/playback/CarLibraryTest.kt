@@ -428,12 +428,22 @@ class CarLibraryTest {
                 org.robolectric.shadows.ShadowLooper.idleMainLooper()
                 assertEquals(listOf(ids[100]) + (ids - ids[100]), order())
                 assertTrue(!button())
+                // Songs queued by hand on the phone still come next, shuffled or not.
+                player.addMediaItem(1, Song("byhand00001", "Queued", "Artist", null, queueTier = com.opentune.data.model.QueueTier.USER).toMediaItem())
+                start(list(long, 5), false)
+                assertEquals(listOf(ids[5], "byhand00001", ids[6]), order().take(3))
+                button.toggleShuffle(player)
+                start(list(long, 5), false)
+                assertEquals(listOf(ids[5], "byhand00001"), order().take(2))
+                assertTrue(order().drop(2) != ids - ids[5])
                 // One handed over with no song picked stays shuffled too.
                 start(list(long, 100), true)
                 CarQueue.start(player, list(long, -1), false).let { q ->
                     assertEquals(0, q.startIndex)
-                    assertTrue(q.mediaItems.map { it.mediaId } != ids && q.mediaItems.size == ids.size)
+                    assertEquals("byhand00001", q.mediaItems[1].mediaId)
+                    assertTrue(q.mediaItems.map { it.mediaId }.minus("byhand00001").let { it != ids && it.toSet() == ids.toSet() })
                 }
+                player.clearMediaItems()
                 // One started on an episode still shuffles, and a queue put back from last time stays shuffled.
                 val mixed = listOf(Song("book:first/1.mp3", "Chapter", "Reader", null)) + long.take(60)
                 start(list(mixed, 0), true)

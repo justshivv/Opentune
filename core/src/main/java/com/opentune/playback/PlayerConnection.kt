@@ -681,7 +681,7 @@ class PlayerConnection(private val context: Context) {
 
     fun toggleShuffle() {
         val controller = controller ?: return
-        if (_shuffleMode.value == ShuffleMode.OFF) shuffleUpcoming(controller) else unshuffleUpcoming(controller)
+        toggleShuffle(controller)
         publishShuffle(controller)
     }
 
@@ -1290,29 +1290,34 @@ internal object CarQueue {
      * A queue the car starts, in the order the phone would play it: all of it shuffled for the car's
      * Shuffle ([shuffleAll]), and with shuffle on, a song picked in a list first and the rest
      * shuffled after it. Anything else, a book's chapters too, plays in its order with shuffle off.
+     * Songs queued by hand still come next.
      */
     suspend fun start(player: Player, queue: MediaSession.MediaItemsWithStartPosition, shuffleAll: Boolean): MediaSession.MediaItemsWithStartPosition {
         val items = queue.mediaItems
+        if (items.isEmpty()) return queue
         // Smart shuffle ends with its queue, as on the phone.
         val on = ShuffleMemory.on.value || player.shuffleModeEnabled
         // None from a controller that only hands over a list.
         val picked = queue.startIndex.takeIf { !shuffleAll && it in items.indices }
-        val order = if (items.size < 2 || !(shuffleAll || (on && !CarSeekControls.isSpokenAudio(items[picked ?: 0])))) null
+        val order = if (items.size < 2 || !(shuffleAll || (on && player !is MusicAssistantPlayer && !CarSeekControls.isSpokenAudio(items[picked ?: 0])))) null
         else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
             val songs = items.map { it.toSong() }
             val profile = com.opentune.data.reco.ListenerProfile.current(com.opentune.data.history.History.records.value, LibraryStore.liked.value)
             fun mix(places: List<Int>) = QueueEngine.shuffle(places, Random, profile) { songs[it] }
             if (picked == null) mix(items.indices.toList()) else listOf(picked) + mix(items.indices - picked)
         }
+        val kept = player.handQueued().map { it.toMediaItem() }
         SingleSongPlayback.reset(null, null)
         // A speaker's shuffle is its own (see the buttons): it only gets the songs in a new order.
         if (player !is MusicAssistantPlayer) {
             if (player.shuffleModeEnabled) player.shuffleModeEnabled = false
-            if (order != null) remember(items, items.filterIndexed { i, _ -> i != order[0] })
-        } else if (!shuffleAll) return queue
+            if (order != null) remember(items + kept, items.filterIndexed { i, _ -> i != order[0] })
+        }
         // Each keeps its place in the list, which tells an album in its order from one shuffled (see albumRunsOn).
-        if (order == null) return MediaSession.MediaItemsWithStartPosition(items.mapIndexed { i, item -> item.atListPosition(i) }, queue.startIndex, queue.startPositionMs)
-        return MediaSession.MediaItemsWithStartPosition(order.map { items[it].atListPosition(it) }, 0, queue.startPositionMs)
+        val ordered = (order ?: items.indices.toList()).map { items[it].atListPosition(it) }
+        val start = if (order == null) queue.startIndex else 0
+        val next = (start + 1).coerceAtLeast(1)
+        return MediaSession.MediaItemsWithStartPosition(ordered.take(next) + kept + ordered.drop(next), start, queue.startPositionMs)
     }
 
     /** The queue put back from last time was shuffled: it still is, though the order before that is gone. */
