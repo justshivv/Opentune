@@ -4886,5 +4886,10 @@
   "Up to date": "Uppdaterad",
   "Update available": "Uppdatering tillgänglig",
   "Update now": "Uppdatera nu",
-  "The watch isn't on Wi-Fi. Connect it and try again.": "Klockan är inte ansluten till Wi-Fi. Anslut den och försök igen."
+  "The watch isn't on Wi-Fi. Connect it and try again.": "Klockan är inte ansluten till Wi-Fi. Anslut den och försök igen.",
+  "1 song appears more than once": "1 låt finns mer än en gång",
+  "Remove 1 copy": "Ta bort 1 kopia",
+  "Remove {0} copies": "Ta bort {0} kopior",
+  "Tap a copy to keep or remove it": "Tryck på en kopia för att behålla eller ta bort den",
+  "{0} songs appear more than once": "{0} låtar finns mer än en gång"
 }

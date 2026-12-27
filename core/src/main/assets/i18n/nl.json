@@ -4886,5 +4886,10 @@
   "Up to date": "Bijgewerkt",
   "Update available": "Update beschikbaar",
   "Update now": "Nu updaten",
-  "The watch isn't on Wi-Fi. Connect it and try again.": "Het horloge zit niet op wifi. Verbind het en probeer het opnieuw."
+  "The watch isn't on Wi-Fi. Connect it and try again.": "Het horloge zit niet op wifi. Verbind het en probeer het opnieuw.",
+  "1 song appears more than once": "1 nummer komt vaker dan één keer voor",
+  "Remove 1 copy": "1 kopie verwijderen",
+  "Remove {0} copies": "{0} kopieën verwijderen",
+  "Tap a copy to keep or remove it": "Tik op een kopie om die te houden of te verwijderen",
+  "{0} songs appear more than once": "{0} nummers komen vaker dan één keer voor"
 }

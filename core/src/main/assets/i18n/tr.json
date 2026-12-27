@@ -4886,5 +4886,10 @@
   "Up to date": "Güncel",
   "Update available": "Güncelleme var",
   "Update now": "Şimdi güncelle",
-  "The watch isn't on Wi-Fi. Connect it and try again.": "Saat Wi-Fi’ye bağlı değil. Bağlayıp tekrar deneyin."
+  "The watch isn't on Wi-Fi. Connect it and try again.": "Saat Wi-Fi’ye bağlı değil. Bağlayıp tekrar deneyin.",
+  "1 song appears more than once": "1 şarkı birden fazla kez var",
+  "Remove 1 copy": "1 kopyayı kaldır",
+  "Remove {0} copies": "{0} kopyayı kaldır",
+  "Tap a copy to keep or remove it": "Tutmak veya kaldırmak için bir kopyaya dokunun",
+  "{0} songs appear more than once": "{0} şarkı birden fazla kez var"
 }
