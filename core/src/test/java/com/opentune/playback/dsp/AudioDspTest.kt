@@ -1118,6 +1118,17 @@ class EnginesWiringTest {
         while (copy.hasRemaining()) assertEquals(copy.get(), out.get())
     }
 
+    /** Shedding under load must never turn the music up. */
+    @Test
+    fun shedPlanKeepsTheListenersCuts() {
+        val params = DspParams(EqualizerSettings(enabled = true, preampDb = -6f), loudnessDb = -8f)
+        for (level in 0..4) {
+            val plan = planEngines(params, shedLevel = level)
+            assertEquals(-8f, plan.loudnessDb)
+            assertEquals(params.preampGain, params.preampGain(plan.eqLevel), 1e-6f)
+        }
+    }
+
     @Test
     fun shedPlanStopsPayingForBoostThatNoLongerRuns() {
         val params = DspParams(bassBoost = 500, clarity = true, tier = DeviceTier.FLAGSHIP)

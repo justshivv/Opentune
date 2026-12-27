@@ -32,6 +32,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.guava.await
+import kotlin.math.roundToInt
 
 /**
  * The app's one connection to [PlaybackService], wrapping a [MediaController]
@@ -139,8 +140,13 @@ class PlayerConnection(private val context: Context) {
     private val _isPlaying = MutableStateFlow(false)
     val isPlaying = _isPlaying.asStateFlow()
 
+    private val audio = context.getSystemService(android.media.AudioManager::class.java)
+        ?.takeUnless { it.isVolumeFixed }
     private val _volume = MutableStateFlow(1f)
-    /** The app player's own volume, 0 to 1, apart from the device's. */
+    /**
+     * How loud this device plays, 0 to 1, for the person's other devices to show and change: its
+     * media volume, or the player's own where the device's is fixed (many TVs).
+     */
     val volume = _volume.asStateFlow()
 
     private val _isSounding = MutableStateFlow(false)
@@ -293,6 +299,7 @@ class PlayerConnection(private val context: Context) {
             is TextureView -> newController.setVideoTextureView(out)
             is Surface -> newController.setVideoSurface(out)
         }
+        hearVolumeKeys(true)
         refresh(newController)
         listener.onTracksChanged(newController.currentTracks)
         _connected.value = true
@@ -339,6 +346,7 @@ class PlayerConnection(private val context: Context) {
 
     fun disconnect() {
         SingleSongPlayback.detach(this)
+        hearVolumeKeys(false)
         scope.coroutineContext.cancelChildren()
         controller?.removeListener(listener)
         controller?.release()
@@ -364,7 +372,7 @@ class PlayerConnection(private val context: Context) {
         _shuffleEnabled.value = player.shuffleModeEnabled
         publishShuffle(player)
         _repeatMode.value = player.repeatMode
-        _volume.value = player.volume
+        readVolume(player)
         // The same song swapped onto another stream (a quality switch, a recovery) has no
         // length until the new one loads; it keeps the one it had, so the seek bar and
         // times don't empty to "--:--" while it plays on.
@@ -953,8 +961,45 @@ class PlayerConnection(private val context: Context) {
 
     fun setVolume(volume: Float) {
         val controller = controller ?: return
-        controller.volume = volume.coerceIn(0f, 1f)
-        _volume.value = controller.volume
+        val level = volume.coerceIn(0f, 1f)
+        // The device's own volume, not the player's: that one belongs to the fades, which put it
+        // back to full at the next song, so music turned down from another device got loud again.
+        val device = audio
+        if (device == null) controller.volume = level
+        else try {
+            device.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, (level * maxVolume(device)).roundToInt(), 0)
+        } catch (e: SecurityException) {
+            // Refused while Do Not Disturb is on, on some phones.
+            com.opentune.data.DebugLog.w("PlayerConnection", "Couldn't set the volume", e)
+        }
+        readVolume(controller)
+    }
+
+    private fun maxVolume(audio: android.media.AudioManager): Int =
+        audio.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+
+    private fun readVolume(player: Player) {
+        _volume.value = audio?.let { it.getStreamVolume(android.media.AudioManager.STREAM_MUSIC).toFloat() / maxVolume(it) }
+            ?: player.volume
+    }
+
+    /** The volume keys and the system's slider, for [volume]. */
+    private val volumeKeys = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: android.content.Intent) {
+            controller?.let(::readVolume)
+        }
+    }
+    private var hearsVolumeKeys = false
+
+    private fun hearVolumeKeys(on: Boolean) {
+        if (audio == null || on == hearsVolumeKeys) return
+        hearsVolumeKeys = on
+        runCatching {
+            if (on) androidx.core.content.ContextCompat.registerReceiver(
+                context, volumeKeys, android.content.IntentFilter("android.media.VOLUME_CHANGED_ACTION"),
+                androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED,
+            ) else context.unregisterReceiver(volumeKeys)
+        }
     }
 
     /** Stops playback and clears the queue entirely: nothing is left playing. */

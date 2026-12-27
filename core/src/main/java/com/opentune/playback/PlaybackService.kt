@@ -2674,6 +2674,8 @@ class PlaybackService : MediaLibraryService() {
         // be known yet. Look it up once, a moment in, then apply it.
         loudnessRetry?.cancel()
         val youtubeMaster = playing == PlayingRendition.YouTube ||
+                // An add-on's or JioSaavn's stream goes by YouTube's figure too, until it has its own.
+                (playing is PlayingRendition.External && id != null && isYouTubeId(id)) ||
                 (playing is PlayingRendition.Downloaded && id != null && Downloads.downloadedLoudness(id)?.fromYouTube == true)
         val normalizing = pb.loudnessNormalization && !BitPerfectUsb.active
         /** Applies again once a figure lands, if [item] is still the recording playing. */
