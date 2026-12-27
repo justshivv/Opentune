@@ -161,6 +161,23 @@ class PlaybackService : MediaLibraryService() {
     }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
+    /** What the car was last told of how the song playing sounds (see [describeForCar]). */
+    private var carQuality: String? = null
+
+    /** How the song playing sounds, while a car is connected; not of a song cast, which the device may get in another format. */
+    private fun carQualityOf(player: Player): String? =
+        if (carConnectionType == CarConnection.CONNECTION_TYPE_NOT_CONNECTED || castMirror?.active == true) null
+        else CarQuality.of(player.currentTracks)
+
+    /** Tells the session of a change in it. Others that read the session may show it too, but only with a car connected. */
+    private fun describeForCar() {
+        val player = mediaSession?.player as? FadingSessionPlayer
+        val now = player?.let(::carQualityOf)
+        if (now == carQuality) return
+        carQuality = now
+        player?.redescribe()
+    }
+
     private var castMirror: CastMirror? = null
     /** The phone's own player; the session's, except while a Music Assistant speaker has the queue. */
     private var localPlayer: ExoPlayer? = null
@@ -903,6 +920,7 @@ class PlaybackService : MediaLibraryService() {
                 } else {
                     handBack()
                     if (r != null) castMirror?.attach(r) else castMirror?.detach()
+                    describeForCar()
                 }
             }
         }
@@ -1020,7 +1038,9 @@ class PlaybackService : MediaLibraryService() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
 
-        mediaSession = MediaLibrarySession.Builder(this, FadingSessionPlayer(player, fades) { mediaSession?.controllerForCurrentRequest != null }, sessionCallback)
+        mediaSession = MediaLibrarySession.Builder(this, FadingSessionPlayer(player, fades, described = { metadata ->
+            carQualityOf(player)?.let { CarQuality.note(metadata, it, packageName) } ?: metadata
+        }) { mediaSession?.controllerForCurrentRequest != null }, sessionCallback)
             .setSessionActivity(sessionActivity)
             .apply { PlaybackHooks.sessionArtwork?.let { setBitmapLoader(it(this@PlaybackService)) } }
             .build()
@@ -1991,6 +2011,8 @@ class PlaybackService : MediaLibraryService() {
     }
 
     private fun refreshButtons(excluding: MediaSession.ControllerInfo? = null) {
+        // Also after the session's player was changed for a speaker's, or back.
+        describeForCar()
         mediaSession?.let { session ->
             if (buttonSession !== session) {
                 buttonSession = session
@@ -2190,6 +2212,7 @@ class PlaybackService : MediaLibraryService() {
         }
 
         override fun onTracksChanged(tracks: Tracks) {
+            describeForCar()
             val format = tracks.groups.firstOrNull { it.type == C.TRACK_TYPE_AUDIO && it.isSelected }
                 ?.let { g -> (0 until g.length).firstOrNull(g::isTrackSelected)?.let(g::getTrackFormat) } ?: return
             val item = mediaSession?.player?.currentMediaItem
