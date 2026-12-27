@@ -415,8 +415,12 @@ class StreamLoudnessTest {
         assertTrue(StreamLoudness.thin("addon:blended", 60_000, 6_000))
         heard("one", 32)
         assertTrue(StreamLoudness.thin("addon:blended", 60_000, 6_000))
+        // However long the blend: half a short song is never most of it.
+        assertTrue(StreamLoudness.thin("addon:blended", 60_000, 20_000))
+        assertFalse(StreamLoudness.fromMost("addon:blended"))
         heard("two", 47)
         assertFalse(StreamLoudness.thin("addon:blended", 60_000, 6_000))
+        assertTrue(StreamLoudness.fromMost("addon:blended"))
     }
 
     // The service closes and the process may go with it: the figure is on disk by then.

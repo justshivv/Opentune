@@ -45,7 +45,7 @@ object StreamLoudness {
 
     /** [method] defaults to 0, not [METHOD]: a default isn't saved, and read back would pass for any later method. */
     @Serializable
-    data class Measured(val lufs: Double, val truePeakDb: Double? = null, val seconds: Double, val method: Int = 0)
+    data class Measured(val lufs: Double, val truePeakDb: Double? = null, val seconds: Double, val method: Int = 0, /** The share of the song it's from. */ val heard: Double = 0.0)
 
     /** The stretches of a song heard, in microseconds from its start, merged and in order. */
     internal class Coverage {
@@ -192,12 +192,15 @@ object StreamLoudness {
     fun mayKeep(durationMs: Long, positionMs: Long): Boolean = canKeep(durationMs, positionMs, boundHeardMs)
     @Volatile private var boundHeardMs = 0L
 
+    /** Whether [key]'s figure is from enough of its song to go before YouTube's, which is for all of it: a quiet first half's isn't. */
+    fun fromMost(key: String): Boolean = kept[key]?.let { it.truePeakDb != null || it.heard >= MOST } == true
+
     /**
      * Whether [key]'s figure is from less than a play of a song [durationMs] long could give when
      * [blendMs] of its start and end play elsewhere (the crossfade's players).
      */
     fun thin(key: String, durationMs: Long, blendMs: Long): Boolean =
-        kept[key]?.let { it.method != METHOD || durationMs <= 0 || it.seconds * 1000 < BLENDED * (durationMs - 2 * blendMs) } ?: true
+        kept[key]?.let { it.method != METHOD || durationMs <= 0 || it.seconds * 1000 < BLENDED * (durationMs - 2 * blendMs) } ?: true || !fromMost(key)
 
     /**
      * The play under way is [period] (Media3's period for it: a new one for each play, even of
@@ -242,7 +245,6 @@ object StreamLoudness {
 
     /** Writes at once a figure still waiting for its save. */
     fun flush() {
-        if (!unsaved) return
         worker.execute { if (unsaved) write() }
         settle()
     }
@@ -459,7 +461,7 @@ object StreamLoudness {
             val from = (if (part[0] == startUs) 0 else frame(part[0])).coerceIn(0, frames)
             val to = (if (part[1] == endUs) frames else frame(part[1])).coerceIn(from, frames)
             if (to > from) {
-                if (s.fedToUs >= 0 && (s.seam || part[0] != s.fedToUs)) meter.breakHere()
+                if (if (s.fedToUs < 0) part[0] > 0 else s.seam || part[0] != s.fedToUs) meter.breakHere()
                 meter.feed(samples, from * channels, to - from)
                 s.seam = false
                 s.fedToUs = part[1]
@@ -492,8 +494,8 @@ object StreamLoudness {
         val heard = heardMs.toDouble() / durationMs
         val peak = result.truePeakDb.takeIf { it.isFinite() }
         val measured = when {
-            heard >= COMPLETE && whole && peak != null -> Measured(result.integratedLufs, peak, result.seconds, METHOD)
-            heard >= PARTIAL -> Measured(result.integratedLufs, null, result.seconds, METHOD)
+            heard >= COMPLETE && whole && peak != null -> Measured(result.integratedLufs, peak, result.seconds, METHOD, heard)
+            heard >= PARTIAL -> Measured(result.integratedLufs, null, result.seconds, METHOD, heard)
             else -> return null
         }
         if (before == null || before.method != METHOD) return measured
@@ -530,6 +532,8 @@ object StreamLoudness {
     /** Shares of the song heard for a figure with its true peak, and for loudness alone. */
     const val COMPLETE = 0.98
     const val PARTIAL = 0.5
+    /** The share a figure needs to go before YouTube's. */
+    private const val MOST = 0.75
     private const val MIN_SECONDS = 30.0
     /** How much of what a crossfaded play can hear a figure needs, not to be measured again. */
     private const val BLENDED = 0.9

@@ -2843,8 +2843,7 @@ class PlaybackService : MediaLibraryService() {
             val youtube = StreamResolver.loudnessDbFor(item.mediaId)
             val key = streamKeyFor(item, playing)
             val own = key?.let(StreamLoudness::figureFor)?.let { (db, peak) -> LoudnessPick(db, LoudnessOrigin.STREAM, peak) }
-                // From only part of the song (a quiet first half, say), it's no better than YouTube's for all of it.
-                ?.takeIf { youtube == null || it.truePeakDb != null || !StreamLoudness.thin(key, durationOf(item), blendMs() ?: 0L) }
+                ?.takeIf { youtube == null || StreamLoudness.fromMost(key) }
             pickLoudness(playing, youtube, Downloads.downloadedLoudness(item.mediaId), own)
         }
         else -> pickLoudness(playing, StreamResolver.loudnessDbFor(item.mediaId), Downloads.downloadedLoudness(item.mediaId))
