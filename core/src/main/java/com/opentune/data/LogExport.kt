@@ -46,7 +46,7 @@ object LogExport {
     private const val EARLIER_CHARS = 50_000
 
     /** Tags that say a lot, and little of what was heard. */
-    private val CHATTY = listOf("OpenTune", "InnerTubeX", "Connect", "RelayPool", "Opening", "Home", "PoTokenGenerator", "PoTokenWebView")
+    private val CHATTY = listOf("OpenTune", "InnerTubeX", "Connect", "RelayPool", "Opening", "Home", "PoTokenGenerator", "PoTokenWebView", "PlaylistImport")
 
     /** The newest [lines] whole, and what of those before them tells how songs played: a drive an hour ago, not only the last minutes. */
     internal fun split(lines: List<String>): Pair<String, String> {

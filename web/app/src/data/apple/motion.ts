@@ -51,6 +51,9 @@ export function normalizeForMatch(text: string): string {
     .trim();
 }
 
+/** An album's name, folded: Apple names a single "X - Single" where YouTube Music has "X". */
+const normalizeAlbum = (text: string) => normalizeForMatch(text.replace(/\s+-\s+(?:single|ep)\s*$/i, ''));
+
 const ARTIST_SEPARATORS = /(?:\s*,\s*|\s*&\s*|\s+×\s+|\s+x\s+|\bfeat\.?\b|\bft\.?\b|\bfeaturing\b|\bwith\b)/i;
 
 /** One credit line into its artists: every service picks its own separator (splitArtists). */
@@ -73,7 +76,7 @@ export function matches(
   const ours = splitArtists(found.artist ?? '');
   const artistOk =
     found.artist === null || !wantArtist.trim() || (wanted.length > 0 && ours.length > 0 && wanted.every((w) => ours.includes(w)));
-  const albumOk = !found.album?.trim() || !wantAlbum?.trim() || normalizeForMatch(found.album) === normalizeForMatch(wantAlbum);
+  const albumOk = !found.album?.trim() || !wantAlbum?.trim() || normalizeAlbum(found.album) === normalizeAlbum(wantAlbum);
   return titleOk && artistOk && albumOk;
 }
 

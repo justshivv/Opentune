@@ -32,6 +32,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.Dispatchers
@@ -159,6 +160,13 @@ object Downloads {
      * download in progress.
      */
     fun entry(videoId: String): Flow<DownloadEntry?> = _entries.map { it[videoId] }.distinctUntilChanged()
+
+    /**
+     * [entries] without the progress of downloads under way: it changes when a song is added, done,
+     * failed or removed, not twice a second for each one coming in. For pages that sort and group
+     * them all.
+     */
+    val settled: Flow<Map<String, DownloadEntry>> = _entries.map(::persisted).distinctUntilChanged().flowOn(Dispatchers.Default)
 
     /** What [entry] holds right now, to start from. */
     fun entryNow(videoId: String): DownloadEntry? = _entries.value[videoId]
@@ -1098,6 +1106,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             // A playlist queues every song at once; a few at a time each get the
             // bandwidth, and YouTube isn't asked for dozens of streams together.
             val target = songsAtOnce.withPermit {
+                com.opentune.playback.SongFirst.await()
                 checkSmartPolicy(force = true)
                 // Lossless: every add-on that allows downloads and has this recording verified,
                 // best file first; one that won't hand its file over is passed over for the
@@ -1443,6 +1452,7 @@ internal object RangedFetch {
                             val input = body.byteStream()
                             val buf = ByteArray(64 * 1024)
                             while (true) {
+                                com.opentune.playback.SongFirst.block()
                                 val n = input.read(buf)
                                 if (n < 0) break
                                 got += n
@@ -1504,6 +1514,7 @@ internal object RangedFetch {
                         val buf = ByteArray(64 * 1024)
                         var at = start
                         while (true) {
+                            com.opentune.playback.SongFirst.block()
                             val n = input.read(buf)
                             if (n < 0) break
                             if (at + n > end + 1) throw IOException("Audio range is longer than requested")

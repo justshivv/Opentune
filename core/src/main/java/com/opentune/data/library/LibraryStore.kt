@@ -717,6 +717,8 @@ object LibraryStore {
         editPlaylist(id) { pl -> pl.copy(songs = pl.songs.map { s -> setVideoIds[s.videoId]?.let { s.copy(setVideoId = it) } ?: s }) }
     }
 
+    private val missing = MissingSongs()
+
     /**
      * Folds what YouTube Music has into linked playlist [id] (see
      * [PlaylistMerge.pull]); not while changes made here are still on their
@@ -726,7 +728,8 @@ object LibraryStore {
     internal fun applyRemote(id: String, remote: com.opentune.data.RemotePlaylist) {
         if (PlaylistSync.isWaiting(id)) return
         val p = playlist(id)?.takeIf { it.remoteId != null } ?: return
-        val merged = PlaylistMerge.pull(p, remote)
+        missing.seen(id, remote.songs.map { it.videoId })
+        val merged = PlaylistMerge.pull(p, remote) { missing.gone(id, it) }
         if (merged != p) editPlaylist(id) { merged }
     }
 

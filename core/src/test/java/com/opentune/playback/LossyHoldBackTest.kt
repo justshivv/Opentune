@@ -151,6 +151,7 @@ class LossyHoldBackTest {
         val control = LossyHoldBack(wantsMore, 60_000_000L, 120_000_000L, flac = { it.mediaId == "a" }, playing = { "a" }, saving = { true }) { false }
         assertTrue(control.shouldContinueLoading(at(30, 119, loading = 0)))
         assertFalse(control.shouldContinueLoading(at(30, 120, loading = 0)))
+        assertFalse("a minute while it may be skipped", control.shouldContinueLoading(at(5, 60, loading = 0)))
         assertTrue("on again with a minute and a half left", control.shouldContinueLoading(at(61, 89, loading = 0)))
         assertFalse(control.shouldContinueLoading(at(30, 15, loading = 0, playing = false)))
     }
@@ -258,5 +259,15 @@ class LossyHoldBackTest {
         val control = LossyHoldBack(wantsMore, 60_000_000L) { false }
         // At two minutes buffered, past the video cap, audio still follows the base control's answer.
         assertTrue(control.shouldContinueLoading(at(30, 120, loading = 0, timeline = streamed)))
+    }
+
+    @Test fun savingDataASongThatJustStartedIsFetchedOnlyAMinuteAhead() {
+        val control = LossyHoldBack(wantsMore, 60_000_000L, saving = { true }) { false }
+        assertTrue(control.shouldContinueLoading(at(5, 59, loading = 0)))
+        assertFalse(control.shouldContinueLoading(at(5, 60, loading = 0)))
+        // Half a minute in it's likely to be heard through: two minutes ahead, as before.
+        assertTrue(control.shouldContinueLoading(at(31, 34, loading = 0)))
+        assertTrue(control.shouldContinueLoading(at(31, 119, loading = 0)))
+        assertFalse(control.shouldContinueLoading(at(31, 120, loading = 0)))
     }
 }

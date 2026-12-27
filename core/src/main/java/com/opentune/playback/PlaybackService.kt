@@ -896,7 +896,11 @@ class PlaybackService : MediaLibraryService() {
         // press itself, not when the fade finishes moving the
         // raw player.
         fades.onIntentChanged = { publishSongPlaying() }
-        dsp.meter = true
+        // Only a mix listens for the song's silences: with mixing off, nothing measures the sound.
+        scope.launch {
+            AppSettings.playback.map { it.automix || it.crossfadeSeconds > 0 }.distinctUntilChanged().collect { dsp.meter = it }
+        }
+        scope.launch { restPictureOffScreen(player, AppOnScreen.shown) }
         // Casting: the device follows this player while one is connected; a Music Assistant
         // speaker takes the queue over instead, and the session shows the speaker (handOff).
         castMirror = CastMirror(context, player, scope)
@@ -1468,6 +1472,8 @@ class PlaybackService : MediaLibraryService() {
      */
     private fun publishSongPlaying() {
         val p = mediaSession?.player
+        SongFirst.waiting(p is ExoPlayer && p.playWhenReady && p.playbackState == Player.STATE_BUFFERING &&
+            p.currentMediaItem?.localConfiguration?.uri?.scheme != "file")
         PlaybackRequests.publishSongPlaying(
             when {
                 remotePlaying -> true
@@ -1520,6 +1526,7 @@ class PlaybackService : MediaLibraryService() {
         if (com.opentune.playback.nativeout.NativeOutputProvider.onBitPerfectDsp === bitPerfectDspHook) {
             com.opentune.playback.nativeout.NativeOutputProvider.onBitPerfectDsp = null
         }
+        SongFirst.waiting(false)
         handBack(resume = false)
         // The card comes down with the service, and the session closes with it,
         // now: a socket left to die on its own keeps the card up until Discord's
@@ -2042,6 +2049,7 @@ class PlaybackService : MediaLibraryService() {
     private val playerListener = object : Player.Listener {
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
             publishSongPlaying()
+            watchSavedCopy()
             // Another app took the sound for good (a Reel, a Short): remembered, to play on when it's done.
             // Any other change (a pause or play by hand, the song's end) forgets it.
             pausedForOthersAt = if (!playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS) SystemClock.elapsedRealtime() else 0L
@@ -2092,7 +2100,10 @@ class PlaybackService : MediaLibraryService() {
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             if (mediaItem == null) skippedOnSpeaker.clear() else skippedOnSpeaker.remove(mediaItem)
+            // A new song's wait is its own, also when it follows one still loading.
+            SongFirst.waiting(false)
             publishSongPlaying()
+            watchSavedCopy()
             nowPlayingId = mediaItem?.mediaId
             if (mediaItem?.mediaId != videoModeSongId) videoModeSongId = null
             // A video picked to play as a video (a Home video card): onto its picture as it starts.
@@ -2186,6 +2197,7 @@ class PlaybackService : MediaLibraryService() {
             publishSongPlaying()
             watchStall(playbackState)
             watchVideoStall(playbackState)
+            watchSavedCopy()
             if (playbackState == Player.STATE_READY) {
                 updateExternalStats()
                 healVideoMode()
@@ -2673,6 +2685,8 @@ class PlaybackService : MediaLibraryService() {
         // be known yet. Look it up once, a moment in, then apply it.
         loudnessRetry?.cancel()
         val youtubeMaster = playing == PlayingRendition.YouTube ||
+                // An add-on's or JioSaavn's stream goes by YouTube's figure too, until it has its own.
+                (playing is PlayingRendition.External && id != null && isYouTubeId(id)) ||
                 (playing is PlayingRendition.Downloaded && id != null && Downloads.downloadedLoudness(id)?.fromYouTube == true)
         val normalizing = pb.loudnessNormalization && !BitPerfectUsb.active
         /** Applies again once a figure lands, if [item] is still the recording playing. */
@@ -2988,7 +3002,8 @@ class PlaybackService : MediaLibraryService() {
             }
             if (alreadyExternal() && !force) return@launch
             // While a FLAC may replace it, the stream playing now is fetched only a minute ahead.
-            if (losslessWanted()) lossyHeldBack = coroutineContext[Job]
+            // The account's own better stream (Premium's 256 kbps) replaces it the same way.
+            if (losslessWanted() || AppSettings.playback.value.qualityUpgrade) lossyHeldBack = coroutineContext[Job]
             val duration = player.duration.takeIf { it > 0 } ?: item.toSong().durationMillis()
             // The FLAC search (every add-on at once) and JioSaavn go out together, and
             // whichever answers first is acted on. JioSaavn usually does and is played
@@ -3134,6 +3149,8 @@ class PlaybackService : MediaLibraryService() {
         while (true) {
             delay(GUARD_EVERY_MS)
             val player = mediaSession?.player as? ExoPlayer ?: continue
+            // Paused, there's nothing to guard until Play.
+            if (!player.playWhenReady) playWhenReadyFlow(player).first { it }
             val item = player.currentMediaItem ?: continue
             val id = item.mediaId
             if (id in revertHold || id == tooSlowFor) continue
@@ -5016,6 +5033,50 @@ class PlaybackService : MediaLibraryService() {
         }
     }
 
+    private var savedCopyJob: Job? = null
+
+    /** When a downloaded song last went to its file because its stream didn't come. */
+    private var savedCopyAt = 0L
+
+    /**
+     * A downloaded song set to stream, whose stream doesn't come: after [SAVED_COPY_MS] it plays
+     * its file, from where it stands. A connection that is there but gives nothing (a weak signal,
+     * mobile data turned off for the app) throws no error, so [recover] never sees it, and the
+     * song stood still with its file on the phone. The songs after it go to theirs sooner.
+     */
+    private fun watchSavedCopy() {
+        savedCopyJob?.cancel()
+        val player = mediaSession?.player as? ExoPlayer ?: return
+        if (player.playbackState != Player.STATE_BUFFERING || !player.playWhenReady) return
+        val item = player.currentMediaItem ?: return
+        val uri = item.localConfiguration?.uri ?: return
+        // A music video is asked for by hand, and its file has no picture.
+        if (videoIdOf(uri) == null || isVideoUri(uri) || isVideoOnlyUri(uri)) return
+        if (com.opentune.data.download.Downloads.entryNow(item.mediaId)?.state != com.opentune.data.download.DownloadState.DONE) return
+        val again = savedCopyAt != 0L && SystemClock.elapsedRealtime() - savedCopyAt < SAVED_COPY_AGAIN_MS
+        savedCopyJob = scope.launch {
+            delay(if (again) SAVED_COPY_SOON_MS else SAVED_COPY_MS)
+            // Another player may be sounding the song while this one loads its new stream.
+            while (PlaybackRequests.switchingStream) delay(200)
+            if (player.playbackState != Player.STATE_BUFFERING || !player.playWhenReady) return@launch
+            if (player.currentMediaItem?.localConfiguration?.uri != uri) return@launch
+            val file = com.opentune.data.download.Downloads.fileFor(item.mediaId) ?: return@launch
+            Log.w(TAG, "Stream for ${item.mediaId} didn't come; playing its download")
+            savedCopyAt = SystemClock.elapsedRealtime()
+            upgradeJob?.cancel()
+            NerdStats.onUpgrade(null)
+            stallJob?.cancel()
+            val index = player.currentMediaItemIndex
+            val at = player.currentPosition
+            swappingTo = item.mediaId
+            player.replaceMediaItem(index, item.buildUpon().setUri(android.net.Uri.fromFile(file)).setMimeType(null).build())
+            updateExternalStats()
+            applyLoudness()
+            player.seekTo(index, at)
+            player.prepare()
+        }
+    }
+
     private var videoStallJob: Job? = null
 
     /**
@@ -5478,6 +5539,11 @@ class PlaybackService : MediaLibraryService() {
         /** Stuck buffering this long mid-song, a better stream gives way to the regular one. */
         const val STALL_FALLBACK_MS = 6_000L
         const val STALL_MIN_POSITION_MS = 3_000L
+        /** A downloaded song waits this long for its stream before playing its file... */
+        const val SAVED_COPY_MS = 4_000L
+        /** ...and only this long when another one just did. */
+        const val SAVED_COPY_SOON_MS = 1_000L
+        const val SAVED_COPY_AGAIN_MS = 2 * 60_000L
         /** Stalls of its better streams after which a song stays on the regular one. */
         const val STALLS_HOLD = 2
         /** Short stops of its better stream after which a song goes back to the regular one. */

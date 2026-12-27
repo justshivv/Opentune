@@ -117,6 +117,8 @@ class RelayPool(
      * a Connect group's tag, so each group settles on relays of its own and no relay carries them all.
      */
     private val spread: String? = null,
+    /** Seconds between checks that a connection still lives. Each wakes the phone's radio. */
+    private val pingS: Long = PING_S,
 ) : RoomTransport {
     constructor(urls: List<String>, filter: JsonObject) : this(urls, listOf(filter))
 
@@ -125,7 +127,7 @@ class RelayPool(
         // A pong missed by the next ping drops the socket, so a connection lost
         // in a mobile handoff is noticed within two of these, well inside the
         // time a guest waits before giving up on the host.
-        .pingInterval(PING_S, TimeUnit.SECONDS)
+        .pingInterval(pingS, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
         .build()
     private val json = Json { ignoreUnknownKeys = true }

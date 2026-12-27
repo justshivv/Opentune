@@ -2,6 +2,7 @@ package com.opentune.data
 
 import com.opentune.data.settings.InterfaceSettings
 import com.opentune.data.settings.liteModeApplied
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -35,5 +36,16 @@ class LiteModeAppliedTest {
         assertFalse(off.liteMode)
         assertFalse(off.reduceBlur)
         assertTrue(off.movingCover)
+    }
+
+    @Test fun theWaveformAndTheMovingBackdropRestInLiteAndComeBack() {
+        val ui = InterfaceSettings(seekbarWaveform = true, stillBackdrops = false)
+        val on = liteModeApplied(ui, true)
+        assertFalse(on.seekbarWaveform)
+        assertTrue(on.stillBackdrops)
+        assertEquals(ui, liteModeApplied(on, false))
+        // Lite turned on by a version that left them alone: what they're set to now stays.
+        val older = on.copy(seekbarWaveform = false, liteSnapshot = on.liteSnapshot!!.copy(seekbarWaveform = null, stillBackdrops = null))
+        assertFalse(liteModeApplied(older, false).seekbarWaveform)
     }
 }

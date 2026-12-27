@@ -229,7 +229,8 @@ private val ARTIST_TILE_WIDTH = 104.dp
 private fun rememberPlaylistRows(nav: LibraryNav): List<LibraryPlaylistRow> {
     val records by History.records.collectAsState()
     val playlists by LibraryStore.playlists.collectAsState()
-    val downloadEntries by Downloads.entries.collectAsState()
+    // Without progress ticks: each one had every song of every playlist counted again.
+    val downloadEntries by remember { Downloads.settled }.collectAsState(remember { Downloads.entries.value })
     val hearted by LibraryStore.savedLists.collectAsState()
     val signedIn by AccountStore.signedIn.collectAsState()
     val pinned = AppSettings.ui.collectAsState().value.pinnedPlaylists
@@ -1372,7 +1373,8 @@ private fun SaveToAccountDialog(name: String, onDismiss: () -> Unit, onSave: (Pl
 @Composable
 fun DownloadsScreen(contentPadding: PaddingValues, actions: SongActions, onBack: () -> Unit, onOpenList: (String) -> Unit = {}) {
     val context = LocalContext.current
-    val entries by Downloads.entries.collectAsState()
+    // Without progress ticks: the page sorts and groups every download, and the rows watch their own.
+    val entries by remember { Downloads.settled }.collectAsState(remember { Downloads.entries.value })
     val downloadedLists by com.opentune.data.download.DownloadedLists.lists.collectAsState()
     LaunchedEffect(Unit) { com.opentune.data.download.DownloadOrder.init(context) }
     val songOrder by com.opentune.data.download.DownloadOrder.order.collectAsState()
@@ -1430,8 +1432,8 @@ fun DownloadsScreen(contentPadding: PaddingValues, actions: SongActions, onBack:
     val fileKey = remember(list) { list.map { Triple(it.song.videoId, it.song.durationText, it.path) } }
     LaunchedEffect(fileKey) {
         fileSeconds = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val likedDurations = LibraryStore.liked.value.associate { it.videoId to it.durationText }
             list.sumOf { e ->
-                val likedDurations = LibraryStore.liked.value.associate { it.videoId to it.durationText }
                 val text = e.song.durationText ?: likedDurations[e.song.videoId]
                 val parts = text?.split(':')?.mapNotNull { it.trim().toLongOrNull() }
                 if (parts != null) when (parts.size) { 1 -> parts[0]; 2 -> parts[0] * 60 + parts[1]; 3 -> parts[0] * 3_600 + parts[1] * 60 + parts[2]; else -> 0L }

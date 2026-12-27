@@ -92,7 +92,7 @@ export async function fetchAlbumMotion(album: string, artist: string): Promise<A
     const name = str(attributes?.name);
     if (!attributes || isCompilation(name)) continue;
     const motion = motionUrls(attributes.editorialVideo);
-    if (motion && matches({ title: name, artist: str(attributes.artistName) || null, album: name }, album, artist, album)) return motion;
+    if (motion && matches({ title: null, artist: str(attributes.artistName) || null, album: name }, album, artist, album)) return motion;
   }
   return null;
 }

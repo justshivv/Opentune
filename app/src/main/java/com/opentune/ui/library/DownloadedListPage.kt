@@ -167,7 +167,7 @@ fun DownloadedListScreen(
     val localArt = remember(artKey) { artKey.mapNotNull { id -> Downloads.artFor(id)?.toURI()?.toString() }.distinct().take(4) }
     val cover = remember(saved?.thumbnailUrl, localArt) { pageCover(saved?.thumbnailUrl, localArt) }
     LaunchedEffect(saved?.id) {
-        if (saved != null && AppSettings.isOnline()) LibraryArtwork.keep(listOf(saved.thumbnailUrl) + rows.map { it.song.thumbnailUrl }, opened = true)
+        if (saved != null && AppSettings.isOnline()) LibraryArtwork.keepPage(saved.thumbnailUrl, rows.map { it.song.thumbnailUrl })
     }
     val source = remember(id) { DownloadSource.of(id) }
     val kind = if (MusicRepository.typeOf(id) == BrowseType.ALBUM) "Album" else "Playlist"

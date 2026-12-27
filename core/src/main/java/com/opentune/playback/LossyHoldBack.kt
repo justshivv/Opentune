@@ -126,6 +126,8 @@ internal class LossyHoldBack(
                 (item != null && streamed(item) && saving() && when {
                     !p.playWhenReady -> over(ahead, if (isFlac) SAVING_FLAC_PAUSED_US else SAVING_PAUSED_US, rest)
                     later -> !(isFlac && whole()) && over(own, SAVING_NEXT_US, rest) && over(ahead, SAVING_AHEAD_US, rest)
+                    // Just started, it may well be skipped: what's fetched past that is thrown away.
+                    p.playbackPositionUs < SAVING_SETTLED_US -> over(ahead, SAVING_START_US, rest)
                     else -> over(ahead, SAVING_AHEAD_US, rest)
                 })
         if (stop) {
@@ -165,6 +167,9 @@ internal class LossyHoldBack(
     companion object {
         /** Saving data, how far past the place songs are fetched, a FLAC too: with less, a short stretch without signal stopped it. */
         const val SAVING_AHEAD_US = 120_000_000L
+        /** Saving data, the same until the song has played [SAVING_SETTLED_US]. */
+        const val SAVING_START_US = 60_000_000L
+        const val SAVING_SETTLED_US = 30_000_000L
         /** Saving data and paused, how far past the place is kept ready, so play starts at once. */
         const val SAVING_PAUSED_US = 30_000_000L
         const val SAVING_FLAC_PAUSED_US = 15_000_000L

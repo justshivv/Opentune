@@ -929,7 +929,10 @@ object Connect {
                 playMail = plays
                 val addons = if (addonSharing) AddonMail(group.secret) else null
                 addonMail = addons
-                val pool = RelayPool(Together.RELAYS, listOfNotNull(filter, mail.filter(), plays?.filter(), addons?.filter(), accountDoor?.let { ConnectDoor.filter(listOf(it.tag)) }), spread = group.tag)
+                val pool = RelayPool(Together.RELAYS, listOfNotNull(filter, mail.filter(), plays?.filter(), addons?.filter(), accountDoor?.let { ConnectDoor.filter(listOf(it.tag)) }), spread = group.tag,
+                    // Open all day, screen off too, on every relay: checked every 8 seconds, as in a listening
+                    // room, they kept the phone's radio awake. Back on screen they're checked at once (wake).
+                    pingS = 30)
                 val made = ConnectSession(
                     group, myId, name, form, ConnectionConnectPlayer { connection ?: player }, pool, view,
                     { template, name -> _notices.tryEmit(Tr.f(template, name)) }, main,
