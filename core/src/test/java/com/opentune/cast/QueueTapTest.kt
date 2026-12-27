@@ -39,6 +39,7 @@ import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -78,6 +79,8 @@ class QueueTapTest {
         /** How long before a command is carried out. */
         @Volatile var slow: (command: String) -> Long = { 0L }
         @Volatile var refuseBatch = false
+        /** Turns down the commands it names. */
+        @Volatile var refuse: (command: String) -> Boolean = { false }
         @Volatile var dropLast = false
         @Volatile var dropFirst = false
         @Volatile var failFirstFullRead = false
@@ -104,6 +107,11 @@ class QueueTapTest {
             val old = items.single { nameOf(it.uri) == name }
             items.remove(old)
             items.add(Item("again", old.uri))
+            tell("queue_items_updated")
+        }
+        fun playOther(at: Int) {
+            items.add(at, Item("other", "spotify://track/other"))
+            say(items[at])
             tell("queue_items_updated")
         }
         fun extendQueue(size: Int, playingAt: Int) {
@@ -139,6 +147,7 @@ class QueueTapTest {
             calls += "$command ${args.toString().replace("\\/", "/")}"
             if (command == "player_queues/delete_item") removingAtOnce.accumulateAndGet(removing.incrementAndGet(), ::maxOf)
             slow(command).takeIf { it > 0 }?.let { delay(it) }
+            if (refuse(command)) throw MaException(999, "Not now")
             when (command) {
                 "player_queues/all" -> return JSONArray().put(queueJson())
                 "players/all" -> return JSONArray().put(JSONObject().put("player_id", "media_player.kitchen").put("name", "Kitchen").put("available", true).put("volume_level", 40))
@@ -603,6 +612,72 @@ class QueueTapTest {
         player.seekTo(60_000)
         waitUntil { ma.sent("player_queues/seek") == 1 }
         assertEquals(1, ma.sent("player_queues/seek"))
+    }
+
+    // Turned down, the skip never happened: the drag meant for the next song isn't made on this one.
+    @Test fun aDragAfterASkipTurnedDownMovesNothing() = casting("a" to CONTEXT, "b" to CONTEXT) {
+        ma.refuse = { it == "player_queues/next" }
+        ma.slow = { if (it == "player_queues/next") 300 else 0 }
+        player.seekToNextMediaItem()
+        settle(50)
+        player.seekTo(60_000)
+        waitUntil { ma.sent("player_queues/next") == 1 }
+        settle(800)
+        assertEquals(0, ma.sent("player_queues/seek"))
+        assertEquals(0, player.currentMediaItemIndex)
+    }
+
+    // The speaker never starts the first song, and goes on with a queue of its own.
+    @Test fun aHandOffThatNeverStartsLeavesThePhonesQueue() = casting("a" to CONTEXT, "b" to CONTEXT, "c" to CONTEXT) {
+        ma.refuse = { it == "player_queues/play_media" }
+        player.setMediaItems(listOf(song("x", CONTEXT), song("y", CONTEXT), song("z", USER)), 1, 42_000)
+        settle(200)
+        ShadowLooper.idleMainLooper(MusicAssistantPlayer.HAND_OFF_GIVE_UP_MS + 200, java.util.concurrent.TimeUnit.MILLISECONDS)
+        waitUntil { shown() == listOf("a", "b", "c") }
+        assertEquals(listOf("a", "b", "c"), shown())
+        // The speaker's own queue, changed here and with a song the phone can't play in it: none of the phone's business.
+        ma.playOther(1)
+        waitUntil { player.mediaItemCount == 4 }
+        player.moveMediaItem(3, 2)
+        settle(300)
+        Cast.disconnect()
+        waitUntil { session.player !== player }
+        val phone = session.player
+        assertEquals(listOf("x", "y", "z"), phone.names())
+        assertEquals(1, phone.currentMediaItemIndex)
+        assertEquals(42_000L, phone.currentPosition)
+        assertFalse(phone.playWhenReady)
+    }
+
+    // Given up on too soon: it plays what it was sent, and the phone goes on from there.
+    @Test fun aSpeakerThatStartsLateIsFollowed() = casting("a" to CONTEXT, "b" to CONTEXT) {
+        ma.sayMs = 1_500
+        player.setMediaItems(listOf(song("x", CONTEXT), song("y", CONTEXT)), 0, 42_000)
+        settle(500)
+        ShadowLooper.idleMainLooper(MusicAssistantPlayer.HAND_OFF_GIVE_UP_MS + 200, java.util.concurrent.TimeUnit.MILLISECONDS)
+        waitUntil { ma.playing() == "x" && shown() == listOf("x", "y") }
+        settle(300)
+        ma.sayMs = 0
+        tap(1)
+        waitUntil { ma.playing() == "y" && player.currentMediaItemIndex == 1 }
+        settle(300)
+        val phone = takeBack()
+        assertEquals("y", phone.currentMediaItem?.mediaId?.substringBefore('0'))
+    }
+
+    // Started from Music Assistant: a song of another of its services, which the phone can't play.
+    @Test fun editsComeBackWhileTheSpeakerIsOnAnotherServicesSong() = casting("a" to CONTEXT, "b" to CONTEXT, "c" to CONTEXT, "d" to CONTEXT) {
+        player.removeMediaItem(1)
+        waitUntil { ma.songs() == listOf("a", "c", "d") }
+        settle(300)
+        ma.playOther(1)
+        waitUntil { player.currentMediaItem?.localConfiguration == null }
+        Cast.disconnect()
+        waitUntil { session.player !== player }
+        val phone = session.player
+        assertEquals(listOf("a", "c", "d"), phone.names())
+        assertEquals("c", phone.currentMediaItem?.mediaId?.substringBefore('0'))
+        assertFalse(phone.playWhenReady)
     }
 
     // The second drag is still waiting for the first as the speaker goes on to the next song by itself.
