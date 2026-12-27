@@ -124,7 +124,7 @@ internal object SpokenDownload {
                 // Removed meanwhile, its files are gone and stay so.
                 currentCoroutineContext().ensureActive()
                 // Stopped with all of it here.
-                if (have > 0 && response.code == 416 && response.header("Content-Range") == "bytes */$have") return
+                if (have > 0 && response.code == 416 && response.header("Content-Range") == "bytes */$have" && version!!.sameAs(response)) return
                 // Some hosts don't look at If-Range: the rest of another version is no use.
                 val rest = have > 0 && response.code == 206 && version!!.sameAs(response) &&
                     response.header("Content-Range").orEmpty().startsWith("bytes $have-")
@@ -138,7 +138,10 @@ internal object SpokenDownload {
                     refused = afresh && response.code < 500 && response.code !in BUSY
                     throw IOException("Audio unavailable")
                 }
-                if (response.header("Content-Type").orEmpty().substringBefore(';').trim().lowercase() in PAGES) throw IOException("Expected audio")
+                if (response.header("Content-Type").orEmpty().substringBefore(';').trim().lowercase() in PAGES) {
+                    refused = afresh
+                    throw IOException("Expected audio")
+                }
                 val body = response.body ?: throw IOException("Missing audio")
                 var total = if (rest) have else 0L
                 val length = body.contentLength().let { if (it < 0) it else total + it }
@@ -164,7 +167,9 @@ internal object SpokenDownload {
                         progress(if (length > 0) total.toFloat() / length else 0f)
                     }
                 }
-                if ((length >= 0 && total != length) || part.length() != total) throw IOException("Incomplete audio")
+                // Some hosts send the rest a piece at a time: the next is asked for as after a drop.
+                val size = if (rest) sizeIn(response) ?: version?.size?.takeIf { it >= 0 } ?: length else length
+                if ((size >= 0 && total != size) || part.length() != total) throw IOException("Incomplete audio")
             }
         }
         var whole = false
@@ -199,7 +204,7 @@ internal object SpokenDownload {
         } finally {
             // Nor kept on a phone that's nearly full (it would hold up its own next try, which waits for room), or once removed.
             val full = parts.usableSpace.let { Downloads.storageLow(parts.totalSpace, it) || it < (DownloadRules.device?.keepFreeBytes ?: 0L) }
-            if (whole || version == null || removed || full) { part.delete(); mark.delete() }
+            if (whole || version == null || part.length() == 0L || removed || full) { part.delete(); mark.delete() }
         }
     } }
 
@@ -211,8 +216,11 @@ internal object SpokenDownload {
         /** Whether the part of a file in [response] is this version's, by all that both say. */
         fun sameAs(response: okhttp3.Response): Boolean {
             fun same(mine: String?, its: String?) = mine == null || its == null || mine.removePrefix("W/") == its.removePrefix("W/")
-            val total = response.header("Content-Range")?.substringAfterLast('/')?.toLongOrNull()
-            return same(etag, response.header("ETag")) && same(date, response.header("Last-Modified")) && (size < 0 || total == null || total == size)
+            val total = sizeIn(response)
+            val its = response.header("ETag")
+            // A strong ETag says it all: a host's copies can differ in date.
+            val named = etag != null && its != null && !etag.startsWith("W/") && !its.startsWith("W/")
+            return same(etag, its) && (named || same(date, response.header("Last-Modified"))) && (size < 0 || total == null || total == size)
         }
 
         fun written() = "${etag.orEmpty()}\n${date.orEmpty()}\n$size"
@@ -222,6 +230,12 @@ internal object SpokenDownload {
                 ?.let { (etag, date, size) -> Version(etag.ifEmpty { null }, date.ifEmpty { null }, size.toLong()) }?.takeIf { it.name != null }
         }
     }
+
+    /** Lets go of what came of [id] so far, in [parts]. */
+    fun drop(id: String, parts: File) = listOf("part", "part.version").forEach { File(parts, "${downloadKey(id)}.$it").delete() }
+
+    /** The whole file's size, as a reply with part of it says. */
+    private fun sizeIn(response: okhttp3.Response) = response.header("Content-Range")?.substringAfterLast('/')?.toLongOrNull()
 
     /** Times all of it is fetched again from a host that can't send the rest. */
     private const val MAX_STARTED_OVER = 3

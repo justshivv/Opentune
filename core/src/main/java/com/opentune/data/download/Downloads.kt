@@ -1010,7 +1010,7 @@ object Downloads {
         entry.upgrade?.let { runCatching { java.util.UUID.fromString(it.workId) }.getOrNull() }?.let(manager::cancelWorkById)
         val directory = dir
         // At once, not with the rest below: a new download of the same one may be going on from it by then.
-        if (!keepPart && spokenDownload(videoId)) directory?.let { d -> listOf("part", "part.version").forEach { File(d, "${downloadKey(videoId)}.$it").delete() } }
+        if (!keepPart && spokenDownload(videoId)) directory?.let { SpokenDownload.drop(videoId, it) }
         scope.launch {
             entry.exportUri?.let { DownloadExport.unpublish(context, it) }
             entry.path?.let { File(it).delete() }
@@ -1251,7 +1251,10 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         }
         val jobDir = File(Downloads.directory(), "${downloadKey(id)}.${this.id}")
         val rules = DownloadRules.device
-        if (DeviceDownloadCheck.verdict(rules, Downloads.directory().usableSpace) == DeviceDownloadCheck.Verdict.NO_SPACE) {
+        fun noRoom() = DeviceDownloadCheck.verdict(rules, Downloads.directory().usableSpace) == DeviceDownloadCheck.Verdict.NO_SPACE
+        // What came of it before may be what takes the room.
+        if (noRoom() && spokenDownload(id)) SpokenDownload.drop(id, Downloads.directory())
+        if (noRoom()) {
             publish { it.copy(state = DownloadState.FAILED, progress = 0f, error = rules?.noSpaceMessage) }
             Downloads.refill(applicationContext)
             return Result.failure()

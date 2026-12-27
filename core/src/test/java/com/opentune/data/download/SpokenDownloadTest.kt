@@ -175,23 +175,28 @@ class SpokenDownloadTest {
         var ranges = true
         var careless = false
         var refused: (String?) -> Boolean = { false }
+        var page = false
+        var dated: String? = null
+        var piece = Int.MAX_VALUE
         val client = OkHttpClient.Builder().addInterceptor { chain ->
             val range = chain.request().header("Range")
             asked += range
             if (refused(range)) return@addInterceptor okhttp3.Response.Builder().request(chain.request()).protocol(okhttp3.Protocol.HTTP_1_1)
-                .message("No").code(403).body(okhttp3.ResponseBody.create(null, "")).build()
+                .message("No").code(if (page && range == null) 200 else 403)
+                .apply { if (page) header("Content-Type", "text/html") }.body(okhttp3.ResponseBody.create(null, "")).build()
             val from = if (ranges && (careless && range != null || chain.request().header("If-Range") == "\"v1\"")) range?.removePrefix("bytes=")?.removeSuffix("-")?.toInt() ?: 0 else 0
             if (from >= header.size) return@addInterceptor okhttp3.Response.Builder().request(chain.request()).protocol(okhttp3.Protocol.HTTP_1_1)
                 .message("Range").code(416).header("Content-Range", "bytes */${header.size}").body(okhttp3.ResponseBody.create(null, "")).build()
             // The first time it stops partway.
-            val sent = header.drop(from).take(if (asked.size == 1) 20 else header.size).toByteArray()
+            val sent = header.drop(from).take(if (asked.size == 1) 20 else header.size).take(piece).toByteArray()
             val body = object : okhttp3.ResponseBody() {
                 override fun contentType() = null
-                override fun contentLength() = (header.size - from).toLong()
+                override fun contentLength() = minOf(header.size - from, piece).toLong()
                 override fun source() = okio.Buffer().write(sent)
             }
             okhttp3.Response.Builder().request(chain.request()).protocol(okhttp3.Protocol.HTTP_1_1).message("OK")
-                .code(if (from > 0) 206 else 200).header("ETag", "\"v1\"").header("Content-Range", "bytes $from-${header.size - 1}/${header.size}").body(body).build()
+                .code(if (from > 0) 206 else 200).header("ETag", "\"v1\"").header("Content-Range", "bytes $from-${header.size - 1}/${header.size}")
+                .apply { dated?.let { header("Last-Modified", it) } }.body(body).build()
         }.build()
         val dir = File(context.cacheDir, "spoken-drop").apply { mkdirs() }
         try {
@@ -226,6 +231,12 @@ class SpokenDownloadTest {
             assertEquals("another size", listOf("bytes=20-", null), goingOn(old, "\n$date\n${size + 1}"))
             assertEquals("a label only one of them gives", listOf<String?>("bytes=20-"), goingOn(header.copyOf(20), "\n$date\n$size"))
             assertEquals("the same ETag, called weak", listOf<String?>("bytes=20-"), goingOn(header.copyOf(20), "W/\"v1\"\n$date\n$size"))
+            dated = "Tue, 29 Dec 2026 00:00:00 GMT"
+            assertEquals("the same ETag on a copy of another date", listOf<String?>("bytes=20-"), goingOn(header.copyOf(20), "\"v1\"\n$date\n$size"))
+            assertEquals("another date", listOf("bytes=20-", null), goingOn(old, "\n$date\n$size"))
+            piece = size - 21
+            assertEquals("the rest a piece at a time", listOf<String?>("bytes=20-", "bytes=${size - 1}-"), goingOn(header.copyOf(20), "\"v1\"\n\n$size"))
+            piece = Int.MAX_VALUE
             refused = { it != null }
             assertEquals("won't send the rest", listOf("bytes=20-", null), goingOn(header.copyOf(20), "\"v1\"\n\n$size"))
             // Nothing at all for now: what's here is kept for the next time.
@@ -233,6 +244,10 @@ class SpokenDownloadTest {
             part.writeBytes(header.copyOf(20)); File(dir, "${part.name}.version").writeText("\"v1\"\n\n$size")
             assertTrue(runCatching { SpokenDownload.fetch(id, dir, client) {} }.isFailure)
             assertEquals(20L, part.length())
+            // Nor is a sign-in page asked for over and over.
+            page = true; asked.clear()
+            assertTrue(runCatching { SpokenDownload.fetch(id, dir, client) {} }.isFailure)
+            assertEquals(listOf("bytes=20-", null), asked.toList())
         } finally { dir.deleteRecursively() }
     }
 
