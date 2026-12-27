@@ -1341,7 +1341,9 @@ private fun AccountWatch(onReload: () -> Unit) {
     }
 }
 
-/** A new listen refreshes Home quietly, at most once a minute, and never while the player covers it. */
+private const val LISTENING_RELOAD_MS = 10 * 60_000L
+
+/** A new listen refreshes Home's picks quietly, at most once a minute, and never while the player covers it. */
 @Composable
 private fun ListeningWatch(covered: Boolean, onPicksOnly: () -> Unit, onReloadQuiet: () -> Unit) {
     val records by History.records.collectAsState()
@@ -1358,7 +1360,9 @@ private fun ListeningWatch(covered: Boolean, onPicksOnly: () -> Unit, onReloadQu
             lastListeningRefresh = now
             // While saving data, a listen refreshes the picks only. The whole page, the costly
             // part, waits out its freshness (see ScreenCache); a pull still fetches it at once.
-            if (com.opentune.data.DataPolicy.saving() && now - lastListeningReload < com.opentune.ui.ScreenCache.SAVING_FRESH_MS) {
+            // Otherwise it's fetched again at most every ten minutes: the picks are what a listen changes.
+            val fresh = if (com.opentune.data.DataPolicy.saving()) com.opentune.ui.ScreenCache.SAVING_FRESH_MS else LISTENING_RELOAD_MS
+            if (now - lastListeningReload < fresh) {
                 onPicksOnly()
             } else {
                 lastListeningReload = now

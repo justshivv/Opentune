@@ -890,7 +890,11 @@ class PlaybackService : MediaLibraryService() {
         // press itself, not when the fade finishes moving the
         // raw player.
         fades.onIntentChanged = { publishSongPlaying() }
-        dsp.meter = true
+        // Only a mix listens for the song's silences: with mixing off, nothing measures the sound.
+        scope.launch {
+            AppSettings.playback.map { it.automix || it.crossfadeSeconds > 0 }.distinctUntilChanged().collect { dsp.meter = it }
+        }
+        scope.launch { restPictureOffScreen(player, AppOnScreen.shown) }
         // Casting: the device follows this player while one is connected; a Music Assistant
         // speaker takes the queue over instead, and the session shows the speaker (handOff).
         castMirror = CastMirror(context, player, scope)
@@ -2991,7 +2995,8 @@ class PlaybackService : MediaLibraryService() {
             }
             if (alreadyExternal() && !force) return@launch
             // While a FLAC may replace it, the stream playing now is fetched only a minute ahead.
-            if (ExternalStreams.allowed(true)) lossyHeldBack = coroutineContext[Job]
+            // The account's own better stream (Premium's 256 kbps) replaces it the same way.
+            if (ExternalStreams.allowed(true) || AppSettings.playback.value.qualityUpgrade) lossyHeldBack = coroutineContext[Job]
             val duration = player.duration.takeIf { it > 0 } ?: item.toSong().durationMillis()
             // The FLAC search (every add-on at once) and JioSaavn go out together, and
             // whichever answers first is acted on. JioSaavn usually does and is played
@@ -3137,6 +3142,8 @@ class PlaybackService : MediaLibraryService() {
         while (true) {
             delay(GUARD_EVERY_MS)
             val player = mediaSession?.player as? ExoPlayer ?: continue
+            // Paused, there's nothing to guard until Play.
+            if (!player.playWhenReady) playWhenReadyFlow(player).first { it }
             val item = player.currentMediaItem ?: continue
             val id = item.mediaId
             if (id in revertHold || id == tooSlowFor) continue
