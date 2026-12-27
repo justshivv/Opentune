@@ -1600,7 +1600,8 @@ fun DownloadsScreen(contentPadding: PaddingValues, actions: SongActions, onBack:
                 ) {
                     if (group == null && list.isEmpty()) {
                         item {
-                            MessageState(ImageVector.vectorResource(AppIcons.Download), "No downloads yet", Modifier.padding(top = 32.dp), message = "Pick Download from any song's menu to keep it for offline listening.")
+                            if (wholeList.isNotEmpty()) MessageState(ImageVector.vectorResource(AppIcons.Download), "Explicit songs are hidden", Modifier.padding(top = 32.dp))
+                            else MessageState(ImageVector.vectorResource(AppIcons.Download), "No downloads yet", Modifier.padding(top = 32.dp), message = "Pick Download from any song's menu to keep it for offline listening.")
                         }
                         return@ListPageList
                     }
@@ -2095,7 +2096,8 @@ fun LikedScreen(contentPadding: PaddingValues, actions: SongActions, onBack: () 
                         }
                         if (songs.isEmpty()) {
                             item {
-                                MessageState(ImageVector.vectorResource(AppIcons.Favorite), "No liked songs", Modifier.padding(top = 32.dp), message = "Tap the heart in the player, or Like in a song's menu.")
+                                if (liked.isNotEmpty()) MessageState(ImageVector.vectorResource(AppIcons.Favorite), "Explicit songs are hidden", Modifier.padding(top = 32.dp))
+                                else MessageState(ImageVector.vectorResource(AppIcons.Favorite), "No liked songs", Modifier.padding(top = 32.dp), message = "Tap the heart in the player, or Like in a song's menu.")
                             }
                             return@ListPageList
                         }
@@ -2597,7 +2599,8 @@ fun LocalPlaylistScreen(id: String, contentPadding: PaddingValues, actions: Song
                     ) {
                         if (songs.isEmpty()) {
                             item {
-                                MessageState(ImageVector.vectorResource(AppIcons.QueueMusic), "Nothing here yet", Modifier.padding(top = 32.dp), message = if (playlist.spotifyId != null) "Songs added in Spotify appear after the next sync." else "Add songs here, or use Add to playlist in any song's menu.")
+                                if (everySong.isNotEmpty()) MessageState(ImageVector.vectorResource(AppIcons.QueueMusic), "Explicit songs are hidden", Modifier.padding(top = 32.dp))
+                                else MessageState(ImageVector.vectorResource(AppIcons.QueueMusic), "Nothing here yet", Modifier.padding(top = 32.dp), message = if (playlist.spotifyId != null) "Songs added in Spotify appear after the next sync." else "Add songs here, or use Add to playlist in any song's menu.")
                             }
                             return@ListPageList
                         }

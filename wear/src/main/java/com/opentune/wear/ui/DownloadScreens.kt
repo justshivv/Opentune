@@ -77,7 +77,9 @@ fun Downloaded(onPlay: (List<Song>, Int) -> Unit) {
     val entries by Downloads.entries.collectAsState()
     val wifi by WatchWifi.network.collectAsState()
     val summary = remember(entries) { WatchDownloads.summary(entries) }
-    val songs = remember(summary) { summary.done.map { it.song.toSong() } }
+    val hideExplicit = com.opentune.data.settings.AppSettings.library.collectAsState().value.hideExplicit
+    val done = remember(summary, hideExplicit) { summary.done.filterNot { hideExplicit && it.song.explicit == true } }
+    val songs = remember(done) { done.map { it.song.toSong() } }
     val list = rememberScalingLazyListState()
     ScreenScaffold(scrollState = list) { padding ->
         ScalingLazyColumn(state = list, contentPadding = padding, modifier = Modifier.fillMaxSize()) {
@@ -94,7 +96,7 @@ fun Downloaded(onPlay: (List<Song>, Int) -> Unit) {
             }
             summary.failed.forEach { e -> item { EntryRow(e, wifi != null) { WatchDownloads.download(e.song.toSong()) } } }
             songs.forEachIndexed { i, s ->
-                item { EntryRow(summary.done[i], wifi != null, onLongClick = { WatchDownloads.remove(s.videoId) }) { onPlay(songs, i) } }
+                item { EntryRow(done[i], wifi != null, onLongClick = { WatchDownloads.remove(s.videoId) }) { onPlay(songs, i) } }
             }
             if (songs.isNotEmpty()) {
                 item { Message("Hold a song to remove it.") }

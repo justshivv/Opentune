@@ -1260,6 +1260,8 @@ internal class ConnectionConnectPlayer(private val source: () -> PlayerConnectio
         // device handing it over, told it was taken, would stop with nothing playing anywhere.
         if (!c.connected.value) return false
         val songs: List<Song> = queue.map { it.toSong() }
+        // Nothing left to play with explicit songs hidden: refused, so that device plays on.
+        if (com.opentune.data.ContentFilter.allowed(songs.drop(index)).isEmpty()) return false
         // That device's Up Next, as it was: songs left queued by hand here don't push in after its song.
         c.playAll(songs, index, shuffle = false, source = null, startPositionMs = pos, fromList = false, keepQueued = false)
         if (!playing) c.pause()

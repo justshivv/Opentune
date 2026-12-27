@@ -512,8 +512,7 @@ class PlayerConnection(private val context: Context) {
         if (hidesExplicit() && songs.any { it.isExplicit == true }) {
             val asked = songs[startIndex.coerceIn(songs.indices)]
             val (left, at) = withoutExplicit(songs, startIndex)
-            // Another device's session goes on from its next song instead.
-            if ((left.isEmpty() || keepQueued && !shuffle && !smart) && hidden(asked)) return
+            if (left.isEmpty()) { hidden(asked); return }
             return playAll(left, at, shuffle, source, if (asked.isExplicit == true) 0L else startPositionMs, fromList, smart, keepQueued)
         }
         // A song picked in a list while shuffle is on plays first, and the rest of the list

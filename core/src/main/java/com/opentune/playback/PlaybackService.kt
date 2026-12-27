@@ -1139,21 +1139,33 @@ class PlaybackService : MediaLibraryService() {
                 pending = scope.launch(Dispatchers.Main) { player.removeExplicit(from = 0) }
             }
         })
-        AppSettings.library.map { it.hideExplicit }.distinctUntilChanged().collect {
-            player.removeExplicit(from = 0)
-            // A speaker plays on through what's taken out from under it, so it's told to skip.
-            maPlayer?.let { speaker ->
-                speaker.removeExplicit(from = speaker.currentMediaItemIndex + 1)
-                if (AppSettings.library.value.hideExplicit && speaker.currentMediaItem?.isExplicit == true) {
-                    if (speaker.hasNextMediaItem()) speaker.seekToNextMediaItem() else speaker.pause()
+        // Also as a guest leaves the room whose queue this was.
+        combine(AppSettings.library.map { it.hideExplicit }, com.opentune.data.together.Together.room.map { it?.following == true }) { hide, guest -> hide to guest }
+            .distinctUntilChanged().collect {
+                player.removeExplicit(from = 0)
+                maPlayer?.let { speaker ->
+                    speaker.removeExplicit(from = speaker.currentMediaItemIndex + 1)
+                    skipExplicit(speaker)
                 }
             }
-        }
     }
 
-    /** Takes the explicit songs from [from] on out of the queue, if they're hidden; a guest's queue mirrors the host's. */
+    /**
+     * A speaker keeps the songs it has played, and can go back to one or come round to it: an
+     * explicit one is skipped as it plays, while those are hidden. Paused on one, it waits for Play.
+     */
+    private fun skipExplicit(speaker: MusicAssistantPlayer) {
+        if (speaker !== maPlayer || !hidesExplicit() || !speaker.playWhenReady || speaker.currentMediaItem?.isExplicit != true) return
+        if (speaker.hasNextMediaItem() && (0 until speaker.mediaItemCount).any { !speaker.getMediaItemAt(it).isExplicit }) speaker.seekToNextMediaItem()
+        else speaker.pause()
+    }
+
+    /** A guest's queue mirrors the host's. */
+    private fun hidesExplicit() = AppSettings.library.value.hideExplicit && com.opentune.data.together.Together.room.value?.following != true
+
+    /** Takes the explicit songs from [from] on out of the queue, if they're hidden. */
     private fun Player.removeExplicit(from: Int) {
-        if (!AppSettings.library.value.hideExplicit || com.opentune.data.together.Together.room.value?.following == true) return
+        if (!hidesExplicit()) return
         var end = mediaItemCount
         while (end > from) {
             var start = end
@@ -1921,6 +1933,11 @@ class PlaybackService : MediaLibraryService() {
         }
         local.pause()
         maPlayer = speaker
+        speaker.addListener(object : Player.Listener {
+            override fun onEvents(player: Player, events: Player.Events) {
+                if (events.containsAny(Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_PLAY_WHEN_READY_CHANGED)) scope.launch(Dispatchers.Main) { skipExplicit(speaker) }
+            }
+        })
         phoneShown = session.player
         session.player = speaker
         refreshButtons()
