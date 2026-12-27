@@ -1499,7 +1499,7 @@ fun DownloadsScreen(contentPadding: PaddingValues, actions: SongActions, onBack:
         }
     }
     val band = com.opentune.ui.components.rememberRubberBand()
-    com.opentune.ui.browse.ListPageTint(coverUrl = list.firstOrNull()?.song?.thumbnailUrl, seed = LIKED_SEED) {
+    com.opentune.ui.browse.ListPageTint(coverUrl = (spoken ?: list).firstOrNull()?.song?.thumbnailUrl, seed = LIKED_SEED) {
         if (moreOpen) DownloadsMoreSheet(ready, (spoken ?: list).firstOrNull()?.song?.thumbnailUrl, actions, reordering, { on: Boolean -> reordering = on }.takeIf { spoken == null }) { moreOpen = false }
         androidx.compose.runtime.CompositionLocalProvider(com.opentune.ui.components.LocalSongSelection provides selection) { com.opentune.ui.components.PageBackdropScope {
             com.opentune.ui.components.GlassPage(Modifier.fillMaxSize(), overlay = {
@@ -1576,7 +1576,7 @@ fun DownloadsScreen(contentPadding: PaddingValues, actions: SongActions, onBack:
                             }
                         } else {
                             Column {
-                                val latest = list.firstOrNull()?.song
+                                val latest = (spoken ?: list).firstOrNull()?.song
                                 com.opentune.ui.browse.ListHero(
                                     cover = { m ->
                                         Artwork(latest?.thumbnailUrl?.artworkAt(com.opentune.data.model.PLAYER_ART_PX), m, shape = androidx.compose.ui.graphics.RectangleShape)
@@ -1667,9 +1667,11 @@ fun DownloadsScreen(contentPadding: PaddingValues, actions: SongActions, onBack:
                         }
                     }
                     if (group != null || spoken != null) item {
+                        val books = tab == DownloadsTab.CHAPTERS && group == null
                         PlayButtons(
-                            onPlay = { actions.playAll(ready, 0, false, queueName) },
-                            onShuffle = { actions.playAll(ready, 0, true, queueName) },
+                            // A book goes on where it was left: started again, its place would be lost.
+                            onPlay = { actions.playAll(ready, if (books) com.opentune.data.download.chapterToPlay(chapters.filter { it.state == DownloadState.DONE }) else 0, false, queueName) },
+                            onShuffle = if (books) null else ({ actions.playAll(ready, 0, true, queueName) }),
                             showPause = actions.queueSource == queueName && actions.currentVideoId != null && actions.isSounding,
                             onToggle = if (actions.queueSource == queueName && actions.currentVideoId != null) actions.togglePlayPause else null,
                             busy = actions.queueSource == queueName && actions.currentVideoId != null && actions.isPlaying && !actions.isSounding,

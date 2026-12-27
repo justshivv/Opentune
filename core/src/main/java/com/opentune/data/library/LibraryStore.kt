@@ -464,7 +464,8 @@ object LibraryStore {
         }
         // And in Spotify's Liked Songs, when Spotify is connected.
         com.opentune.data.spotify.SpotifyLikes.liked(song, liked)
-        if (liked && com.opentune.data.settings.AppSettings.playback.value.downloadOnLike) {
+        // Songs only: an episode or a chapter can be hours long.
+        if (liked && com.opentune.data.settings.AppSettings.playback.value.downloadOnLike && !com.opentune.data.download.spokenDownload(song.videoId)) {
             appContext?.let { com.opentune.data.download.Downloads.enqueue(it, song) }
         }
     }

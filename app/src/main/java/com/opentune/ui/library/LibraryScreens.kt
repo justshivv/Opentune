@@ -73,16 +73,16 @@ import androidx.compose.ui.res.vectorResource
 import com.opentune.ui.theme.AppIcons
 
 @Composable
-internal fun PlayButtons(onPlay: () -> Unit, onShuffle: () -> Unit, modifier: Modifier = Modifier, compact: Boolean = false, onSmartShuffle: (() -> Unit)? = null, showPause: Boolean = false, onToggle: (() -> Unit)? = null, busy: Boolean = false) {
+internal fun PlayButtons(onPlay: () -> Unit, onShuffle: (() -> Unit)?, modifier: Modifier = Modifier, compact: Boolean = false, onSmartShuffle: (() -> Unit)? = null, showPause: Boolean = false, onToggle: (() -> Unit)? = null, busy: Boolean = false) {
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         if (compact) {
-            ShuffleButton(onShuffle, onSmartShuffle, compact = true)
+            if (onShuffle != null) ShuffleButton(onShuffle, onSmartShuffle, compact = true)
             GlassIconButton(ImageVector.vectorResource(if (showPause) AppIcons.Pause else AppIcons.PlayArrow), if (showPause) "Pause" else "Play", if (busy) ({}) else (onToggle ?: onPlay), size = 44.dp)
         } else {
             Button(onClick = onToggle ?: onPlay, enabled = !busy, modifier = Modifier.weight(1f).height(52.dp)) {
                 Icon(ImageVector.vectorResource(if (showPause) AppIcons.Pause else AppIcons.PlayArrow), null); Spacer(Modifier.width(8.dp)); Text(com.opentune.ui.theme.tr(if (showPause) "Pause" else "Play"))
             }
-            ShuffleButton(onShuffle, onSmartShuffle, Modifier.weight(1f))
+            if (onShuffle != null) ShuffleButton(onShuffle, onSmartShuffle, Modifier.weight(1f))
         }
     }
 }

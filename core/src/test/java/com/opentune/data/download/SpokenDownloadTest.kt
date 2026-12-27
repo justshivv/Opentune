@@ -151,12 +151,11 @@ class SpokenDownloadTest {
         assertEquals(listOf("book:two/ch1.mp3", "book:one/ch9.mp3", "book:one/ch10.mp3"), downloadedChapters(all).map { it.song.videoId })
     }
 
-    @Test fun aLongChapterIsNotDecodedForItsLoudness() = runBlocking {
+    @Test fun aChapterIsNotDecodedForItsLoudness() = runBlocking {
         val id = "book:long/ch1.mp3"
         val file = File(context.filesDir, "long.mp3").apply { writeText("audio") }
         try {
-            // Nor one whose length can't be told.
-            for (ms in listOf(2 * 3_600_000L, 0L, null)) {
+            for (ms in listOf(2 * 3_600_000L, 60_000L, null)) {
                 Downloads.put(id) { DownloadEntry(com.opentune.data.library.SongRef(id, "One", "Reader"), state = DownloadState.DONE,
                     path = file.path, bytes = file.length(), fileDurationMs = ms) }
                 assertFalse(Downloads.measureLoudness(id))
@@ -167,5 +166,43 @@ class SpokenDownloadTest {
         } finally {
             Downloads.remove(context, id)
         }
+    }
+
+    @Test fun aDroppedConnectionGoesOnFromWhereItWas() = runBlocking {
+        val header = "524946462400000057415645666d74201000000001000100401f0000803e0000020010006461746100000000"
+            .chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+        val asked = java.util.Collections.synchronizedList(mutableListOf<String?>())
+        var ranges = true
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val range = chain.request().header("Range")
+            asked += range
+            val from = if (ranges && chain.request().header("If-Range") == "\"v1\"") range?.removePrefix("bytes=")?.removeSuffix("-")?.toInt() ?: 0 else 0
+            // The first time it stops partway.
+            val sent = header.drop(from).take(if (asked.size == 1) 20 else header.size).toByteArray()
+            val body = object : okhttp3.ResponseBody() {
+                override fun contentType() = null
+                override fun contentLength() = (header.size - from).toLong()
+                override fun source() = okio.Buffer().write(sent)
+            }
+            okhttp3.Response.Builder().request(chain.request()).protocol(okhttp3.Protocol.HTTP_1_1).message("OK")
+                .code(if (from > 0) 206 else 200).header("ETag", "\"v1\"").header("Content-Range", "bytes $from-${header.size - 1}/${header.size}").body(body).build()
+        }.build()
+        val dir = File(context.cacheDir, "spoken-drop").apply { mkdirs() }
+        try {
+            for (does in listOf(true, false)) {
+                ranges = does; asked.clear()
+                assertArrayEquals(header, SpokenDownload.fetch("book:drop/$does.mp3", dir, client) {}.readBytes())
+                assertEquals(listOf(null, "bytes=20-"), asked)
+            }
+        } finally { dir.deleteRecursively() }
+    }
+
+    @Test fun playInDownloadsGoesOnWithTheBookWhereItWasLeft() {
+        com.opentune.data.audiobooks.Audiobooks.init(context)
+        fun entry(id: String) = DownloadEntry(com.opentune.data.library.SongRef(id, id, "Reader"), state = DownloadState.DONE)
+        val chapters = listOf("book:p/1.mp3", "book:p/2.mp3", "book:q/1.mp3", "book:q/2.mp3").map(::entry)
+        com.opentune.data.audiobooks.Audiobooks.save("book:q/2.mp3", 60_000L, "Q", "Reader")
+        assertEquals(3, chapterToPlay(chapters))
+        assertEquals("not on the phone", 0, chapterToPlay(chapters.take(2)))
     }
 }

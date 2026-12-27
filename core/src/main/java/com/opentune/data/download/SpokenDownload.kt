@@ -31,6 +31,15 @@ fun downloadedChapters(entries: Collection<DownloadEntry>): List<DownloadEntry> 
             Audiobooks.orderChapters(book, byId.keys.toList()).mapNotNull(byId::get)
         }
 
+/** Where Play starts in [chapters] (see [downloadedChapters]): the book listened to last, where it was left. */
+fun chapterToPlay(chapters: List<DownloadEntry>): Int {
+    val ids = chapters.map { it.song.videoId }
+    return Audiobooks.progress.value.values.sortedByDescending { it.updatedAt }.firstNotNullOfOrNull { saved ->
+        val book = ids.filter { Audiobooks.bookOf(it) == saved.bookId }
+        saved.resumeIndex(book)?.let { ids.indexOf(book[it]) }
+    } ?: 0
+}
+
 /** Whether a song's menu can download [id]: not a file already here, nor one on the listener's own server. */
 fun downloadable(id: String) = isYouTubeId(id) || spokenDownload(id)
 
@@ -73,19 +82,31 @@ internal object SpokenDownload {
         val url = if (Audiobooks.isChapter(id)) Audiobooks.urlOf(id) else PodcastFeeds.urlOf(id)
         val key = downloadKey(id)
         val part = File(dir, "$key.part")
-        try {
+        /** What names this version of the file, so the rest of it can be asked for. */
+        var version: String? = null
+
+        /** The whole file, or the rest of it after a connection dropped. */
+        suspend fun transfer() {
+            val have = if (version != null) part.length() else 0L
             // As it's streamed: some podcast hosts turn OkHttp's own agent away.
-            http.newCall(Request.Builder().url(url).header("User-Agent", com.opentune.playback.DIRECT_AGENT).build()).execute().use { response ->
-                if (response.code != 200) throw IOException("Audio unavailable")
+            val request = Request.Builder().url(url).header("User-Agent", com.opentune.playback.DIRECT_AGENT).header("Accept-Encoding", "identity")
+            if (have > 0) request.header("Range", "bytes=$have-").header("If-Range", version!!)
+            http.newCall(request.build()).execute().use { response ->
+                val rest = have > 0 && response.code == 206 && response.header("Content-Range").orEmpty().startsWith("bytes $have-")
+                // A host that doesn't do ranges, or has another version by now, sends all of it again.
+                if (!rest && response.code != 200) throw IOException("Audio unavailable")
                 if (response.header("Content-Type").orEmpty().substringBefore(';').trim().lowercase() in PAGES) throw IOException("Expected audio")
                 val body = response.body ?: throw IOException("Missing audio")
-                val length = body.contentLength()
+                var total = if (rest) have else 0L
+                val length = body.contentLength().let { if (it < 0) it else total + it }
+                if (!rest) version = response.header("ETag")?.takeUnless { it.startsWith("W/") } ?: response.header("Last-Modified")
                 val buffer = ByteArray(64 * 1024)
-                var total = 0L
                 val input = body.byteStream()
-                part.outputStream().use { output ->
+                java.io.FileOutputStream(part, rest).use { output ->
                     while (true) {
                         currentCoroutineContext().ensureActive()
+                        // The song being waited for goes first.
+                        com.opentune.playback.SongFirst.await()
                         val count = input.read(buffer)
                         if (count == -1) break
                         output.write(buffer, 0, count)
@@ -94,16 +115,34 @@ internal object SpokenDownload {
                     }
                 }
                 if (length >= 0 && total != length) throw IOException("Incomplete audio")
-                // Named by what it is: hosts send all kinds of types, and casting goes by the name.
-                val target = File(dir, "$key.${DownloadAudio.validate(part, spoken = true)}")
-                currentCoroutineContext().ensureActive()
-                if (!part.renameTo(target)) throw IOException("Could not save audio")
-                target
             }
+        }
+        try {
+            part.delete()
+            var drops = 0
+            while (true) {
+                val before = part.length()
+                try {
+                    transfer()
+                    break
+                } catch (e: IOException) {
+                    // Only one that was getting somewhere, with a host the rest can be asked of: hours of audio aren't started over.
+                    if (version == null || part.length() <= before || ++drops > MAX_DROPS) throw e
+                    kotlinx.coroutines.delay(DROP_WAIT_MS)
+                }
+            }
+            // Named by what it is: hosts send all kinds of types, and casting goes by the name.
+            val target = File(dir, "$key.${DownloadAudio.validate(part, spoken = true)}")
+            currentCoroutineContext().ensureActive()
+            if (!part.renameTo(target)) throw IOException("Could not save audio")
+            target
         } finally {
             part.delete()
         }
     }
+
+    private const val MAX_DROPS = 10
+    private const val DROP_WAIT_MS = 2_000L
 
     private val PAGES = setOf("text/html", "application/xhtml+xml")
 }

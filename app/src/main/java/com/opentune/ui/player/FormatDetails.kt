@@ -110,9 +110,11 @@ internal fun FormatDetailsDialog(song: Song?, format: AudioFormatInfo?, onDismis
     // comparison lives where the question is asked, one tap, no picking.
     val otherCopy = remember(song?.videoId, song?.title) {
         val title = song?.title?.let { com.opentune.data.library.Duplicates.normalize(it) }
-        if (title == null) null else com.opentune.data.download.Downloads.entries.value.values
+        // Chapters of different books share a title; so can a chapter and a song.
+        if (title == null || song.videoId.let { com.opentune.data.audiobooks.Audiobooks.isChapter(it) || com.opentune.data.podcasts.PodcastFeeds.isFeedEpisode(it) }) null
+        else com.opentune.data.download.Downloads.entries.value.values
             .filter { entry ->
-                entry.song.videoId != song?.videoId &&
+                entry.song.videoId != song?.videoId && !com.opentune.data.download.isSpoken(entry) &&
                         com.opentune.data.library.Duplicates.normalize(entry.song.title) == title
             }.firstNotNullOfOrNull { entry -> com.opentune.data.download.Downloads.fileFor(entry.song.videoId)?.takeIf { it != downloaded } }
     }
