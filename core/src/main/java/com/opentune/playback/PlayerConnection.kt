@@ -309,7 +309,7 @@ class PlayerConnection(private val context: Context) {
             // A mix starting or ending changes the song shown.
             launch { MixState.showing.collect { if (controller === newController) refresh(newController) } }
             // Shuffle turned on or off from the car, with no song to move.
-            launch { CarQueue.shuffles.collect { if (controller === newController) publishShuffle(newController) } }
+            launch { CarQueue.changes.collect { if (controller === newController) publishShuffle(newController) } }
             // The steadier only sees a slip back if it reads the position often enough to catch
             // the step. The screens read it only while open, and Connect only now and then, so
             // a slip between two reads went by unseen and the other devices fell behind.
@@ -670,7 +670,7 @@ class PlayerConnection(private val context: Context) {
 
     /** The car's and the notification's shuffle button, on the service's own [player]: no connection needed, and done when it returns. */
     internal fun toggleShuffle(player: Player) = when {
-        SmartShuffle.on.value -> { smartShuffleOff(player); restoreAfterSmart(player) }
+        CarQueue.smart(player) -> { smartShuffleOff(player); restoreAfterSmart(player) }
         beforeShuffle != null || player.shuffleModeEnabled -> unshuffleUpcoming(player)
         else -> shuffleUpcoming(player)
     }
@@ -790,15 +790,12 @@ class PlayerConnection(private val context: Context) {
     private fun publishShuffle(player: Player) {
         val origin = SmartShuffle.origin.value
         val current = player.currentMediaItem
-        // Anything else may have replaced the queue since (Android Auto, a
-        // shared link); the list still counts while one of its songs plays.
-        val fromList = origin != null && origin.canMix && current != null &&
-                (current.mediaId in origin.songIds || current.toSong().smartShuffle)
+        val fromList = CarQueue.fromList(origin, current)
         // With the setting off the button only offers smart shuffle to turn
         // off one already running.
         _smartShuffleAvailable.value = fromList && AppSettings.playback.value.smartShuffle
         _shuffleMode.value = when {
-            fromList && SmartShuffle.on.value -> ShuffleMode.SMART
+            CarQueue.smart(player) -> ShuffleMode.SMART
             player.shuffleModeEnabled || beforeShuffle != null -> ShuffleMode.ON
             else -> ShuffleMode.OFF
         }
@@ -1249,13 +1246,25 @@ private object ShuffleMemory {
 }
 
 /** The app's shuffle (see [PlayerConnection.toggleShuffle]) for what isn't the app: the car and the media notification. */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 internal object CarQueue {
-    /** Whether the app's shuffle or smart shuffle is on, whichever screen turned it on. */
-    val shuffles = kotlinx.coroutines.flow.combine(ShuffleMemory.on, SmartShuffle.on) { plain, smart -> plain || smart }
-    val shuffling get() = ShuffleMemory.on.value || SmartShuffle.on.value
+    /** Shuffle or smart shuffle turned on or off, on whichever screen. */
+    val changes = kotlinx.coroutines.flow.combine(ShuffleMemory.on, SmartShuffle.on) { plain, smart -> plain to smart }
+
+    /** Whether the app's shuffle or smart shuffle is on for what [player] plays. */
+    fun shuffling(player: Player) = ShuffleMemory.on.value || smart(player)
+
+    fun smart(player: Player) = SmartShuffle.on.value && fromList(SmartShuffle.origin.value, player.currentMediaItem)
 
     /**
-     * A queue the car starts, as the phone would start it: all of it shuffled for the car's
+     * Anything else may have replaced the queue since (Android Auto, a
+     * shared link); the list still counts while one of its songs plays.
+     */
+    fun fromList(origin: SmartShuffle.Origin?, current: MediaItem?) = origin != null && origin.canMix && current != null &&
+        (current.mediaId in origin.songIds || current.toSong().smartShuffle)
+
+    /**
+     * A queue the car starts, in the order the phone would play it: all of it shuffled for the car's
      * Shuffle ([shuffleAll]), and with shuffle on, a song picked in a list first and the rest
      * shuffled after it. Anything else, a book's chapters too, plays in its order with shuffle off.
      */
@@ -1282,7 +1291,7 @@ internal object CarQueue {
     /** The queue put back from last time was shuffled: it still is, though the order before that is gone. */
     fun restored(items: List<MediaItem>, current: Int) {
         // Unless only the player was built again.
-        if (!shuffling) remember(items, items.drop(current + 1))
+        if (!ShuffleMemory.on.value && !SmartShuffle.on.value) remember(items, items.drop(current + 1))
     }
 
     private fun remember(items: List<MediaItem>, before: List<MediaItem>) {

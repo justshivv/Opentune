@@ -23,6 +23,8 @@ object QueueStore {
         /** Each song's [QueueTier], in [songs]' order; null when all are the list's. */
         val tiers: List<QueueTier>? = null,
         val shuffle: Boolean = false,
+        /** With [shuffle], the songs are in the order they play in; else the player mixes them itself, as every queue saved before this was. */
+        val mixed: Boolean = false,
         val repeat: Int = 0,
     )
 

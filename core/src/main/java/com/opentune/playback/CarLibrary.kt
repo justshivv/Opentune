@@ -1232,7 +1232,8 @@ class CarLibrary(
         val page = pageRows(parentId, artistPages, canList(local, requestedId) { it.videoId }) {
             listOf(MusicRepository.artist(id))
         }.firstOrNull()
-        if (page == null) return songs(parentId, local)
+        // Online the artist's own page takes its place, so there's no paging through this one.
+        if (page == null) return songs(parentId, if (online()) local.take(MAX_SONGS) else local)
         val top = songs(parentId, page.songs.take(MAX_SONGS), group = "Top songs")
         val more = ContentFilter.shelves(page.sections, hideExplicit()).flatMap { section ->
             section.items.take(PER_SHELF).mapNotNull { item ->
@@ -1284,8 +1285,10 @@ class CarLibrary(
         if (parent.startsWith(SONG_PAGE)) return emptyList()
         // On the phone, it's quickly read again as it is now.
         if (isDownloadNode(parent) || parent == LIKED || parent.startsWith(PLAYLIST) || listed[parent] == null ||
-            // A server's list and a mix are cut to what's on the phone while there's no connection, without a note of it.
-            (online() && (parent in fallbackPages || parent.startsWith(SERVER_PLAYLIST) || parent.startsWith(MIX)))) children(parent, browser)
+            (online() && parent in fallbackPages)) children(parent, browser)
+        // A server's list and a mix are cut to what's on the phone while there's no connection, without a note of it.
+        // One already here does if the server can't be reached.
+        else if (online() && (parent.startsWith(SERVER_PLAYLIST) || parent.startsWith(MIX))) loadOr(emptyList()) { children(parent, browser) }
         // Still only the downloaded part of it, shown while the rest is on its way: asking for a song it doesn't have waits for all of it.
         if (online() && parent in fallbackPages) loadOr(emptyList()) { children(parent, browser, requestedId = "") }
         return available(listed[parent].orEmpty())

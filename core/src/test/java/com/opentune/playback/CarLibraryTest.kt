@@ -419,7 +419,7 @@ class CarLibraryTest {
                 button.toggleShuffle(player)
                 assertEquals(listOf(ids[100]) + (ids - ids[100]), order())
                 button.toggleShuffle(player)
-                assertTrue(CarQueue.shuffling && order() != listOf(ids[100]) + (ids - ids[100]))
+                assertTrue(CarQueue.shuffling(player) && order() != listOf(ids[100]) + (ids - ids[100]))
                 button.toggleShuffle(player)
                 org.robolectric.shadows.ShadowLooper.idleMainLooper()
                 assertEquals(listOf(ids[100]) + (ids - ids[100]), order())
@@ -427,10 +427,10 @@ class CarLibraryTest {
                 // One started on an episode still shuffles, and a queue put back from last time stays shuffled.
                 val mixed = listOf(Song("book:first/1.mp3", "Chapter", "Reader", null)) + long.take(60)
                 start(list(mixed, 0), true)
-                assertTrue(CarQueue.shuffling && order() != mixed.map { it.videoId })
+                assertTrue(CarQueue.shuffling(player) && order() != mixed.map { it.videoId })
                 SingleSongPlayback.reset(null, null)
                 CarQueue.restored(mixed.map { it.toMediaItem() }, 0)
-                assertTrue(CarQueue.shuffling)
+                assertTrue(CarQueue.shuffling(player))
                 // A book's chapters keep their order, and shuffle goes off.
                 start(shuffled, true)
                 val chapters = (1..3).map { Song("book:shuffled/$it.mp3", "Chapter $it", "Reader", null) }
