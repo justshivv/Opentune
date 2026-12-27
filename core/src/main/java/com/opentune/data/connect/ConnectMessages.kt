@@ -17,8 +17,10 @@ data class CTrack(
     val thumb: String? = null,
     val length: String? = null,
     val album: String? = null,
+    /** True when it's marked explicit, for a device that hides those. */
+    val explicit: Boolean? = null,
 ) {
-    fun toSong() = Song(videoId = id, title = title, artist = artist, thumbnailUrl = thumb, durationText = length, albumName = album)
+    fun toSong() = Song(videoId = id, title = title, artist = artist, thumbnailUrl = thumb, durationText = length, albumName = album, isExplicit = explicit)
 
     /** [length] ("3:45", "1:02:03") in ms; 0 when there's none. */
     val lengthMs: Long get() = length?.split(':')?.map { it.toLongOrNull() ?: return 0 }?.fold(0L) { a, b -> a * 60 + b }?.times(1000) ?: 0
@@ -26,7 +28,7 @@ data class CTrack(
     companion object {
         /** The track for [song], or null for one only this device can play (its own files, a private server). */
         fun of(song: Song): CTrack? =
-            if (isYouTubeId(song.videoId)) CTrack(song.videoId, song.title, song.artist, song.thumbnailUrl, song.durationText, song.albumName) else null
+            if (isYouTubeId(song.videoId)) CTrack(song.videoId, song.title, song.artist, song.thumbnailUrl, song.durationText, song.albumName, song.isExplicit?.takeIf { it }) else null
     }
 }
 

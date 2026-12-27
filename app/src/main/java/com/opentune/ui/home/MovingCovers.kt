@@ -35,6 +35,7 @@ import com.opentune.ui.components.livingArt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
 /**
@@ -115,6 +116,10 @@ class MovingCovers internal constructor(private val rtl: Boolean, private val sc
     var enabled by mutableStateOf(false)
     /** [enabled], and nothing for now says to keep still (battery saver, the player over the page). */
     var allowed by mutableStateOf(false)
+    /** Nobody has scrolled for a while: the covers come to rest, and the page stops drawing. */
+    var resting by mutableStateOf(false)
+    /** The page or a shelf on it is being scrolled. */
+    val scrolling: Boolean get() = pageScrolling || nestedScrolling
     /** On mobile data or another metered network. */
     var metered by mutableStateOf(false)
     /** The page's own scroll, from its list state. */
@@ -125,7 +130,7 @@ class MovingCovers internal constructor(private val rtl: Boolean, private val sc
     val moving: Set<Any> by derivedStateOf {
         // Read nothing else while still, so a scroll's every frame of new
         // positions doesn't recompute this.
-        if (!allowed || pageScrolling || nestedScrolling) emptySet()
+        if (!allowed || resting || scrolling) emptySet()
         else MovingCoverRules.pick(
             spots.values.map { it.copy(cached = loaded[it.key] == true) },
             allowed = true, scrolling = false, metered = metered, rtl = rtl,
@@ -173,6 +178,9 @@ class MovingCovers internal constructor(private val rtl: Boolean, private val sc
     }
 }
 
+/** How long after the last scroll Home's covers keep moving. */
+private const val REST_AFTER_MS = 20_000L
+
 /**
  * The page's [MovingCovers], kept in step with the settings, battery saver,
  * the network and the player over the page.
@@ -189,6 +197,14 @@ internal fun rememberMovingCovers(rtl: Boolean, covered: Boolean): MovingCovers 
     covers.enabled = MovingCoverRules.allowed(ui.homeMovingCovers, still, powerSave = false)
     covers.allowed = MovingCoverRules.allowed(ui.homeMovingCovers, still, powerSave, covered)
     covers.metered = metered
+    androidx.compose.runtime.LaunchedEffect(covers) {
+        androidx.compose.runtime.snapshotFlow { covers.allowed to covers.scrolling }.collectLatest { (allowed, scrolling) ->
+            covers.resting = false
+            if (!allowed || scrolling) return@collectLatest
+            delay(REST_AFTER_MS)
+            covers.resting = true
+        }
+    }
     return covers
 }
 
@@ -223,7 +239,9 @@ internal fun rememberCoverMotion(covers: MovingCovers, key: Any, shelf: Any, has
     // livingArt), inside its frame, so nothing around it moves. Battery saver
     // or a scroll only take the card out of [MovingCovers.moving], so it
     // eases back to still rather than jumping.
-    val art = Modifier.livingArt(playing = key in covers.moving, enabled = covers.enabled)
+    // Derived per card: only the cards that start or stop are composed again as a scroll does either.
+    val moves by remember(covers, key) { derivedStateOf { key in covers.moving } }
+    val art = Modifier.livingArt(playing = moves, enabled = covers.enabled)
     return CoverMotion(spot, art, onArtLoaded)
 }
 

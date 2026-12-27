@@ -79,8 +79,14 @@ import com.opentune.ui.theme.AppIcons
 /** The list a [DownloadAllButton] downloads, kept so the library can show it as a list of its downloads. */
 data class DownloadedListInfo(val id: String, val title: String, val subtitle: String, val thumbnailUrl: String?, val songIds: List<String> = emptyList()) {
     /** All of it downloaded at once ("Download all"). */
-    fun keepWhole(songs: List<Song>) =
-        com.opentune.data.download.DownloadedLists.save(id, title, subtitle, thumbnailUrl ?: songs.firstOrNull()?.thumbnailUrl, songs.map { it.videoId }, Downloads.copiesOf(songs))
+    fun keepWhole(songs: List<Song>) {
+        val ids = songs.map { it.videoId }
+        // Explicit ones downloaded with it before they were hidden are still its own.
+        val old = if (com.opentune.data.ContentFilter.hideExplicit) com.opentune.data.download.DownloadedLists.get(id) else null
+        val hidden = old?.songIds.orEmpty().filter { it !in ids && old?.entryOf(it, Downloads.entries.value)?.song?.explicit == true }
+        com.opentune.data.download.DownloadedLists.save(id, title, subtitle, thumbnailUrl ?: songs.firstOrNull()?.thumbnailUrl, ids + hidden,
+            old?.copies.orEmpty().filterKeys { it in hidden } + Downloads.copiesOf(songs))
+    }
 
     /** [songs] of it downloaded one by one; past five, the list shows on the Downloads page. */
     fun keepPicked(songs: List<Song>) =
@@ -118,7 +124,7 @@ fun DownloadAllButton(songs: List<Song>, modifier: Modifier = Modifier, list: Do
     val downloadRemaining = {
         started = true
         Downloads.enqueueAll(context, wanted)
-        list?.let { com.opentune.data.download.DownloadedLists.save(it.id, it.title, it.subtitle, it.thumbnailUrl, songs.map { s -> s.videoId }, Downloads.copiesOf(songs)) }
+        list?.keepWhole(songs)
     }
     if (options) FloatingCard(onDismiss = { options = false }, title = "Playlist downloads", icon = ImageVector.vectorResource(AppIcons.Download)) {
         Text(com.opentune.i18n.Tr.f("{0} of {1} songs saved · {2} pending", done, wanted.size, going), Modifier.padding(horizontal = 24.dp, vertical = 12.dp),

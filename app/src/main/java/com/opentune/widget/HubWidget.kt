@@ -16,6 +16,8 @@ import coil3.request.ImageRequest
 import coil3.request.SuccessResult
 import coil3.request.allowHardware
 import coil3.toBitmap
+import com.opentune.data.settings.AppSettings
+import com.opentune.data.ContentFilter
 import com.opentune.R
 import com.opentune.data.history.History
 import com.opentune.data.library.LibraryStore
@@ -33,6 +35,8 @@ import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
@@ -205,18 +209,18 @@ internal object HubWidgets {
 
     /** What [tab] lists, at most four rows. */
     internal fun rows(context: Context, tab: Tab): List<Row> = when (tab) {
-        Tab.HOME -> History.recents(History.records.value, ROWS.size).map {
+        Tab.HOME -> History.recents(ContentFilter.records(History.records.value), ROWS.size).map {
             Row(it.title, it.artist, it.thumbnailUrl, null, Tap.Songs(listOf(it)))
         }
         Tab.LIBRARY -> {
-            val liked = LibraryStore.liked.value
+            val liked = ContentFilter.allowed(LibraryStore.liked.value.map { it.toSong() })
             if (liked.isEmpty()) emptyList()
             else listOf(Row(context.getString(R.string.widget_hub_shuffle_liked), context.getString(R.string.widget_hub_shuffle_liked_hint), null,
                 AppIcons.Shuffle, Tap.ShuffleLiked)) +
-                    liked.take(ROWS.size - 1).map { Row(it.title, it.artist, it.thumbnailUrl, null, Tap.Songs(listOf(it.toSong()))) }
+                    liked.take(ROWS.size - 1).map { Row(it.title, it.artist, it.thumbnailUrl, null, Tap.Songs(listOf(it))) }
         }
         // A radio for each of the artists played lately, from the last song of theirs played.
-        Tab.RADIO -> History.records.value.asSequence().filter { it.artist.isNotBlank() }.distinctBy { it.artist.lowercase() }.take(ROWS.size).map {
+        Tab.RADIO -> ContentFilter.records(History.records.value).asSequence().filter { it.artist.isNotBlank() }.distinctBy { it.artist.lowercase() }.take(ROWS.size).map {
             Row(context.getString(R.string.widget_hub_artist_radio, it.artist), context.getString(R.string.widget_hub_radio_from, it.title),
                 it.thumbnailUrl, AppIcons.Radio, Tap.Songs(listOf(it.toSong())))
         }.toList()
@@ -233,6 +237,7 @@ internal object HubWidgets {
             putExtra(PlaySongs.EXTRA_TITLES, tap.songs.map { it.title }.toTypedArray())
             putExtra(PlaySongs.EXTRA_ARTISTS, tap.songs.map { it.artist }.toTypedArray())
             putExtra(PlaySongs.EXTRA_THUMBS, tap.songs.map { it.thumbnailUrl.orEmpty() }.toTypedArray())
+            putExtra(PlaySongs.EXTRA_EXPLICIT, tap.songs.map { it.isExplicit == true }.toBooleanArray())
         })
     }
 
@@ -271,7 +276,7 @@ internal object HubWidgets {
         if (watching) return
         watching = true
         scope.launch {
-            combine(History.records, LibraryStore.liked) { _, _ -> }
+            combine(History.records, LibraryStore.liked, AppSettings.library.map { it.hideExplicit }.distinctUntilChanged()) { _, _, _ -> }
                 .drop(1)
                 .debounce(WATCH_DEBOUNCE_MS)
                 .collect {

@@ -54,6 +54,16 @@ object LibraryArtwork {
         }
     }
 
+    /**
+     * Keeps the covers of a page being looked at: its own [cover] always, its [songs]' unless
+     * data is being saved. They're player-sized, so a long playlist opened on mobile data
+     * fetched many megabytes of pictures its small rows don't show.
+     */
+    fun keepPage(cover: String?, songs: List<String?>) {
+        keep(listOf(cover), opened = true)
+        keep(songs, opened = !DataPolicy.saving())
+    }
+
     fun local(url: String): String? = target(url)?.takeIf { it.isFile && it.length() > 0 }?.toURI()?.toString()
 
     private fun target(url: String): File? {

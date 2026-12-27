@@ -29,6 +29,13 @@ class AudiobooksTest {
         assertEquals("https://archive.org/download/pride_and_prejudice_librivox/pp_01-03_austen.mp3", Audiobooks.urlOf(chapters[0].id))
     }
 
+    @Test fun pausingWhileBufferingDoesNotOverwriteThePreviousChapter() {
+        Audiobooks.init(org.robolectric.RuntimeEnvironment.getApplication())
+        Audiobooks.save("book:stall/1", 80_000, "Stall", "Reader")
+        Audiobooks.save("book:stall/2", 0L, "Stall", "Reader")
+        assertEquals(80_000L, Audiobooks.resumeAt("book:stall/1"))
+    }
+
     @Test fun authorsReadNaturally() {
         assertEquals("Jane Austen", Audiobooks.cleanAuthor("Austen, Jane (1775-1817)"))
         assertEquals("Mark Twain", Audiobooks.cleanAuthor("Mark Twain"))

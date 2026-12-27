@@ -319,7 +319,8 @@ data class DspParams(
 
     /**
      * The input gain for the stages [eqLevel] actually runs: headroom and
-     * preamps for a stage that the plan shed are not paid.
+     * preamps for a stage that the plan shed are not paid. The listener's own
+     * cut on the equalizer's preamp stays: shedding never makes the music louder.
      */
     fun preampGain(eqLevel: EqLevel): Float {
         var stackedSquares = 0f
@@ -349,7 +350,7 @@ data class DspParams(
             if (eqLevel == EqLevel.FULL && clarity) CLARITY_HEADROOM_DB else 0f,
         )
         // AutoEq's preamp already makes room for its own boosts.
-        val user = (if (eqRuns) equalizer.preampDb else 0f) +
+        val user = (if (eqRuns) equalizer.preampDb else if (eqActive) equalizer.preampDb.coerceAtMost(0f) else 0f) +
                 (if (eqLevel == EqLevel.FULL) headphone?.preampDb?.coerceAtMost(0f) ?: 0f else 0f)
         if (outputGainDb <= BitPerfectUsb.SILENT_DB) return 0f
         return dbToGain(user - headroom + outputGainDb.coerceAtMost(0f))
@@ -670,7 +671,9 @@ internal fun planEngines(
             stemRoom = null,
             rack = null,
             mixer = null,
-            loudnessDb = 0f,
+            // A lift rests; a cut stays, at next to no cost. Without it the
+            // music got louder by itself whenever the phone was busy.
+            loudnessDb = config.loudnessDb.coerceAtMost(0f),
         )
         degraded += "engines shed"
     }
@@ -706,7 +709,7 @@ internal fun planEngines(
         }
         add("stem room" to { c: ChainConfig -> c.copy(stemRoom = null) })
         add("crossfeed" to { c: ChainConfig -> c.copy(crossfeed = CrossfeedParams()) })
-        add("loudness" to { c: ChainConfig -> c.copy(loudnessDb = 0f) })
+        add("loudness" to { c: ChainConfig -> c.copy(loudnessDb = c.loudnessDb.coerceAtMost(0f)) })
         add("orbit" to { c: ChainConfig -> c.copy(orbit = false) })
         add("spatial widen" to { c: ChainConfig -> c.copy(spatialWiden = false) })
         // The room the listener switched on stands almost last, in

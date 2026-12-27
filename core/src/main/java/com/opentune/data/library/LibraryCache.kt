@@ -179,7 +179,7 @@ object LibraryCache {
                 if (write(f, json.encodeToString(CachedCollection.serializer(), kept))) trimPages(keep = f)
                 synchronized(memory) { memory[pageKey(owner, collection.browseId)] = kept }
             }
-            LibraryArtwork.keep(listOf(collection.thumbnailUrl) + collection.songs.map { it.thumbnailUrl }, opened = true)
+            LibraryArtwork.keepPage(collection.thumbnailUrl, collection.songs.map { it.thumbnailUrl })
         }
         val isOwn = collection.owned
         if (isOwn != null && InnertubeParser.isEditablePlaylist(collection.browseId) && _owned.value[collection.browseId] != isOwn) {

@@ -140,13 +140,16 @@ fun DownloadedListScreen(
             if (copy == null || (id in entries && (entries[id]?.state == DownloadState.DONE || copy.state != DownloadState.DONE))) null else id to copy
         }
     }
-    val rows = remember(saved, resolved, known) {
+    val hideExplicit = AppSettings.library.collectAsState().value.hideExplicit
+    // Every song of it, which removing and cancelling go by; [rows] are those not hidden.
+    val everyRow = remember(saved, resolved, known) {
         saved?.songIds.orEmpty().mapNotNull { vid ->
             val entry = resolved[vid]
             // Under the list's own ID: two songs of it may share one download.
             (known[vid] ?: entry?.song?.toSong()?.copy(videoId = vid))?.let { DownloadedRow(it, entry) }
         }
     }
+    val rows = remember(everyRow, hideExplicit) { everyRow.filterNot { hideExplicit && it.song.isExplicit == true } }
     val counts = remember(saved, resolved) { DownloadCounts.of(saved?.songIds.orEmpty(), resolved) }
     val ready = remember(rows) { rows.filter { it.done }.map { it.song } }
 
@@ -183,7 +186,7 @@ fun DownloadedListScreen(
     val localArt = remember(artKey) { artKey.mapNotNull { id -> Downloads.artFor(id)?.toURI()?.toString() }.distinct().take(4) }
     val cover = remember(saved?.thumbnailUrl, localArt) { pageCover(saved?.thumbnailUrl, localArt) }
     LaunchedEffect(saved?.id) {
-        if (saved != null && AppSettings.isOnline()) LibraryArtwork.keep(listOf(saved.thumbnailUrl) + rows.map { it.song.thumbnailUrl }, opened = true)
+        if (saved != null && AppSettings.isOnline()) LibraryArtwork.keepPage(saved.thumbnailUrl, rows.map { it.song.thumbnailUrl })
     }
     val source = remember(id) { DownloadSource.of(id) }
     val kind = if (MusicRepository.typeOf(id) == BrowseType.ALBUM) "Album" else "Playlist"
@@ -211,7 +214,7 @@ fun DownloadedListScreen(
         title = { Text("Remove this download?") },
         text = { Text(com.opentune.i18n.Tr.f("Deletes the downloaded songs of {0} from this phone and takes it out of your library's downloads.", saved.title)) },
         confirmButton = { SheetButton("Remove", tone = SheetTone.Danger, onClick = {
-            Downloads.removeIds(context, rows.mapNotNull { it.entry?.song?.videoId }.toSet() + saved.songIds)
+            Downloads.removeIds(context, everyRow.mapNotNull { it.entry?.song?.videoId }.toSet() + saved.songIds)
             DownloadedLists.remove(saved.id)
             confirmRemove = false
             onBack()
@@ -235,7 +238,7 @@ fun DownloadedListScreen(
             source = source,
             actions = actions,
             onDownloadMissing = downloadMissing,
-            onCancel = { Downloads.removeIds(context, rows.mapNotNull { it.entry?.song?.videoId }.toSet() + saved.songIds, onlyActive = true) },
+            onCancel = { Downloads.removeIds(context, everyRow.mapNotNull { it.entry?.song?.videoId }.toSet() + saved.songIds, onlyActive = true) },
             onOpenSource = {
                 when (source) {
                     DownloadSource.ONLINE -> onOpenOnline(id)
@@ -258,9 +261,9 @@ fun DownloadedListScreen(
                     }
                     val returning = rememberSearchReturn(search, listState) { i, o -> i > 0 || o > heroPx - barPx }
                     // With nothing to show there is no hero to sit over: the bar is solid from the start.
-                    val barSolid = searching || pastHero || returning || rows.isEmpty()
+                    val barSolid = searching || pastHero || returning || everyRow.isEmpty()
                     TopNavBar(title, barSolid, onBack) {
-                        if (saved != null && rows.isNotEmpty()) Row(
+                        if (saved != null && everyRow.isNotEmpty()) Row(
                             Modifier.height(48.dp).then(if (barSolid) Modifier else Modifier.glass(CircleShape)).padding(horizontal = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -300,7 +303,7 @@ fun DownloadedListScreen(
                     modifier = Modifier.fillMaxSize().playlistSearchResults(search),
                     searching = searching,
                     headerKey = "downloaded-hero",
-                    header = if (saved == null || rows.isEmpty()) null else ({
+                    header = if (saved == null || everyRow.isEmpty()) null else ({
                         CollectionHero(
                             title = saved.title,
                             // An album says who it's by; a playlist's subtitle from YouTube Music only repeats what it is.
@@ -332,7 +335,7 @@ fun DownloadedListScreen(
                         )
                     }),
                 ) {
-                    if (saved == null || rows.isEmpty()) {
+                    if (saved == null || everyRow.isEmpty()) {
                         item {
                             MessageState(
                                 ImageVector.vectorResource(AppIcons.Download), "Nothing downloaded here",

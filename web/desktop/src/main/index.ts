@@ -62,6 +62,11 @@ if (process.platform === 'linux') {
   if (store) app.commandLine.appendSwitch('password-store', store);
 }
 
+// Hidden in the tray, the page stops drawing, which it once went on doing under a game. Its timers
+// would drop to one a minute there once the music is paused, and Connect's other devices would
+// take this one for gone: this keeps them at one a second.
+app.commandLine.appendSwitch('disable-features', 'IntensiveWakeUpThrottling');
+
 const RENDERER = join(__dirname, '..', 'renderer');
 const PRELOAD = join(__dirname, '..', 'preload', 'index.cjs');
 const POPUP_PRELOAD = join(__dirname, '..', 'preload-popup', 'index.cjs');
@@ -362,8 +367,6 @@ if (!app.requestSingleInstanceLock()) {
         spellcheck: false,
         // The queue goes on to the next song by itself, with no click in between.
         autoplayPolicy: 'no-user-gesture-required',
-        // Playback keeps time while the window is hidden in the tray.
-        backgroundThrottling: false,
       },
     });
     if (saved.maximized) win.maximize();

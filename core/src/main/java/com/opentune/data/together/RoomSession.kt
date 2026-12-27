@@ -52,6 +52,20 @@ internal interface RoomPlayer {
 }
 
 
+/** A relay's answer to one event, distinct from accepting a frame into the socket queue. */
+data class RelayReceipt(val url: String, val id: String, val refusal: Refusal? = null)
+
+/** What one relay does on its connection, in the order it does it. */
+sealed interface RelayLink {
+    val url: String
+    data class Opened(override val url: String) : RelayLink
+    /** An event it keeps (NIP-01's addressable kinds), also when another relay sent the same one before. */
+    data class Stored(override val url: String, val event: NostrEvent) : RelayLink
+    /** It has sent everything it kept (its EOSE). */
+    data class CaughtUp(override val url: String) : RelayLink
+    data class Closed(override val url: String) : RelayLink
+}
+
 /** Where a room's events go and come from; the relays in the app. */
 internal interface RoomTransport {
     val events: SharedFlow<NostrEvent>
@@ -65,6 +79,14 @@ internal interface RoomTransport {
      * none of them is open. False if none took it.
      */
     fun publish(event: NostrEvent, relays: Collection<String>): Boolean = publish(event)
+    /** Targeted replication must never fall back to broadcasting after a disconnect. */
+    fun publishOnly(event: NostrEvent, relays: Collection<String>): Boolean =
+        relays.isNotEmpty() && publish(event, relays)
+    /** Local transports can report delivery synchronously without a separate reply. */
+    val receipts: kotlinx.coroutines.flow.Flow<RelayReceipt>? get() = null
+
+    /** Each relay's connection and what it holds, which [events] (each event once, from any relay) can't tell; null where unknown. */
+    val links: SharedFlow<RelayLink>? get() = null
     /** The relays this device hears on now (open, subscribed), in the pool's order; empty where it can't tell. */
     fun hearing(): List<String> = emptyList()
     /** The relays an event may go to now (open, not refusing), the most dependable first; empty where it can't tell. */

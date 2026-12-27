@@ -30,6 +30,8 @@ private const val EXTRA_DURATION_TEXT = "durationText"
 private const val EXTRA_ALBUM = "album"
 internal const val EXTRA_THUMB = "thumb"
 private const val EXTRA_EXPLICIT = "explicit"
+
+internal val MediaItem.isExplicit: Boolean get() = mediaMetadata.extras?.getBoolean(EXTRA_EXPLICIT) == true
 private const val EXTRA_ARTIST_ID = "artistId"
 private const val EXTRA_SMART_SHUFFLE = "smartShuffle"
 private const val EXTRA_TIER = "tier"

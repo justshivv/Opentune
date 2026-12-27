@@ -10,10 +10,14 @@ export function clock(seconds: number): string {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }
 
+const DRAW_MS = 250;
+
 /**
- * A seek line drawn from the media clock every frame while playing, by writing
- * `--progress` on the bar and the times into their spans: no React state, so
- * nothing re-renders. Pressing or dragging on the scrubber seeks on release.
+ * A seek line drawn from the media clock while playing, by writing `--progress`
+ * on the bar and the times into their spans: no React state, so nothing
+ * re-renders. Four times a second is plenty for a line that crosses in minutes;
+ * every frame only while it's dragged. Drawing it every frame all song long kept
+ * the graphics card busy, which a game running beside it felt. Pressing or dragging on the scrubber seeks on release.
  * Shared by the LCD and the full-screen player. While the person's other
  * device is the one playing (Connect), the line follows and seeks that one.
  */
@@ -39,6 +43,7 @@ export function useScrubber() {
     const element = bar.current;
     if (!far || !element) return;
     let frame = 0;
+    let timer = 0;
     const draw = () => {
       const d = remoteRef.current;
       if (!d) return;
@@ -47,10 +52,14 @@ export function useScrubber() {
       element.style.setProperty('--progress', String(duration > 0 ? Math.min(1, Math.max(0, time / duration)) : 0));
       if (elapsed.current) elapsed.current.textContent = clock(time);
       if (remaining.current) remaining.current.textContent = `-${clock(duration - time)}`;
-      frame = requestAnimationFrame(draw);
+      if (drag.current !== null) frame = requestAnimationFrame(draw);
+      else timer = window.setTimeout(draw, DRAW_MS);
     };
     draw();
-    return () => cancelAnimationFrame(frame);
+    return () => {
+      cancelAnimationFrame(frame);
+      clearTimeout(timer);
+    };
   }, [far, dragging]);
 
   useEffect(() => {
@@ -67,20 +76,26 @@ export function useScrubber() {
       return;
     }
     let frame = 0;
+    let timer = 0;
     const draw = () => {
+      // One loop at a time: each seek used to start another beside it.
+      cancelAnimationFrame(frame);
+      clearTimeout(timer);
       const duration = audio.duration;
       const time = drag.current !== null && Number.isFinite(duration) ? drag.current * duration : audio.currentTime;
       const fraction = duration > 0 ? time / duration : 0;
       element.style.setProperty('--progress', String(Math.min(1, Math.max(0, fraction))));
       if (elapsed.current) elapsed.current.textContent = clock(time);
       if (remaining.current) remaining.current.textContent = `-${clock((duration || 0) - time)}`;
-      if (!audio.paused || drag.current !== null) frame = requestAnimationFrame(draw);
+      if (drag.current !== null) frame = requestAnimationFrame(draw);
+      else if (!audio.paused) timer = window.setTimeout(draw, DRAW_MS);
     };
     draw();
     const onSeeked = () => draw();
     audio.addEventListener('seeked', onSeeked);
     return () => {
       cancelAnimationFrame(frame);
+      clearTimeout(timer);
       audio.removeEventListener('seeked', onSeeked);
     };
   }, [status, deck, dragging, restoredDuration, far]);

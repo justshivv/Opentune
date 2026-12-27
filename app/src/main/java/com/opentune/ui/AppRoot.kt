@@ -335,18 +335,19 @@ fun AppRoot(vm: PlayerViewModel, mountStage: Int = Int.MAX_VALUE) {
             playSong = { song, source -> vm.play(song, source) },
         )
     }
+    // Opened only on a video that plays here: in someone's room it's a suggestion to the host.
+    val openVideo: (com.opentune.data.model.Song, String) -> Unit = remember(vm) { { song, source ->
+        if (vm.playVideo(song, source)) {
+            if (!com.opentune.data.settings.AppSettings.ui.value.reduceAnimation) com.opentune.ui.components.PlayerMorph.openSheet()
+            playerOpen = true
+        }
+    } }
     val openItem: (ShelfItem) -> Unit = remember(nav, vm) { { item ->
         val browseId = item.browseId
         when {
             browseId != null -> nav.openBrowse(browseId)
             // A music video or live performance plays as a video, with the player open on it.
-            item.video -> item.toSong()?.let { song ->
-                // Opened only on a video that plays here: in someone's room it's a suggestion to the host.
-                if (vm.playVideo(song, "Home")) {
-                    if (!com.opentune.data.settings.AppSettings.ui.value.reduceAnimation) com.opentune.ui.components.PlayerMorph.openSheet()
-                    playerOpen = true
-                }
-            }
+            item.video -> item.toSong()?.let { song -> openVideo(song, "Home") }
             else -> item.toSong()?.let { vm.play(it, "Home") }
         }
     } }
@@ -896,7 +897,8 @@ fun AppRoot(vm: PlayerViewModel, mountStage: Int = Int.MAX_VALUE) {
                                         contentPadding = content,
                                         currentVideoId = song?.videoId,
                                         isPlaying = isPlaying,
-                                        onPlay = { vm.play(it, "Search") },
+                                        // A video result opens as its video, as on Home: it used to play over a still picture.
+                                        onPlay = { if (it.isVideo) openVideo(it, "Search") else vm.play(it, "Search") },
                                         onPlayNext = vm::playNext,
                                         onAddToQueue = vm::addToQueue,
                                         onBrowse = { item: BrowseItem -> nav.openBrowse(item.browseId, item.type) },

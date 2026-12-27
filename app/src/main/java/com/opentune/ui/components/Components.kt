@@ -718,7 +718,8 @@ fun <T> Shelf(
 /** Three bars bouncing out of phase; still when paused. */
 @Composable
 fun NowPlayingBars(playing: Boolean, color: Color, modifier: Modifier = Modifier) {
-    if (playing) {
+    val ui by com.opentune.data.settings.AppSettings.ui.collectAsState()
+    if (playing && !ui.liteMode && !ui.reduceAnimation) {
         val transition = rememberInfiniteTransition(label = "bars")
         val heights = listOf(0, 180, 360).map { delay ->
             transition.animateFloat(
@@ -733,8 +734,8 @@ fun NowPlayingBars(playing: Boolean, color: Color, modifier: Modifier = Modifier
         }
         Bars(color, modifier) { i -> heights[i].value }
     } else {
-        // Paused: still bars, and no animation asking for frames.
-        Bars(color, modifier) { 0.3f }
+        // Still bars, and no animation asking for frames; uneven while playing, so it still shows.
+        Bars(color, modifier) { i -> if (playing) listOf(0.55f, 1f, 0.75f)[i] else 0.3f }
     }
 }
 
