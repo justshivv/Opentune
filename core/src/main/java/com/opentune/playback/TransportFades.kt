@@ -223,6 +223,8 @@ internal class FadingSessionPlayer(
             shuffle(places)
             return
         }
+        // Chapters and episodes play in their order, whatever was shuffled before them.
+        if (CarSeekControls.isSpokenAudio(mediaItems.getOrNull(startIndex))) exo.shuffleModeEnabled = false
         exo.setMediaItems(mediaItems, startIndex, startPositionMs)
         // A song picked with shuffle on plays first and all the others after it: in the player's own
         // order it lands anywhere, and those ahead of it wouldn't play.

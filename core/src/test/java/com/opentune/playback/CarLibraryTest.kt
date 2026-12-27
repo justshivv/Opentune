@@ -410,6 +410,11 @@ class CarLibraryTest {
                 assertEquals(long.map { it.videoId }.toSet(), order().toSet())
                 player.shuffleModeEnabled = false
                 assertEquals(long.drop(100).map { it.videoId }, order())
+                // A book's chapters keep their order.
+                player.shuffleModeEnabled = true
+                val chapters = (1..3).map { Song("book:shuffled/$it.mp3", "Chapter $it", "Reader", null) }
+                player.setMediaItems(chapters.map { it.toMediaItem() }, 0, 0L)
+                assertEquals(chapters.map { it.videoId }, order())
             } finally {
                 service.destroy()
             }
