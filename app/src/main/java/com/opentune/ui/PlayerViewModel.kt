@@ -181,7 +181,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             // Reading the cookie starts the WebView engine: off the main thread, and not at app start.
             com.opentune.ui.spotify.SpotifyConnection.refresh()
             com.opentune.ui.spotify.SpotifyConnection.syncIfDue()
-            player.currentSong.distinctUntilChangedBy { it?.videoId }.collectLatest { song ->
+            // Again when one of these is switched on mid-song, not only from the next song.
+            combine(player.currentSong, AppSettings.ui) { song, ui ->
+                song to listOf(ui.albumCovers, ui.animatedCovers, ui.spotifyCanvas, ui.animatedCoversWifiOnly, ui.reduceAnimation)
+            }.distinctUntilChangedBy { (song, looks) -> song?.videoId to looks }.collectLatest { (song) ->
                 if (song == null || !com.opentune.data.covers.AlbumCovers.wants(song)) return@collectLatest
                 val ui = AppSettings.ui.value
                 // Clips are only fetched where they may play: motion allowed, and off mobile data when asked.
@@ -361,7 +364,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun play(song: Song, source: String? = null) { if (!toRoom(song) && !remotePick { Connect.playOnRemote(listOf(song), 0) }) player.play(song, source) }
     /** Plays [song] as its music video from the start; in a room, as a song suggested to the host. */
-    fun playVideo(song: Song, source: String? = null): Boolean = !toRoom(song) && player.playVideo(song, source)
+    fun playVideo(song: Song, source: String? = null): Boolean =
+        !toRoom(song) && !remotePick { Connect.playOnRemote(listOf(song), 0) } && player.playVideo(song, source)
     fun playAll(songs: List<Song>, startIndex: Int = 0, shuffle: Boolean = false, source: String? = null, fromList: Boolean = true) {
         if (toRoom(songs.getOrNull(if (shuffle) 0 else startIndex))) return
         val remote = remotePick { if (shuffle) Connect.playOnRemote(songs.shuffled(), 0) else Connect.playOnRemote(songs, startIndex) }
