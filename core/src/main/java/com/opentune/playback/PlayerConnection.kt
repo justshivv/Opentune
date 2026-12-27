@@ -9,9 +9,11 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Tracks
+import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.session.MediaController
+import androidx.media3.session.MediaSession
 import androidx.media3.session.SessionToken
 import com.opentune.data.innertube.StreamResolver
 import com.opentune.data.innertube.VideoQuality
@@ -675,7 +677,9 @@ class PlayerConnection(private val context: Context) {
         set(value) { ShuffleMemory.before = value }
 
     /** Which songs that shuffle moved (see [QueueShuffle.movable]), to put the same ones back. */
-    private var shuffled: (MediaItem) -> Boolean = { it.queueTier == QueueTier.CONTEXT }
+    private var shuffled: (MediaItem) -> Boolean
+        get() = ShuffleMemory.shuffled
+        set(value) { ShuffleMemory.shuffled = value }
 
     /**
      * The songs [beforeShuffle] holds and turning shuffle off puts back: those shuffle moved,
@@ -684,7 +688,7 @@ class PlayerConnection(private val context: Context) {
     private fun restorable(item: MediaItem) = shuffled(item) || item.queueTier == QueueTier.AUTOPLAY
 
     /** The queue's songs while shuffle is on, so the ones AutoPlay adds after can be told apart. */
-    private val shuffleKnown = HashSet<String>()
+    private val shuffleKnown get() = ShuffleMemory.known
 
     /**
      * Shuffle, as a new order for the songs still to come rather than the player's shuffle
@@ -1226,7 +1230,44 @@ fun dolbyName(info: AudioFormatInfo?): String? {
 
 /** What shuffle took from the queue's order, for whichever connection turns it off. */
 private object ShuffleMemory {
+    val on = MutableStateFlow(false)
     @Volatile var before: List<MediaItem>? = null
+        set(value) { field = value; on.value = value != null }
+    var shuffled: (MediaItem) -> Boolean = { it.queueTier == QueueTier.CONTEXT }
+    val known = HashSet<String>()
+}
+
+/** The app's shuffle (see [PlayerConnection.toggleShuffle]) for what isn't the app: the car and the media notification. */
+internal object CarQueue {
+    /** Whether the app's shuffle or smart shuffle is on, whichever screen turned it on. */
+    val shuffles = kotlinx.coroutines.flow.combine(ShuffleMemory.on, SmartShuffle.on) { plain, smart -> plain || smart }
+    val shuffling get() = ShuffleMemory.on.value || SmartShuffle.on.value
+
+    /**
+     * A queue the car starts, as the phone would start it: all of it shuffled for the car's
+     * Shuffle ([shuffleAll]), and with shuffle on, a song picked in a list first and the rest
+     * shuffled after it. Anything else, a book's chapters too, plays in its order with shuffle off.
+     */
+    suspend fun start(player: Player, queue: MediaSession.MediaItemsWithStartPosition, shuffleAll: Boolean): MediaSession.MediaItemsWithStartPosition {
+        val items = queue.mediaItems
+        // Smart shuffle ends with its queue, as on the phone.
+        val on = ShuffleMemory.on.value || (player is ExoPlayer && player.shuffleModeEnabled)
+        val picked = items.getOrNull(queue.startIndex)
+        val order = if (picked == null || items.size < 2 || CarSeekControls.isSpokenAudio(picked) || !(shuffleAll || on)) null
+        else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            val songs = items.map { it.toSong() }
+            val profile = com.opentune.data.reco.ListenerProfile.current(com.opentune.data.history.History.records.value, LibraryStore.liked.value)
+            fun mix(places: List<Int>) = QueueEngine.shuffle(places, Random, profile) { songs[it] }
+            if (shuffleAll) mix(items.indices.toList()) else listOf(queue.startIndex) + mix(items.indices - queue.startIndex)
+        }
+        SingleSongPlayback.reset(null, null)
+        if (player is ExoPlayer) player.shuffleModeEnabled = false
+        if (order == null) return queue
+        ShuffleMemory.shuffled = { it.queueTier == QueueTier.CONTEXT }
+        items.mapTo(ShuffleMemory.known) { it.mediaId }
+        ShuffleMemory.before = items.filterIndexed { i, _ -> i != order[0] }
+        return MediaSession.MediaItemsWithStartPosition(order.map(items::get), 0, queue.startPositionMs)
+    }
 }
 
 /** Whether the app is on screen, set by the activity that shows it: off it, the UI's polling waits. */
@@ -1269,6 +1310,7 @@ internal object SingleSongPlayback {
         PlaybackRequests.startAsVideo(video)
         SmartShuffle.clear()
         ShuffleMemory.before = null
+        ShuffleMemory.known.clear()
         connections.toList().forEach { it.resetForSingleSong(source) }
     }
 }

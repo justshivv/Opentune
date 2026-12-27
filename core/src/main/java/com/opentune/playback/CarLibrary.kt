@@ -356,7 +356,8 @@ class CarLibrary(
                 val parent = Uri.decode(single.mediaId.removePrefix(SHUFFLE))
                 val songs = wholeList(parent, null)
                 if (songs.isEmpty()) throw UnsupportedOperationException("Nothing to shuffle")
-                return shuffled(queue(songs, 0, 0L, download = isDownloadNode(parent)).mediaItems)
+                // In the list's order: [CarQueue] shuffles it.
+                return queue(songs, 0, 0L, download = isDownloadNode(parent))
             }
             val query = single.requestMetadata.searchQuery
             if (single.mediaId.isEmpty() && query != null) return voice(query)
@@ -1262,19 +1263,12 @@ class CarLibrary(
             fallbackIcon = CarIcons.ArrowForward))
     }
 
-    /** The list [items] shuffled as the phone does it, saying where each song was in it (see [listPlaces]). */
-    private fun shuffled(items: List<MediaItem>): MediaSession.MediaItemsWithStartPosition {
-        val places = shuffleOrder(items, items.indices.toList())
-        val first = items[places[0]].buildUpon().setTag(ListPlaces(places)).build()
-        return MediaSession.MediaItemsWithStartPosition(listOf(first) + places.drop(1).map(items::get), 0, 0L)
-    }
-
     /** Plays the whole of a playlist, Liked songs or the downloaded songs in a random order; not an album, which has its own. */
     private fun shuffleRow(parent: String, list: List<Song>): MediaItem? {
         val shuffles = parent == LIKED || parent == DOWNLOAD_TRACKS || parent.startsWith(PLAYLIST) || parent.startsWith(SERVER_PLAYLIST) ||
             listOf(COLLECTION, DOWNLOADED_LIST).any { parent.startsWith(it) && MusicRepository.typeOf(parent.removePrefix(it)) != BrowseType.ALBUM }
-        // A podcast's page is a list too.
-        if (!shuffles || list.size < 2 || parent.startsWith(COLLECTION + "MPSP")) return null
+        // A podcast's page is a list too, and so are episodes saved for later.
+        if (!shuffles || list.size < 2 || parent.startsWith(COLLECTION + "MPSP") || list.none(::isMusic)) return null
         val id = SHUFFLE + Uri.encode(parent)
         return MediaItem.Builder().setMediaId(id).setMediaMetadata(
             MediaMetadata.Builder().setTitle(Tr.t("Shuffle")).setSubtitle(Tr.f("{0} songs", list.size)).setArtworkUri(drawableUri(CarIcons.Shuffle))
@@ -1290,7 +1284,8 @@ class CarLibrary(
         if (parent.startsWith(SONG_PAGE)) return emptyList()
         // On the phone, it's quickly read again as it is now.
         if (isDownloadNode(parent) || parent == LIKED || parent.startsWith(PLAYLIST) || listed[parent] == null ||
-            (online() && parent in fallbackPages)) children(parent, browser)
+            // A server's list and a mix are cut to what's on the phone while there's no connection, without a note of it.
+            (online() && (parent in fallbackPages || parent.startsWith(SERVER_PLAYLIST) || parent.startsWith(MIX)))) children(parent, browser)
         // Still only the downloaded part of it, shown while the rest is on its way: asking for a song it doesn't have waits for all of it.
         if (online() && parent in fallbackPages) loadOr(emptyList()) { children(parent, browser, requestedId = "") }
         return available(listed[parent].orEmpty())
@@ -1416,15 +1411,6 @@ class CarLibrary(
         private const val MIX = "mix:"
         private object ExplicitEpisodeStart
         private object KeepCurrentQueue
-        private class ListPlaces(val places: IntArray)
-
-        /** For a queue Shuffle started, the place each of its songs has in the list; null for any other. */
-        internal fun listPlaces(items: List<MediaItem>): IntArray? = (items.firstOrNull()?.localConfiguration?.tag as? ListPlaces)?.places
-
-        /** The places [among] in [items], in the order the phone's shuffle plays them (see [QueueEngine.shuffle]). */
-        internal fun shuffleOrder(items: List<MediaItem>, among: List<Int>): IntArray = QueueEngine.shuffle(
-            among, kotlin.random.Random, com.opentune.data.reco.ListenerProfile.current(History.records.value, LibraryStore.liked.value),
-        ) { items[it].toSong() }.toIntArray()
 
         // Media3 applies every successful browse request with setMediaItems before calling play.
         // A local tag tells the session player to leave its queue and position in place.

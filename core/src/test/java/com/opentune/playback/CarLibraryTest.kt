@@ -393,29 +393,49 @@ class CarLibraryTest {
             for (b in listOf(car, browser())) b.resolve(listOf(tapped), 0, 0L).let { assertEquals(listOf(250, 100), listOf(it.mediaItems.size, it.startIndex)) }
             val shuffled = browser().resolve(listOf(MediaItem.Builder().setMediaId(first.first().mediaId).build()), 0, 0L)
             assertEquals(long.map { it.videoId }.toSet(), shuffled.mediaItems.map { it.mediaId }.toSet())
-            assertTrue(shuffled.mediaItems.map { it.mediaId } != long.map { it.videoId })
-            // The player holds the list in its own order under its shuffle, so the car's button and the phone's show on.
+            // Played as the phone's own shuffle: the button shows on, and off puts the list's order back.
             val service = Robolectric.buildService(PlaybackService::class.java).create()
+            var controller: androidx.media3.session.MediaController? = null
             try {
-                val controller = MediaSession.ControllerInfo.createTestOnlyControllerInfo("car", 0, 0, 0, 0, true, Bundle.EMPTY, true)
-                val player = service.get().onGetSession(controller)!!.player
+                val session = service.get().onGetSession(MediaSession.ControllerInfo.createTestOnlyControllerInfo("car", 0, 0, 0, 0, true, Bundle.EMPTY, true))!!
+                val player = session.player
+                val ids = long.map { it.videoId }
                 fun order() = player.upcomingPlayOrder().map { player.getMediaItemAt(it).mediaId }
-                player.setMediaItems(shuffled.mediaItems, shuffled.startIndex, 0L)
-                assertTrue(player.shuffleModeEnabled)
-                assertEquals(shuffled.mediaItems.map { it.mediaId }, order())
-                assertEquals(long.map { it.videoId }, (0 until player.mediaItemCount).map { player.getMediaItemAt(it).mediaId })
+                fun button() = session.mediaButtonPreferences.any { it.icon == androidx.media3.session.CommandButton.ICON_SHUFFLE_ON }
+                suspend fun start(queue: MediaSession.MediaItemsWithStartPosition, all: Boolean) =
+                    CarQueue.start(player, queue, all).let { player.setMediaItems(it.mediaItems, it.startIndex, it.startPositionMs) }
+                fun list(songs: List<Song>, at: Int) = MediaSession.MediaItemsWithStartPosition(songs.map { it.toMediaItem() }, at, 0L)
+                start(shuffled, true)
+                org.robolectric.shadows.ShadowLooper.idleMainLooper()
+                assertTrue(button() && !player.shuffleModeEnabled)
+                assertTrue(order() != ids)
+                assertEquals(ids.toSet(), order().toSet())
                 // A song picked while it's on plays first, and every other one after it.
-                player.setMediaItems(long.map { it.toMediaItem() }, 100, 0L)
-                assertEquals(long[100].videoId, order().first())
-                assertEquals(long.map { it.videoId }.toSet(), order().toSet())
-                player.shuffleModeEnabled = false
-                assertEquals(long.drop(100).map { it.videoId }, order())
-                // A book's chapters keep their order.
-                player.shuffleModeEnabled = true
+                start(list(long, 100), false)
+                assertEquals(ids[100], order().first())
+                assertTrue(order() != ids.drop(100))
+                assertEquals(ids.toSet(), order().toSet())
+                val building = androidx.media3.session.MediaController.Builder(context, session.token).buildAsync()
+                while (!building.isDone) { org.robolectric.shadows.ShadowLooper.idleMainLooper(); Thread.sleep(5) }
+                controller = building.get()
+                val phone = PlayerConnection(context)
+                PlayerConnection::class.java.getDeclaredField("controller").apply { isAccessible = true }.set(phone, controller)
+                PlayerConnection::class.java.getDeclaredMethod("publishShuffle", Player::class.java).apply { isAccessible = true }.invoke(phone, controller)
+                assertEquals(ShuffleMode.ON, phone.shuffleMode.value)
+                com.opentune.data.connect.ConnectionConnectPlayer { phone }.setShuffle(false, smart = false)
+                org.robolectric.shadows.ShadowLooper.idleMainLooper()
+                assertEquals(listOf(ids[100]) + (ids - ids[100]), order())
+                assertTrue(!button())
+                // A book's chapters keep their order, and shuffle goes off.
+                start(shuffled, true)
                 val chapters = (1..3).map { Song("book:shuffled/$it.mp3", "Chapter $it", "Reader", null) }
-                player.setMediaItems(chapters.map { it.toMediaItem() }, 0, 0L)
-                assertEquals(chapters.map { it.videoId }, order())
+                start(list(chapters, 1), false)
+                assertEquals(chapters.drop(1).map { it.videoId }, order())
+                org.robolectric.shadows.ShadowLooper.idleMainLooper()
+                assertTrue(!button())
             } finally {
+                SingleSongPlayback.reset(null, null)
+                controller?.release()
                 service.destroy()
             }
         } finally {

@@ -212,30 +212,7 @@ internal class FadingSessionPlayer(
     override fun setPlayWhenReady(playWhenReady: Boolean) = if (playWhenReady) play() else pause()
 
     override fun setMediaItems(mediaItems: List<MediaItem>, startIndex: Int, startPositionMs: Long) {
-        if (CarLibrary.keepsCurrentQueue(mediaItems)) return
-        val places = CarLibrary.listPlaces(mediaItems)
-        if (places != null) {
-            // The car's Shuffle: the list in its own order under the player's shuffle, so every
-            // shuffle button shows on, and turning it off plays on in the list's order.
-            SingleSongPlayback.reset(null, null)
-            val list = places.indices.sortedBy { places[it] }.map { i -> if (i == 0) mediaItems[0].buildUpon().setTag(null).build() else mediaItems[i] }
-            exo.setMediaItems(list, places[0], startPositionMs)
-            shuffle(places)
-            return
-        }
-        // Chapters and episodes play in their order, whatever was shuffled before them.
-        if (CarSeekControls.isSpokenAudio(mediaItems.getOrNull(startIndex))) exo.shuffleModeEnabled = false
-        exo.setMediaItems(mediaItems, startIndex, startPositionMs)
-        // A song picked with shuffle on plays first and all the others after it: in the player's own
-        // order it lands anywhere, and those ahead of it wouldn't play.
-        if (exo.shuffleModeEnabled && mediaItems.size > 1 && startIndex in mediaItems.indices) {
-            shuffle(intArrayOf(startIndex) + CarLibrary.shuffleOrder(mediaItems, mediaItems.indices - startIndex))
-        }
-    }
-
-    private fun shuffle(order: IntArray) {
-        exo.setShuffleOrder(androidx.media3.exoplayer.source.ShuffleOrder.DefaultShuffleOrder(order, kotlin.random.Random.nextLong()))
-        exo.shuffleModeEnabled = true
+        if (!CarLibrary.keepsCurrentQueue(mediaItems)) exo.setMediaItems(mediaItems, startIndex, startPositionMs)
     }
 
     override fun setMediaItem(mediaItem: MediaItem, startPositionMs: Long) {

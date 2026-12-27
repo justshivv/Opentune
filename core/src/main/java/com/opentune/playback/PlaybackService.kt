@@ -1059,6 +1059,7 @@ class PlaybackService : MediaLibraryService() {
         }
         // Likes changed anywhere (the app, the widget) show on the heart at once.
         scope.launch { LibraryStore.liked.collect { refreshButtons() } }
+        scope.launch { CarQueue.shuffles.distinctUntilChanged().collect { refreshButtons() } }
         scope.launch {
             combine(
                 History.records,
@@ -1504,6 +1505,25 @@ class PlaybackService : MediaLibraryService() {
         }
     }
 
+    /**
+     * The car's and the notification's shuffle button: the app's own shuffle, so it shows the same
+     * everywhere. The player's shuffle mode put songs added later, and those not played yet, behind
+     * the one playing, where they never came up.
+     */
+    private fun toggleShuffle() {
+        scope.launch {
+            val kept = connectPlayer
+            // None is kept while nothing has played for a while.
+            val p = kept ?: PlayerConnection(this@PlaybackService)
+            try {
+                if (kept == null) p.connect() else kotlinx.coroutines.withTimeoutOrNull(5_000) { p.connected.first { it } }
+                com.opentune.data.connect.ConnectionConnectPlayer { p }.setShuffle(p.shuffleMode.value == ShuffleMode.OFF, smart = false)
+            } finally {
+                if (kept == null) p.disconnect()
+            }
+        }
+    }
+
     private fun releaseConnect() {
         connectLetGo?.cancel()
         connectLetGo = null
@@ -1647,7 +1667,7 @@ class PlaybackService : MediaLibraryService() {
                 ACTION_LIKE -> player.currentMediaItem?.toSong()?.let { song ->
                     LibraryStore.setLiked(song, !LibraryStore.isLiked(song.videoId))
                 }
-                ACTION_SHUFFLE -> player.shuffleModeEnabled = !player.shuffleModeEnabled
+                ACTION_SHUFFLE -> if (player is ExoPlayer) toggleShuffle() else player.shuffleModeEnabled = !player.shuffleModeEnabled
                 CarSeekControls.REPEAT, CarSeekControls.RADIO -> {
                     if (!hasCarControls(session, controller) || player !is ExoPlayer ||
                         com.opentune.data.connect.Connect.controlling.value != null
@@ -1709,9 +1729,12 @@ class PlaybackService : MediaLibraryService() {
         ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> = scope.future {
             val player = mediaSession.player
             val current = if (player is FadingSessionPlayer || player is MusicAssistantPlayer) player.currentMediaItem else null
-            withContext(Dispatchers.IO) {
+            val queue = withContext(Dispatchers.IO) {
                 car.resolve(mediaItems, startIndex, startPositionMs, currentItem = current)
             }
+            // The app has put its own queue in order already.
+            if (controller.packageName == packageName || CarLibrary.keepsCurrentQueue(queue.mediaItems)) queue
+            else CarQueue.start(player, queue, shuffleAll = mediaItems.singleOrNull()?.mediaId?.startsWith(CarLibrary.SHUFFLE) == true)
         }
 
         override fun onGetLibraryRoot(
@@ -1829,7 +1852,7 @@ class PlaybackService : MediaLibraryService() {
     private fun mediaButtons(carControls: Boolean): List<CommandButton> {
         val player = mediaSession?.player
         val liked = player?.currentMediaItem?.mediaId?.let(LibraryStore::isLiked) == true
-        val shuffle = player?.shuffleModeEnabled == true
+        val shuffle = player?.shuffleModeEnabled == true || (player is ExoPlayer && CarQueue.shuffling)
         if (!carControls || player !is ExoPlayer || com.opentune.data.connect.Connect.controlling.value != null) {
             return mediaButtons(liked, shuffle, player?.repeatMode ?: Player.REPEAT_MODE_OFF)
         }
