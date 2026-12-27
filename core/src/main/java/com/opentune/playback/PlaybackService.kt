@@ -1208,12 +1208,9 @@ class PlaybackService : MediaLibraryService() {
     private fun restoreQueue(player: ExoPlayer) {
         if (player.mediaItemCount > 0) return
         val saved = QueueStore.load() ?: return
-        // Where each was in the list; not for a queue cut to its nearest songs, whose neighbours needn't have been.
-        val places = saved.order?.takeIf { saved.songs.size < QueueStore.MAX_SONGS }?.withIndex()?.associate { it.value to it.index }.orEmpty()
         val items = saved.songs.mapIndexed { i, ref ->
             ref.toSong().copy(queueTier = saved.tiers?.getOrNull(i) ?: QueueTier.CONTEXT, queueSource = saved.source).toMediaItem()
-                // Shuffled, songs of an album only run on where they did in the list: their places say so (see albumRunsOn).
-                .let { if (saved.shuffle && saved.mixed) it.atListPosition(places[ref.videoId] ?: (places.size + (i + 1) * 2)) else it }
+                .let { item -> placeAfterRestart(saved, i)?.let(item::atListPosition) ?: item }
         }
         // A saved queue with no songs in it has no index to start at.
         if (items.isEmpty()) return
@@ -1294,6 +1291,7 @@ class PlaybackService : MediaLibraryService() {
             shuffle = player.shuffleModeEnabled || CarQueue.shuffling(player),
             mixed = !player.shuffleModeEnabled && CarQueue.shuffling(player),
             order = CarQueue.order(),
+            places = items.map { it.albumSpot.run { trackNumber?.takeIf { n -> n > 0 } ?: listPosition } }.takeIf { p -> p.any { it != null } },
             repeat = player.repeatMode,
         )
     }
