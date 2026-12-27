@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import com.opentune.playback.next
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.map
@@ -77,6 +78,9 @@ object Connect {
      * Off unless the person turns it on in Your devices.
      */
     val sendPicks: StateFlow<Boolean> = _sendPicks.asStateFlow()
+
+    private val _syncPodcasts = MutableStateFlow(false)
+    val syncPodcasts: StateFlow<Boolean> = _syncPodcasts.asStateFlow()
 
     private val _syncPlays = MutableStateFlow(true)
     /**
@@ -150,6 +154,12 @@ object Connect {
         _name.value = p.getString("name", null) ?: defaultName(context)
         _sendPicks.value = p.getBoolean("send_picks", false)
         _keepInBackground.value = p.getBoolean("keep_in_background", false)
+        _syncPodcasts.value = _group.value != null && p.getBoolean("sync_podcasts", false)
+        if (form == "phone") {
+            podcastErasure = PodcastCleanupQueue(p, sealer, myId, Together.RELAYS) { urls ->
+                RelayPool(urls, emptyList())
+            }
+        }
         _syncPlays.value = p.getBoolean("sync_plays", true)
         _syncAddons.value = p.getBoolean("sync_addons", false)
         rememberWatches()
@@ -294,6 +304,20 @@ object Connect {
     fun setEnabled(on: Boolean) {
         _enabled.value = on
         prefs?.edit { putBoolean("enabled", on) }
+        restart()
+    }
+
+    fun setSyncPodcasts(on: Boolean) {
+        if (_syncPodcasts.value == on || (on && _group.value == null)) return
+        if (on) {
+            _group.value?.let { group ->
+                podcastCleanupJob?.cancel()
+                podcastErasure?.forget(group.tag)
+                podcastErasure?.parts(group.tag)?.forgetWaits()
+            }
+        } else retirePodcastParts()
+        _syncPodcasts.value = on
+        prefs?.edit { putBoolean("sync_podcasts", on) }
         restart()
     }
 
@@ -550,10 +574,14 @@ object Connect {
 
     /** Leaves the group altogether: this device forgets it, and is in no group until paired again. */
     fun leave() {
+        retirePodcastParts()
         prefs?.edit { remove("heard_left"); remove("moved_from") }
         stopSession()
         _group.value = null
+        _syncPodcasts.value = false
+        prefs?.edit { remove("sync_podcasts") }
         sealedPut("secret", null); sealedPut("former", null)
+        resumePodcastCleanup()
     }
 
     /** [ensureGroup] from a background thread: the group is made, its restart left to the main one. */
@@ -598,9 +626,14 @@ object Connect {
             // What was heard in the old group stays behind: only what the device letting this one in named comes along.
             putString("heard_left", LeftGroups.onJoin(knownLeft, leftTags(), group.tag, origin, heeded).joinToString(","))
         }
+        retirePodcastParts()
         _group.value = group
+        // A new Connect group must get fresh consent before it can see private feeds.
+        if (_syncPodcasts.value) com.opentune.data.Pills.info(Tr.t("Podcast sharing is off in the new group. Turn it on again under Your devices."))
+        _syncPodcasts.value = false
         // The old group is listened to for a while longer, for its devices that were off just now.
         val former = if (remember) LeftGroups.formerKept((listOfNotNull(old?.encoded) + formerSecrets()).filter { it != group.encoded }.distinct(), heeded) { ConnectGroup.parse(it)?.tag }.take(MAX_FORMER) else emptyList()
+        prefs?.edit { remove("sync_podcasts") }
         sealedPut("secret", group.encoded); sealedPut("former", former.joinToString(","))
         prefs?.edit { forgetAddonSync() }
         // The old group's devices are told where this one went only once the new session hears another
@@ -891,6 +924,7 @@ object Connect {
     private fun restart() {
         stopSession()
         invites.reopen()
+        resumePodcastCleanup()
         val group = _group.value ?: return
         val player = connection ?: return
         if (!_enabled.value) return
@@ -917,19 +951,22 @@ object Connect {
             // seconds on a watch, and the app stood still meanwhile (the menu froze as it opened).
             // A watch keeps no history of its own to count.
             val sharing = _syncPlays.value && form != "watch"
+            val podcasts = _syncPodcasts.value && form == "phone"
+            val cleanup = if (podcasts) podcastErasure?.parts(group.tag) else null
             val addonSharing = _syncAddons.value && form != "watch"
             // With account sync on, the account's door is listened at on the same connections.
             // Only where someone can be asked to let a device in.
             val accountDoor = if (_accountSync.value == true && answersKnocks) ConnectInvite.forAccount(group, accountEpoch) else null
-            val (mail, pool, made) = withContext(Dispatchers.Default) {
+            val (mail, pool, made, podcastMail) = withContext(Dispatchers.Default) {
                 // The watches' mailbox rides on the same relay connections, under a filter of its own,
                 // as do the plays the devices share.
                 val mail = WatchMail(group.secret)
                 val plays = if (sharing) PlayMail(group.secret) else null
                 playMail = plays
+                val podcastMail = if (podcasts) PodcastMail(group.secret) else null
                 val addons = if (addonSharing) AddonMail(group.secret) else null
                 addonMail = addons
-                val pool = RelayPool(Together.RELAYS, listOfNotNull(filter, mail.filter(), plays?.filter(), addons?.filter(), accountDoor?.let { ConnectDoor.filter(listOf(it.tag)) }), spread = group.tag,
+                val pool = RelayPool(Together.RELAYS, listOfNotNull(filter, mail.filter(), plays?.filter(), podcastMail?.filter(), addons?.filter(), accountDoor?.let { ConnectDoor.filter(listOf(it.tag)) }), spread = group.tag,
                     // Open all day, screen off too, on every relay: checked every 8 seconds, as in a listening
                     // room, they kept the phone's radio awake. Back on screen they're checked at once (wake).
                     pingS = 30)
@@ -947,13 +984,20 @@ object Connect {
                     heardLeft = ::noteHeard,
                     bring = bringing,
                 )
-                Triple(mail, pool, made)
+                SessionParts(mail, pool, made, podcastMail)
             }
-            val box = WatchMailbox(mail, myId, isWatch = form == "watch", pool, mailStore(), mailScope(), takeRequests)
+            val jobs = mailScope()
+            val box = WatchMailbox(mail, myId, isWatch = form == "watch", pool, mailStore(), jobs, takeRequests)
             mailbox = box
             box.start()
             playMail?.let { plays ->
-                playsSync = PlaysSync(plays, myId, pool, PrefsPlaysStore(prefs ?: error("Connect not initialised")), mailJobs ?: mailScope()).also { it.start() }
+                playsSync = PlaysSync(plays, myId, pool, PrefsPlaysStore(prefs ?: error("Connect not initialised")), jobs).also { it.start() }
+            }
+            podcastMail?.let {
+                podcastSync = PodcastSync(it, myId, pool, cleanup = cleanup, metered = { com.opentune.data.settings.AppSettings.onMeteredNetwork() }, ready = {
+                    // Read after the opening, which this session doesn't wait for.
+                    com.opentune.data.podcasts.Podcasts.loaded.first { read -> read }
+                }).also { sync -> sync.start(jobs) }
             }
             addonMail?.let { addons ->
                 addonsSync = AddonsSync(addons, myId, pool, com.opentune.data.addons.AddonSyncList(), PrefsAddonSyncStore(prefs ?: error("Connect not initialised")), mailJobs ?: mailScope(),
@@ -968,7 +1012,7 @@ object Connect {
             main.launch { box.waiting.collect { _waiting.value = it } }.also { waitingJob = it }
             accountDoorJob = accountDoor?.let { door ->
                 ConnectDoors(pool, { listOf(door) }, { _group.value }, { _name.value }, ask = { _, request -> asked(request) }, left = ::heedLeft, letIn = { _, knock -> joinedNotice(knock) })
-                    .start(mailJobs ?: mailScope())
+                    .start(jobs)
             }
             session = made.also { it.start() }
         }
@@ -1054,6 +1098,41 @@ object Connect {
 
     // ---- Send to watch ---------------------------------------------------------------------
 
+    private data class SessionParts(
+        val mail: WatchMail,
+        val pool: RelayPool,
+        val session: ConnectSession,
+        val podcasts: PodcastMail?,
+    )
+
+    private var podcastSync: PodcastSync? = null
+    private var podcastCleanupJob: Job? = null
+    private var podcastErasure: PodcastCleanupQueue? = null
+
+    // Capture the outgoing group before leave/join drops its key, including while disabled.
+    private fun retirePodcastParts() {
+        val group = _group.value ?: return
+        val queue = podcastErasure ?: return
+        podcastSync?.stop()
+        queue.enqueue(group)
+    }
+
+    private fun resumePodcastCleanup() {
+        val queue = podcastErasure ?: return
+        if (connection == null) return
+        // With Connect off, sharing can still be turned off, and what was shared is erased.
+        if (!_enabled.value && _syncPodcasts.value) return
+        // Sharing turned off with the erasing never queued (the app was stopped in between).
+        val group = _group.value
+        if (group != null) {
+            if (_syncPodcasts.value && group.tag in queue.pending()) queue.forget(group.tag)
+            if (!_syncPodcasts.value && group.tag !in queue.pending()) retirePodcastParts()
+        }
+        if (queue.pending().isNotEmpty()) {
+            podcastCleanupJob = main.launch(Dispatchers.IO) { queue.drain() }
+        }
+    }
+
     private var mailbox: WatchMailbox? = null
     @Volatile private var playMail: PlayMail? = null
     private var playsSync: PlaysSync? = null
@@ -1133,6 +1212,10 @@ object Connect {
         session?.let { took = it.tookAt }
         mailbox?.stop()
         mailbox = null
+        podcastCleanupJob?.cancel()
+        podcastCleanupJob = null
+        podcastSync?.stop()
+        podcastSync = null
         playsSync?.stop()
         playsSync = null
         playMail = null

@@ -164,6 +164,8 @@ object Audiobooks {
         durationMs: Long = 0L,
         queueChapters: List<String> = emptyList(),
     ) {
+        // A pause during preparation may report zero before any audio has played.
+        if (positionMs <= 0 && !reachedEnd) return
         val book = bookOf(chapterId)
         val known = _progress.value[book]
         val previous = known?.takeIf { it.chapterId == chapterId }
