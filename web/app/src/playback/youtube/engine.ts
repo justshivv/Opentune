@@ -94,6 +94,8 @@ export class YouTubeEngine {
   onFatal: (videoId: string, message: string, permanent: boolean) => void = () => {};
   /** Raised when the engine moved a track to another client mid-playback. */
   onRecovered: (track: LoadedTrack) => void = () => {};
+  /** The loudness of what's about to sound, before it does: the song before it left the volume at its own. */
+  onLoudness: (loudnessDb: number | null) => void = () => {};
 
   constructor(audio: HTMLAudioElement) {
     this.audio = audio;
@@ -254,6 +256,7 @@ export class YouTubeEngine {
     this.checkCurrent(generation);
     this.audio.crossOrigin = 'anonymous';
     await player.load(media.url, startSec, media.mime); this.checkCurrent(generation);
+    this.onLoudness(null);
     if (autoplay) {
       await this.audio.play().catch((error: unknown) => {
         if (error instanceof DOMException && error.name === 'NotAllowedError') trackLog.w('autoplay was blocked by the browser; waiting for a tap', videoId);
@@ -304,9 +307,9 @@ export class YouTubeEngine {
     await player.load(url, at, mime); this.checkCurrent(generation);
     if (playing) await this.audio.play();
     await this.firstAudio(generation); this.checkCurrent(generation);
-    // JioSaavn's AAC is the same master YouTube measured, so its loudness still holds; a lossless
-    // file plays untouched, as on the phone.
-    this.addonTrack = { ...track, client, format, loudnessDb: client === 'JIOSAAVN' ? track.loudnessDb : null };
+    // Nearly always the master YouTube measured, so its loudness still holds, as on the phone. With
+    // none, a loud song's cut came off as the better file took over, and it got louder mid-song.
+    this.addonTrack = { ...track, client, format };
     this.onRecovered(this.addonTrack);
     return true;
   }
@@ -410,6 +413,7 @@ export class YouTubeEngine {
     this.checkCurrent(generation);
     const format = `${this.selectAudio(player)} ${mode}`;
     if (direct) this.direct = resolved;
+    this.onLoudness(info.player_config?.audio_config?.loudness_db ?? null);
 
     if (autoplay) {
       await this.audio.play().catch((error: unknown) => {

@@ -111,10 +111,10 @@ internal fun FormatDetailsDialog(song: Song?, format: AudioFormatInfo?, onDismis
     val otherCopy = remember(song?.videoId, song?.title) {
         val title = song?.title?.let { com.opentune.data.library.Duplicates.normalize(it) }
         if (title == null) null else com.opentune.data.download.Downloads.entries.value.values
-            .firstOrNull { entry ->
+            .filter { entry ->
                 entry.song.videoId != song?.videoId &&
                         com.opentune.data.library.Duplicates.normalize(entry.song.title) == title
-            }?.let { com.opentune.data.download.Downloads.fileFor(it.song.videoId) }
+            }.firstNotNullOfOrNull { entry -> com.opentune.data.download.Downloads.fileFor(entry.song.videoId)?.takeIf { it != downloaded } }
     }
     var compareVerdict by remember(song?.videoId) { mutableStateOf<String?>(null) }
     var comparing by remember(song?.videoId) { mutableStateOf(false) }

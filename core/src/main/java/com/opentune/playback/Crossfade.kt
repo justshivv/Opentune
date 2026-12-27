@@ -27,6 +27,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -210,6 +211,8 @@ internal class Crossfade(
         }
         ticker = scope.launch {
             while (isActive) {
+                // Mixing off, there's nothing to look out for until it's turned on.
+                if (tail == null && mix?.isActive != true) AppSettings.playback.first { it.automix || it.crossfadeSeconds > 0 }
                 val wait = runCatching { check() }.onFailure { Log.w(TAG, "Crossfade check failed", it) }.getOrDefault(POLL_MS)
                 delay(wait)
             }

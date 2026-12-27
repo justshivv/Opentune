@@ -118,8 +118,12 @@ internal fun smartDownloadAllowed(enabled: Boolean, wifi: Boolean, charging: Boo
 internal const val SMART_RESERVE_BYTES = 512L * 1024 * 1024
 
 /** The desired smart set, excluding copies the listener saved manually. */
-internal fun smartDownloadSelection(candidates: List<Song>, entries: Map<String, DownloadEntry>, limit: Int): List<Song> =
-    candidates.distinctBy { it.videoId }.filter { entries[it.videoId]?.smartDownload != false }.take(limit.coerceIn(10, 500))
+internal fun smartDownloadSelection(candidates: List<Song>, entries: Map<String, DownloadEntry>, limit: Int): List<Song> {
+    // A song already here under its other ID is that download: kept, not deleted and fetched again.
+    val index = DownloadCopies(entries.values)
+    return candidates.map { index.find(com.opentune.data.library.SongRef.of(it), entries)?.song?.toSong() ?: it }
+        .distinctBy { it.videoId }.filter { entries[it.videoId]?.smartDownload != false }.take(limit.coerceIn(10, 500))
+}
 
 class SmartDownloadWorker(context: Context, parameters: WorkerParameters) : CoroutineWorker(context, parameters) {
     override suspend fun doWork(): Result {

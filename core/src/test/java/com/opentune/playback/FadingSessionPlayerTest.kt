@@ -53,6 +53,7 @@ class FadingSessionPlayerTest {
                 "setPlayWhenReady" -> setPlaying(args!![0] as Boolean)
                 "getVolume" -> volume
                 "setVolume" -> { volume = args!![0] as Float; Unit }
+                "getMediaMetadata" -> androidx.media3.common.MediaMetadata.Builder().setTitle("Song").setArtist("Artist").build()
                 "getMediaItemCount" -> 3
                 "getCurrentMediaItemIndex" -> index
                 "hasNextMediaItem" -> index < 2
@@ -121,6 +122,40 @@ class FadingSessionPlayerTest {
         assertFalse(fake.playWhenReady)
         assertEquals(1f, fake.volume, 0f)
         assertFalse(fades.active)
+    }
+
+    // Android Auto reads the session: how the song sounds goes after the artist, and changes as it does.
+    @Test fun theSessionSaysHowTheSongSoundsWhenAsked() {
+        var quality: String? = null
+        val car = FadingSessionPlayer(fake.player, fades, described = { m -> quality?.let { CarQuality.note(m, it, "app") } ?: m }) { pressed }
+        val heard = mutableListOf<String>()
+        car.addListener(object : Player.Listener {
+            override fun onMediaMetadataChanged(mediaMetadata: androidx.media3.common.MediaMetadata) { heard += mediaMetadata.subtitle.toString() }
+        })
+        assertEquals(null, car.mediaMetadata.subtitle)
+        quality = "FLAC 24/96"
+        car.redescribe()
+        assertEquals("Artist · FLAC 24/96", car.mediaMetadata.subtitle.toString())
+        assertEquals("Song", car.mediaMetadata.displayTitle.toString())
+        // Scrobblers read the session too: who the artist is stays as it was.
+        assertEquals("Artist", car.mediaMetadata.artist.toString())
+        val icon = android.net.Uri.parse(car.mediaMetadata.extras!!.getString(androidx.car.app.mediaextensions.MetadataExtras.KEY_CONTENT_FORMAT_TINTABLE_LARGE_ICON_URI))
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        assertTrue(context.resources.getIdentifier(icon.lastPathSegment, "drawable", context.packageName) != 0)
+        // The player's own say is passed on the same way.
+        fake.listeners.toList().forEach { it.onMediaMetadataChanged(fake.player.mediaMetadata) }
+        assertEquals(listOf("Artist · FLAC 24/96", "Artist · FLAC 24/96"), heard)
+    }
+
+    @Test fun onlyLosslessAndDolbyAreWorthSaying() {
+        fun format(mime: String, rate: Int = 44_100, encoding: Int = androidx.media3.common.Format.NO_VALUE) = CarQuality.of(
+            androidx.media3.common.Format.Builder().setSampleMimeType(mime).setSampleRate(rate).setPcmEncoding(encoding).build())
+        assertEquals("FLAC 24/96", format("audio/flac", 96_000, androidx.media3.common.C.ENCODING_PCM_24BIT))
+        assertEquals("ALAC 16/44.1", format("audio/alac", encoding = androidx.media3.common.C.ENCODING_PCM_16BIT))
+        assertEquals("FLAC 48", format("audio/flac", 48_000))
+        assertEquals("PCM 24/48", format("audio/raw", 48_000, androidx.media3.common.C.ENCODING_PCM_24BIT_BIG_ENDIAN))
+        assertEquals("Dolby Atmos", format("audio/eac3-joc"))
+        for (mime in listOf("audio/mp4a-latm", "audio/opus", "audio/mpeg")) assertEquals(null, format(mime))
     }
 
     @Test fun pauseAgainMidFadePausesNow() {

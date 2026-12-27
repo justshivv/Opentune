@@ -349,8 +349,8 @@ fun SongListItem(
     val view = androidx.compose.ui.platform.LocalView.current
     val haptics = rememberHaptics()
     val hasMenu = onPlayNext != null || onAddToQueue != null || LocalSongMenu.current != null
-    val download by remember(song.videoId) { Downloads.entry(song.videoId) }
-        .collectAsState(Downloads.entryNow(song.videoId))
+    val download by remember(song) { Downloads.entry(song) }
+        .collectAsState(Downloads.copyOf(song))
     if (menuOpen) SongMenuSheet(song, onDismiss = { menuOpen = false }, end = onRemoveFromPlaylist?.let { remove ->
         { close -> MenuRow(ImageVector.vectorResource(AppIcons.RemoveCircleOutline), "Remove from this playlist") { close(); remove() } }
     })
@@ -416,7 +416,9 @@ fun SongListItem(
                 if (liquid == null) leading() else Box(Modifier.liquidSource(liquid), contentAlignment = Alignment.Center) { leading() }
             } else {
                 Box(Modifier.size(52.dp).liquidSource(liquid)) {
-                    Artwork(song.thumbnailUrl.artworkAt(ROW_ART_PX), Modifier.fillMaxSize())
+                    val cover = download?.takeIf { it.state == DownloadState.DONE }?.song?.thumbnailUrl
+                        ?.let(Downloads::artForArtwork)
+                    Artwork(cover ?: song.thumbnailUrl.artworkAt(ROW_ART_PX), Modifier.fillMaxSize())
                     ListenedBar(song.videoId, Modifier.align(Alignment.BottomCenter))
                     if (isCurrent) {
                         Box(
@@ -716,7 +718,8 @@ fun <T> Shelf(
 /** Three bars bouncing out of phase; still when paused. */
 @Composable
 fun NowPlayingBars(playing: Boolean, color: Color, modifier: Modifier = Modifier) {
-    if (playing) {
+    val ui by com.opentune.data.settings.AppSettings.ui.collectAsState()
+    if (playing && !ui.liteMode && !ui.reduceAnimation) {
         val transition = rememberInfiniteTransition(label = "bars")
         val heights = listOf(0, 180, 360).map { delay ->
             transition.animateFloat(
@@ -731,8 +734,8 @@ fun NowPlayingBars(playing: Boolean, color: Color, modifier: Modifier = Modifier
         }
         Bars(color, modifier) { i -> heights[i].value }
     } else {
-        // Paused: still bars, and no animation asking for frames.
-        Bars(color, modifier) { 0.3f }
+        // Still bars, and no animation asking for frames; uneven while playing, so it still shows.
+        Bars(color, modifier) { i -> if (playing) listOf(0.55f, 1f, 0.75f)[i] else 0.3f }
     }
 }
 

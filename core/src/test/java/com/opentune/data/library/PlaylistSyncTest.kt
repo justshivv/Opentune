@@ -138,6 +138,27 @@ class PlaylistSyncTest {
         assertEquals("Calvin Harris, Dua Lipa", PlaylistMerge.pull(here, there).songs.single().artist)
     }
 
+    @Test fun aSongMissingFromOneAnswerStaysUntilALaterOneAgrees() {
+        var now = 0L
+        val missing = MissingSongs { now }
+        val here = local(ref("a", "s1"), ref("new", "s2"))
+        val without = RemotePlaylist("Mine", PlaylistPrivacy.PRIVATE, listOf(song("a", "s1")))
+        val whole = RemotePlaylist("Mine", PlaylistPrivacy.PRIVATE, listOf(song("a", "s1"), song("new", "s2")))
+        fun pull(remote: RemotePlaylist): List<String> {
+            missing.seen("p", remote.songs.map { it.videoId })
+            return PlaylistMerge.pull(here, remote) { missing.gone("p", it) }.songs.map { it.videoId }
+        }
+        assertEquals(listOf("a", "new"), pull(without))
+        now += 60_000
+        assertEquals(listOf("a", "new"), pull(without))
+        // Back in an answer: the wait starts over.
+        assertEquals(listOf("a", "new"), pull(whole))
+        now += MissingSongs.WAIT_MS
+        assertEquals(listOf("a", "new"), pull(without))
+        now += MissingSongs.WAIT_MS
+        assertEquals(listOf("a"), pull(without))
+    }
+
     @Test fun anEmptyAnswerDoesNotEmptyThePlaylist() {
         val here = local(ref("a", "s1"), ref("b", "s2"))
         assertEquals(here, PlaylistMerge.pull(here, RemotePlaylist("", null, emptyList())))

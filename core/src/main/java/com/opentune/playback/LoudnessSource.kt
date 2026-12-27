@@ -55,8 +55,10 @@ internal data class LoudnessPick(val db: Double, val origin: LoudnessOrigin, val
 /**
  * The loudness figure for the recording [playing], or null when none belongs to it.
  * [youtubeDb] is YouTube's figure for the song's own master and [download] what its
- * download knows. A figure from another recording of the song is never borrowed: a
- * downloaded FLAC isn't as loud as YouTube's master just for sharing its track id.
+ * download knows. A downloaded file never borrows another recording's figure: it's measured
+ * itself. A stream from an add-on or JioSaavn that nothing has measured does go by YouTube's
+ * for the song. It's nearly always the same master, and with no figure at all a loud song
+ * lost its cut the moment a better stream took over: the volume jumped up mid-song.
  */
 internal fun pickLoudness(playing: PlayingRendition, youtubeDb: Double?, download: DownloadedLoudness?): LoudnessPick? =
     when (playing) {
@@ -71,6 +73,7 @@ internal fun pickLoudness(playing: PlayingRendition, youtubeDb: Double?, downloa
         is PlayingRendition.External -> download
             ?.takeIf { !it.fromYouTube && sameRecording(playing, it) }
             ?.let { it.measured(LoudnessOrigin.DOWNLOAD) ?: it.db?.let { db -> LoudnessPick(db, LoudnessOrigin.DOWNLOAD) } }
+            ?: youtubeDb?.let { LoudnessPick(it, LoudnessOrigin.YOUTUBE) }
         // Not the download's or YouTube's business: its own figure comes from LocalLoudness.
         is PlayingRendition.Local, PlayingRendition.Other -> null
     }

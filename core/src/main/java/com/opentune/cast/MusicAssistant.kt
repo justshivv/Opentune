@@ -78,6 +78,8 @@ class MaException(val code: Int, message: String) : Exception(message) {
     companion object {
         /** Not an MA error code: the server didn't answer in time. */
         const val TIMED_OUT = -2
+        /** Nor this: the connection went with the command on its way. */
+        const val LOST = -4
     }
 }
 
@@ -322,7 +324,7 @@ class MaClient(
         override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
             webSocket.close(1000, null)
         }
-        override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = lost(webSocket, handshake, MaException(0, "Closed: $reason"))
+        override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = lost(webSocket, handshake, MaException(MaException.LOST, "Closed: $reason"))
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) = lost(webSocket, handshake, t)
     }
 
@@ -368,7 +370,7 @@ class MaClient(
         if (ws !== socket) return
         socket = null
         if (!handshake.isCompleted) handshake.completeExceptionally(cause)
-        waiting.values.forEach { it.completeExceptionally(MaException(0, "Connection lost")) }
+        waiting.values.forEach { it.completeExceptionally(MaException(MaException.LOST, "Connection lost")) }
         _link.update { if (it.state == MaLink.State.OPEN) it.copy(state = MaLink.State.LOST) else it }
         if (refusal != null || users == 0 || retry?.isActive == true) return
         Log.w(TAG, "connection to $url lost; trying again")
@@ -911,18 +913,19 @@ class MusicAssistant(
         if (wanted != null && item != null) cued = item to wanted.first + SystemClock.elapsedRealtime() - wanted.second
     }
 
-    suspend fun next() = command {
+    /** [next], [previous] and [playItem] are false only if the speaker turned them down: one that hasn't answered may yet do it. */
+    suspend fun next(): Boolean = asked {
         forgetPlace()
         queue("player_queues/next")
     }
 
-    suspend fun previous() = command {
+    suspend fun previous(): Boolean = asked {
         forgetPlace()
         queue("player_queues/previous")
     }
 
     /** Plays the queue's song [itemId], from [positionMs]. */
-    suspend fun playItem(itemId: String, positionMs: Long = 0) = command {
+    suspend fun playItem(itemId: String, positionMs: Long = 0): Boolean = asked {
         forgetPlace()
         queue("player_queues/play_index", JSONObject().put("index", itemId).put("seek_position", positionMs / 1000))
     }
@@ -1023,6 +1026,21 @@ class MusicAssistant(
 
     private suspend fun command(block: suspend () -> Unit) {
         tryCommand(block)
+    }
+
+    private suspend fun asked(block: suspend () -> Unit): Boolean {
+        var unanswered = false
+        val place = cued
+        val done = tryCommand {
+            try {
+                block()
+            } catch (e: MaException) {
+                unanswered = e.timedOut || e.code == MaException.LOST
+                throw e
+            }
+        }
+        // Turned down, the song is still the one a place was marked on.
+        return (done || unanswered).also { if (!it) cued = place }
     }
 
     private suspend fun tryCommand(block: suspend () -> Unit): Boolean = withContext(Dispatchers.IO) {

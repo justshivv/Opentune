@@ -22,15 +22,24 @@ object DownloadOrder {
 
     /** [ids] in the listener's order; ones they never placed keep their given order on top. */
     fun apply(ids: List<String>): List<String> {
-        val placed = _order.value.filter { it in ids }
+        val here = ids.toHashSet()
+        val placed = _order.value.filter { it in here }
         if (placed.isEmpty()) return ids
-        return ids.filter { it !in placed } + placed
+        val moved = placed.toHashSet()
+        return ids.filter { it !in moved } + placed
     }
 
     /** Pin [ids] as the listener's order, exactly as shown. */
     fun pin(ids: List<String>) {
         _order.value = ids
         prefs?.edit()?.putString(KEY, ids.joinToString("\n"))?.apply()
+    }
+
+    /** [all] in its order, with those of [shown] in the order they were dragged to and the hidden ones where they were. */
+    fun merge(all: List<String>, shown: List<String>): List<String> {
+        val moved = shown.toSet()
+        val next = shown.iterator()
+        return all.map { if (it in moved) next.next() else it }
     }
 
     private const val KEY = "song_order"

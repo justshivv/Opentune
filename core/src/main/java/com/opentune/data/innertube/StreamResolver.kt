@@ -470,7 +470,11 @@ object StreamResolver {
     /** The bitrate ceiling for [videoId]'s picture at [cap], matching what [resolveVideo] applies. */
     private fun videoCeiling(videoId: String, cap: Int): Int =
         if (cap > VideoQuality.AUTO) Int.MAX_VALUE
-        else minOf(AppSettings.videoCeilingKbps(), videoStepCaps[videoId] ?: Int.MAX_VALUE)
+        else minOf(AppSettings.videoCeilingKbps(), videoStepCaps[videoId] ?: Int.MAX_VALUE,
+            if (com.opentune.data.DataPolicy.saving()) SAVING_VIDEO_KBPS else Int.MAX_VALUE)
+
+    /** Saving data, the most Auto spends on a picture: about 480p. A size chosen by hand is played as chosen. */
+    private const val SAVING_VIDEO_KBPS = 1_100
 
     /** Holds a probed picture URL, its bitrate and the size it was chosen for. */
     internal fun holdVideo(videoId: String, url: String, kbps: Int, cap: Int) {
@@ -625,6 +629,12 @@ object StreamResolver {
         return kbps - current.score() >= UPGRADE_MIN_GAIN
     }
 
+    /** What an account was asked: whose it was, the quality allowed, and the score of the stream to beat. */
+    private data class UpgradeAsk(val account: Int, val maxKbps: Int, val score: Double)
+
+    /** Songs the account had nothing better for, with what was asked. */
+    private val noUpgrade = ConcurrentHashMap<String, UpgradeAsk>()
+
     /**
      * Looks for a clearly better copy of [videoId] than the one it started on:
      * the signed-in account's own formats (Premium's 256 kbps Opus and AAC
@@ -632,20 +642,30 @@ object StreamResolver {
      * "Clearly" is [UPGRADE_MIN_GAIN] in AAC-equivalent kbps, so a swap is
      * always one you can hear. Every candidate is probed like any stream.
      *
+     * An answer of "nothing better" is remembered while the app runs, for the stream it was about:
+     * a song on repeat asked again at the start of every play.
+     *
      * @return true when an upgrade is pinned for [resolveUpgrade].
      */
     suspend fun findUpgrade(videoId: String, force: Boolean = false): Boolean = withContext(TrackLog.about(videoId)) {
         val current = served[videoId] ?: return@withContext false
         if (upgrades[videoId]?.let { SystemClock.elapsedRealtime() - it.at < URL_TTL_MS } == true) return@withContext true
         val maxKbps = AppSettings.effectiveAudioQuality.maxKbps
+        val ask = UpgradeAsk(Innertube.cookie.hashCode(), maxKbps, current.score())
+        if (!force && noUpgrade[videoId] == ask) return@withContext false
+        var answered = false
         val candidates = buildList {
-            runCatching { authenticatedWebRemixStream(videoId, ::rankForPlayback) }.getOrNull()?.let { add(it to "YouTube Music · your account") }
+            runCatching { authenticatedWebRemixStream(videoId, ::rankForPlayback) }.getOrNull()?.let { answered = true; add(it to "YouTube Music · your account") }
             if ("opus" !in current.mimeType.lowercase(Locale.ROOT)) innerTubeXStream(videoId, maxKbps)?.let { add(it to "YouTube Music") }
         }.filter { it.first.kbps <= maxKbps && it.first.url != current.url }
-        val selected = candidates.maxByOrNull { it.first.score() } ?: return@withContext false
+        val selected = candidates.maxByOrNull { it.first.score() }
+        val gain = if (selected == null) 0.0 else selected.first.score() - current.score()
+        if (selected == null || !force && gain < UPGRADE_MIN_GAIN || gain <= 0) {
+            // Only what the account answered: a request that failed is asked again next time.
+            if (answered) noUpgrade[videoId] = ask
+            return@withContext false
+        }
         val best = selected.first
-        val gain = best.score() - current.score()
-        if (!force && gain < UPGRADE_MIN_GAIN || gain <= 0) return@withContext false
         TrackLog.d(TAG, "upgrade for $videoId: ${current.kbps} kbps ${current.mimeType} -> ${best.kbps} kbps ${best.mimeType}")
         upgrades[videoId] = Resolved(best.url, SystemClock.elapsedRealtime())
         upgradeInfo[videoId] = selected
@@ -1140,6 +1160,7 @@ object StreamResolver {
 
             repeat(DOWNLOAD_ATTEMPTS) { attempt ->
                 if (attempt > 0) delay(DOWNLOAD_RETRY_MS)
+                com.opentune.playback.SongFirst.await()
                 // Fresh each time. Responses are only cached once a client has
                 // answered, and re-deriving a URL from a cached response produces
                 // the same URL that just failed to probe — so carrying the map
@@ -1170,6 +1191,8 @@ object StreamResolver {
 
             val format = if (requireM4a) "MP4" else "Opus"
             TrackLog.w(TAG, "no client or InnerTubeX minted a usable $format URL for $videoId; extracting")
+            // One extraction runs at a time: the song being waited for goes first.
+            com.opentune.playback.SongFirst.await()
             runCatching {
                 newPipeStream(videoId) { candidates ->
                     // Capped the same way as the player-response selection, off

@@ -1441,10 +1441,10 @@ fun CollectionScreen(
     val context = androidx.compose.ui.platform.LocalContext.current
     // Played from often and not yet saved: the download, in this page's menu, pointed out once.
     val collectionPlays by com.opentune.data.history.ListenedCollections.plays.collectAsState()
-    val downloadEntries by com.opentune.data.download.Downloads.entries.collectAsState()
     val playedOften = collectionPlays.firstOrNull { it.browseId == browseId }?.playedAt.orEmpty().size >= com.opentune.data.tips.TipRules.DOWNLOAD_AFTER_PLAYS
     val savedAll = loaded?.songs?.let { songs ->
-        val pick = com.opentune.data.download.downloadSelection(songs, downloadEntries)
+        val pick by remember(songs) { com.opentune.data.download.Downloads.selections(songs) }
+            .collectAsState(remember(songs) { com.opentune.data.download.Downloads.currentSelection(songs) })
         pick.wanted.isEmpty() || pick.complete.size == pick.wanted.size
     } ?: true
     val downloadTip = com.opentune.ui.components.rememberTipTarget(

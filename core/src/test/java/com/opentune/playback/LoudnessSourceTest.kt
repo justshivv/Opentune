@@ -41,21 +41,25 @@ class LoudnessSourceTest {
     @Test fun externalStreamUsesTheMeasurementOfTheSameRendition() {
         val playing = PlayingRendition.External("key-1", "Lossless", "flac")
         assertEquals(LoudnessPick(-2.5, LoudnessOrigin.DOWNLOAD), pickLoudness(playing, 7.0, flacFile))
-        assertNull(pickLoudness(playing.copy(key = "key-2"), 7.0, flacFile))
+        assertEquals(LoudnessPick(7.0, LoudnessOrigin.YOUTUBE), pickLoudness(playing.copy(key = "key-2"), 7.0, flacFile))
+        assertNull(pickLoudness(playing.copy(key = "key-2"), null, flacFile))
     }
 
     @Test fun externalStreamMatchesAnOlderDownloadByProviderAndCodec() {
         val older = flacFile.copy(renditionKey = null)
         assertEquals(LoudnessPick(-2.5, LoudnessOrigin.DOWNLOAD), pickLoudness(PlayingRendition.External("k", "Lossless", "FLAC"), 7.0, older))
-        assertNull(pickLoudness(PlayingRendition.External("k", "Other add-on", "flac"), 7.0, older))
-        assertNull(pickLoudness(PlayingRendition.External("k", "Lossless", "alac"), 7.0, older))
-        assertNull(pickLoudness(PlayingRendition.External("k", null, null), 7.0, older))
+        assertNull(pickLoudness(PlayingRendition.External("k", "Other add-on", "flac"), null, older))
+        assertNull(pickLoudness(PlayingRendition.External("k", "Lossless", "alac"), null, older))
+        assertNull(pickLoudness(PlayingRendition.External("k", null, null), null, older))
     }
 
-    @Test fun externalStreamNeverUsesYouTubesFigure() {
+    /** With none, a loud song's cut came off when a better stream took over, and it got louder mid-song. */
+    @Test fun anUnmeasuredExternalStreamKeepsTheLevelTheSongHadOnYouTube() {
         val playing = PlayingRendition.External("key-1", "JioSaavn", null)
-        assertNull(pickLoudness(playing, 7.0, youtubeFile))
-        assertNull(pickLoudness(playing, 7.0, null))
+        val onYouTube = pickLoudness(PlayingRendition.YouTube, 7.0, null)
+        assertEquals(onYouTube, pickLoudness(playing, 7.0, youtubeFile))
+        assertEquals(onYouTube, pickLoudness(playing, 7.0, null))
+        assertNull(pickLoudness(playing, null, null))
     }
 
     @Test fun otherSourcesGetNone() {

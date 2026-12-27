@@ -32,6 +32,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.guava.await
+import kotlin.math.roundToInt
 
 /**
  * The app's one connection to [PlaybackService], wrapping a [MediaController]
@@ -139,8 +140,13 @@ class PlayerConnection(private val context: Context) {
     private val _isPlaying = MutableStateFlow(false)
     val isPlaying = _isPlaying.asStateFlow()
 
+    private val audio = context.getSystemService(android.media.AudioManager::class.java)
+        ?.takeUnless { it.isVolumeFixed }
     private val _volume = MutableStateFlow(1f)
-    /** The app player's own volume, 0 to 1, apart from the device's. */
+    /**
+     * How loud this device plays, 0 to 1, for the person's other devices to show and change: its
+     * media volume, or the player's own where the device's is fixed (many TVs).
+     */
     val volume = _volume.asStateFlow()
 
     private val _isSounding = MutableStateFlow(false)
@@ -293,6 +299,7 @@ class PlayerConnection(private val context: Context) {
             is TextureView -> newController.setVideoTextureView(out)
             is Surface -> newController.setVideoSurface(out)
         }
+        hearVolumeKeys(true)
         refresh(newController)
         listener.onTracksChanged(newController.currentTracks)
         _connected.value = true
@@ -339,6 +346,7 @@ class PlayerConnection(private val context: Context) {
 
     fun disconnect() {
         SingleSongPlayback.detach(this)
+        hearVolumeKeys(false)
         scope.coroutineContext.cancelChildren()
         controller?.removeListener(listener)
         controller?.release()
@@ -364,7 +372,7 @@ class PlayerConnection(private val context: Context) {
         _shuffleEnabled.value = player.shuffleModeEnabled
         publishShuffle(player)
         _repeatMode.value = player.repeatMode
-        _volume.value = player.volume
+        readVolume(player)
         // The same song swapped onto another stream (a quality switch, a recovery) has no
         // length until the new one loads; it keeps the one it had, so the seek bar and
         // times don't empty to "--:--" while it plays on.
@@ -450,8 +458,18 @@ class PlayerConnection(private val context: Context) {
      */
     fun play(song: Song, source: String? = null, asVideo: Boolean = false) {
         val controller = controller ?: return
+        if (hidden(song)) return
         controller.startSingleSong(song, source, asVideo)
     }
+
+    /** Whether [song] isn't to be played, as explicit songs are hidden; says so. A guest plays what the room does. */
+    private fun hidden(song: Song): Boolean {
+        val hide = hidesExplicit() && song.isExplicit == true
+        if (hide) SmartShuffle.notice("Explicit songs are hidden")
+        return hide
+    }
+
+    private fun hidesExplicit() = com.opentune.data.ContentFilter.hideExplicit && com.opentune.data.together.Together.room.value?.following != true
 
     internal fun resetForSingleSong(source: String?) {
         _error.value = null
@@ -498,6 +516,13 @@ class PlayerConnection(private val context: Context) {
         PlaybackRequests.startAsVideo(null)
         val controller = controller ?: return
         if (songs.isEmpty()) return
+        // Left out before the queue goes up in parts, which counts on every song staying in it.
+        if (hidesExplicit() && songs.any { it.isExplicit == true }) {
+            val asked = songs[startIndex.coerceIn(songs.indices)]
+            val (left, at) = withoutExplicit(songs, startIndex)
+            if (left.isEmpty()) { hidden(asked); return }
+            return playAll(left, at, shuffle, source, if (asked.isExplicit == true) 0L else startPositionMs, fromList, smart, keepQueued)
+        }
         // A song picked in a list while shuffle is on plays first, and the rest of the list
         // comes shuffled after it, so shuffle stays on rather than going off with each tap.
         val keepShuffle = !shuffle && !smart && fromList && songs.size > 1 && _shuffleMode.value == ShuffleMode.ON
@@ -912,15 +937,16 @@ class PlayerConnection(private val context: Context) {
         controller.repeatMode = nextRepeatMode(controller.repeatMode)
     }
 
-    /** Queues [song] right after the current track. */
-    fun playNext(song: Song) = queueByHand(song, next = true)
+    /** Queues [song] right after the current track; false when it's one that's hidden. */
+    fun playNext(song: Song): Boolean = queueByHand(song, next = true)
 
     /** Queues [song] after the other songs queued by hand, ahead of the rest of the list and autoplay. */
-    fun addToQueue(song: Song) = queueByHand(song, next = false)
+    fun addToQueue(song: Song) { queueByHand(song, next = false) }
 
-    private fun queueByHand(song: Song, next: Boolean) {
-        val controller = controller ?: return
-        if (controller.mediaItemCount == 0) return play(song)
+    private fun queueByHand(song: Song, next: Boolean): Boolean {
+        val controller = controller ?: return true
+        if (hidden(song)) return false
+        if (controller.mediaItemCount == 0) { play(song); return true }
         // Mixing: the song coming in is the one playing, as the player shows it. Counted from the
         // one going out, Play next went in between the two, which called the mix off (the song
         // coming in faded back out) and a song played at once from a room or another device
@@ -928,6 +954,7 @@ class PlayerConnection(private val context: Context) {
         val current = shownIndex(controller)
         val at = QueueTimeline.userInsertIndex(tiers(controller), current, next)
         controller.addMediaItem(at, song.copy(queueTier = QueueTier.USER).toMediaItem())
+        return true
     }
 
     fun togglePlayPause() {
@@ -953,8 +980,45 @@ class PlayerConnection(private val context: Context) {
 
     fun setVolume(volume: Float) {
         val controller = controller ?: return
-        controller.volume = volume.coerceIn(0f, 1f)
-        _volume.value = controller.volume
+        val level = volume.coerceIn(0f, 1f)
+        // The device's own volume, not the player's: that one belongs to the fades, which put it
+        // back to full at the next song, so music turned down from another device got loud again.
+        val device = audio
+        if (device == null) controller.volume = level
+        else try {
+            device.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, (level * maxVolume(device)).roundToInt(), 0)
+        } catch (e: SecurityException) {
+            // Refused while Do Not Disturb is on, on some phones.
+            com.opentune.data.DebugLog.w("PlayerConnection", "Couldn't set the volume", e)
+        }
+        readVolume(controller)
+    }
+
+    private fun maxVolume(audio: android.media.AudioManager): Int =
+        audio.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+
+    private fun readVolume(player: Player) {
+        _volume.value = audio?.let { it.getStreamVolume(android.media.AudioManager.STREAM_MUSIC).toFloat() / maxVolume(it) }
+            ?: player.volume
+    }
+
+    /** The volume keys and the system's slider, for [volume]. */
+    private val volumeKeys = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: android.content.Intent) {
+            controller?.let(::readVolume)
+        }
+    }
+    private var hearsVolumeKeys = false
+
+    private fun hearVolumeKeys(on: Boolean) {
+        if (audio == null || on == hearsVolumeKeys) return
+        hearsVolumeKeys = on
+        runCatching {
+            if (on) androidx.core.content.ContextCompat.registerReceiver(
+                context, volumeKeys, android.content.IntentFilter("android.media.VOLUME_CHANGED_ACTION"),
+                androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED,
+            ) else context.unregisterReceiver(volumeKeys)
+        }
     }
 
     /** Stops playback and clears the queue entirely: nothing is left playing. */
@@ -1238,3 +1302,7 @@ internal fun Player.startSingleSong(song: Song, source: String?, asVideo: Boolea
     prepare()
     play()
 }
+
+/** [songs] less the explicit ones, and where in them the song at [start] is, or the first left after it. */
+internal fun withoutExplicit(songs: List<Song>, start: Int): Pair<List<Song>, Int> =
+    songs.filterNot { it.isExplicit == true } to songs.take(start.coerceIn(songs.indices)).count { it.isExplicit != true }

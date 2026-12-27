@@ -131,6 +131,9 @@ data class SaverSwitches(
     val movingCover: Boolean,
     val homeMovingCovers: Boolean,
     val blurLyrics: Boolean,
+    // Null in one saved before these were among them: left as they are then.
+    val seekbarWaveform: Boolean? = null,
+    val coverGlow: Boolean? = null,
 )
 
 /** [ui] with Battery saver's switches given back, if it turned them off. */
@@ -140,6 +143,7 @@ private fun InterfaceSettings.withSaverRestored(): InterfaceSettings {
         saverSnapshot = null,
         animatedCovers = s.animatedCovers, spotifyCanvas = s.spotifyCanvas,
         movingCover = s.movingCover, homeMovingCovers = s.homeMovingCovers, blurLyrics = s.blurLyrics,
+        seekbarWaveform = s.seekbarWaveform ?: seekbarWaveform, coverGlow = s.coverGlow ?: coverGlow,
     )
     // Battery saver was turned on before snapshots existed: the defaults are all there is to go back to.
     if (performanceProfile == PerformanceProfile.BATTERY_SAVER) {
@@ -159,8 +163,11 @@ fun performanceApplied(ui: InterfaceSettings, pb: PlaybackSettings, profile: Per
             saverSnapshot = ui.saverSnapshot ?: SaverSwitches(
                 animatedCovers = ui.animatedCovers, spotifyCanvas = ui.spotifyCanvas,
                 movingCover = ui.movingCover, homeMovingCovers = ui.homeMovingCovers, blurLyrics = ui.blurLyrics,
+                seekbarWaveform = ui.seekbarWaveform, coverGlow = ui.coverGlow,
             ),
             animatedCovers = false, spotifyCanvas = false, movingCover = false, homeMovingCovers = false, blurLyrics = false,
+            // The waves are drawn every frame, from the sound measured some 45 times a second.
+            seekbarWaveform = false, coverGlow = false,
         ) to pb.copy(automixPerformance = AutomixPerformance.EFFICIENT)
         PerformanceProfile.BALANCED -> ui.withSaverRestored().copy(
             performanceProfile = profile, highRefreshRate = false, stillBackdrops = false,
@@ -1973,6 +1980,9 @@ data class LiteSwitches(
     val openingAnimation: Boolean,
     val animatedCovers: Boolean,
     val spotifyCanvas: Boolean,
+    // Null in one saved before these were among them: left as they are then.
+    val seekbarWaveform: Boolean? = null,
+    val stillBackdrops: Boolean? = null,
 )
 
 fun liteModeApplied(ui: InterfaceSettings, on: Boolean): InterfaceSettings {
@@ -1983,7 +1993,9 @@ fun liteModeApplied(ui: InterfaceSettings, on: Boolean): InterfaceSettings {
             movingCover = ui.movingCover, homeMovingCovers = ui.homeMovingCovers, blurLyrics = ui.blurLyrics,
             wavySeekbar = ui.wavySeekbar, openingAnimation = ui.openingAnimation,
             animatedCovers = ui.animatedCovers, spotifyCanvas = ui.spotifyCanvas,
+            seekbarWaveform = ui.seekbarWaveform, stillBackdrops = ui.stillBackdrops,
         ),
+        seekbarWaveform = false, stillBackdrops = true,
         reduceBlur = true, frostedTopEdge = false, coverGlow = false,
         movingCover = false, homeMovingCovers = false, blurLyrics = false, wavySeekbar = false, openingAnimation = false,
         animatedCovers = false, spotifyCanvas = false,
@@ -1995,6 +2007,7 @@ fun liteModeApplied(ui: InterfaceSettings, on: Boolean): InterfaceSettings {
             movingCover = s.movingCover, homeMovingCovers = s.homeMovingCovers, blurLyrics = s.blurLyrics,
             wavySeekbar = s.wavySeekbar, openingAnimation = s.openingAnimation,
             animatedCovers = s.animatedCovers, spotifyCanvas = s.spotifyCanvas,
+            seekbarWaveform = s.seekbarWaveform ?: ui.seekbarWaveform, stillBackdrops = s.stillBackdrops ?: ui.stillBackdrops,
         ) else if (ui.liteMode) {
             // Lite was turned on before snapshots existed: the defaults are all there is to go back to.
             val d = InterfaceSettings()

@@ -142,7 +142,8 @@ object PlaylistMerge {
      *
      *  - songs there that aren't here are added at the end, in its order;
      *  - songs here that were on YouTube Music (they have a set-video-id) and
-     *    no longer are have been removed there, so they go here too;
+     *    no longer are have been removed there, so they go here too, once
+     *    [gone] agrees (see [MissingSongs]);
      *  - songs here it never had (not sent yet, or a file on this phone)
      *    stay;
      *  - the name, and who can see it, follow YouTube Music.
@@ -153,7 +154,7 @@ object PlaylistMerge {
      * believed. It is far more likely a page that didn't load properly than
      * every song removed, and believing it would empty the playlist here.
      */
-    fun pull(local: LocalPlaylist, remote: RemotePlaylist): LocalPlaylist {
+    fun pull(local: LocalPlaylist, remote: RemotePlaylist, gone: (String) -> Boolean = { true }): LocalPlaylist {
         val there = LinkedHashMap<String, String?>()
         val fresh = LinkedHashMap<String, Song>()
         remote.songs.forEach {
@@ -172,7 +173,7 @@ object PlaylistMerge {
                         com.opentune.data.model.fullerArtist(s.artist, it.artist)
                     } ?: s.artist,
                 )
-                s.setVideoId != null -> null
+                s.setVideoId != null -> if (gone(s.videoId)) null else s
                 else -> s
             }
         }
@@ -183,6 +184,32 @@ object PlaylistMerge {
             songs = kept + added,
             privacy = remote.privacy ?: local.privacy,
         )
+    }
+}
+
+/**
+ * Songs of a linked playlist that YouTube Music's answer came without. One answer isn't
+ * believed: right after a song is added, or when a page is cut short, YouTube Music can
+ * answer without songs that are there, and they were deleted here for it. A song goes
+ * once an answer at least [WAIT_MS] later is still without it.
+ */
+internal class MissingSongs(private val now: () -> Long = System::currentTimeMillis) {
+    private val since = HashMap<Pair<String, String>, Long>()
+
+    /** [songs] are there in the answer for [playlist]: whatever was missing of them isn't. */
+    fun seen(playlist: String, songs: Collection<String>) = songs.forEach { since.remove(playlist to it) }
+
+    /** Whether [song], not in the answer for [playlist], has been missing long enough to be gone. */
+    fun gone(playlist: String, song: String): Boolean {
+        val at = now()
+        val first = since.getOrPut(playlist to song) { at }
+        if (at - first < WAIT_MS) return false
+        since.remove(playlist to song)
+        return true
+    }
+
+    companion object {
+        const val WAIT_MS = 10 * 60_000L
     }
 }
 
