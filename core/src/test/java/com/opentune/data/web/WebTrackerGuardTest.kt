@@ -44,4 +44,17 @@ class WebTrackerGuardTest {
         assertNull(guard.intercept(request("https://www.gstatic.com/_/mss/boq-identity/_/js/k=boq.js")))
         assertNull(guard.intercept(request("https://music.youtube.com/")))
     }
+
+    @Test fun aPageThatFailedOrStalledIsBlockedAgainNextTime() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val view = android.webkit.WebView(context)
+        val tag = request("https://www.googletagmanager.com/gtag/js?id=G-ABC")
+        repeat(2) {
+            val guard = WebTrackerGuard(context, "lost-connection")
+            guard.started(view)
+            assertNotNull("blocked at each sign-in", guard.intercept(tag))
+            assertTrue(guard.failed(view, "load error -2"))
+            assertNull("not for the rest of this one", guard.intercept(tag))
+        }
+    }
 }

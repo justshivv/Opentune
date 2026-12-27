@@ -13,7 +13,8 @@ import java.io.ByteArrayInputStream
  * A client wires it in four places: [intercept] from `shouldInterceptRequest`, [started] and
  * [finished] from `onPageStarted` / `onPageFinished`, and [failed] from the main-frame error
  * callbacks. When one of the page's own failure signs shows up while trackers are blocked, the page
- * is loaded again once with blocking off, and later sign-ins to the same site stay unblocked for a while.
+ * is loaded again once with blocking off. After a page that loaded and stayed blank, later sign-ins to
+ * the same site stay unblocked for a while; an error or a slow page can be the connection's or the server's doing.
  *
  * Everything but [intercept] runs on the main thread.
  */
@@ -59,7 +60,7 @@ class WebTrackerGuard(context: Context, site: String) {
         if (!guard.blocking || guard.blockedCount == 0) return
         schedule(view, BLANK_AFTER_MS) {
             view.evaluateJavascript("(document.body && document.body.innerText || '').trim().length") { n ->
-                if (n?.trim()?.removeSurrounding("\"") == "0") recover(view, "page blank")
+                if (n?.trim()?.removeSurrounding("\"") == "0") recover(view, "page blank", remember = true)
             }
         }
     }
@@ -67,8 +68,8 @@ class WebTrackerGuard(context: Context, site: String) {
     /** The page itself (main frame) failed to load. True when it is being loaded again without blocking. */
     fun failed(view: WebView, why: String): Boolean = recover(view, why)
 
-    private fun recover(view: WebView, why: String): Boolean {
-        if (!guard.broke(why)) return false
+    private fun recover(view: WebView, why: String, remember: Boolean = false): Boolean {
+        if (!guard.broke(why, remember)) return false
         cancel(view)
         view.post {
             view.stopLoading()
