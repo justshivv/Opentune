@@ -1204,7 +1204,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
 
     /** Asked for by Android before an expedited job starts on versions before 12. */
     override suspend fun getForegroundInfo(): ForegroundInfo =
-        foregroundInfo(notificationTitle(), 0f)
+        foregroundInfo(notificationTitle())
 
     override suspend fun doWork(): Result {
         val id = requestId() ?: return Result.failure()
@@ -1221,7 +1221,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             if (!upgrading) Downloads.updateWorker(id, entry.workId) { it.copy(networkWaits = it.networkWaits + 1) }
             return Result.retry()
         }
-        runCatching { setForeground(foregroundInfo(notificationTitle(), 0f)) }
+        runCatching { setForeground(foregroundInfo(notificationTitle())) }
         // A re-download works on its own copy of the entry, which replaces the listed one once its file is in.
         var shadow: DownloadEntry? = if (!upgrading) null else entry.copy(
             state = DownloadState.QUEUED, progress = 0f, path = null, artPath = null, bytes = 0, error = null,
@@ -1277,7 +1277,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                         if (now - last >= 500L || progress >= 1f) {
                             last = now
                             publish { it.copy(progress = progress) }
-                            runCatching { setForegroundAsync(foregroundInfo(entry.song.title, progress)) }
+                            runCatching { setForegroundAsync(foregroundInfo(entry.song.title)) }
                         }
                     }
                     return Result.success()
@@ -1464,7 +1464,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 reportedProgress = p
                 reportedAt = now
                 onProgress(p)
-                runCatching { setForegroundAsync(foregroundInfo(title, p)) }
+                runCatching { setForegroundAsync(foregroundInfo(title)) }
             }
         }
         permitted()
@@ -1484,18 +1484,25 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         return file
     }
 
-    private fun foregroundInfo(title: String, progress: Float): ForegroundInfo {
+    private fun foregroundInfo(song: String): ForegroundInfo {
         val nm = applicationContext.getSystemService(NotificationManager::class.java)
         if (nm.getNotificationChannel(CHANNEL) == null) {
             nm.createNotificationChannel(NotificationChannel(CHANNEL, com.opentune.i18n.Tr.t("Downloads"), NotificationManager.IMPORTANCE_LOW))
         }
+        val shown = DownloadNotice.of(Downloads.entries.value, song)
+        val open = android.app.PendingIntent.getActivity(applicationContext, NOTIFICATION_ID,
+            com.opentune.data.AppHooks.openApp(applicationContext).setAction(com.opentune.data.AppHooks.ACTION_OPEN_DOWNLOADS),
+            android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT)
         val notification = NotificationCompat.Builder(applicationContext, CHANNEL)
             .setSmallIcon(AppIcons.Download)
-            .setContentTitle(com.opentune.i18n.Tr.t("Downloading"))
-            .setContentText(title)
+            .setContentTitle(shown.title)
+            .setContentText(shown.text)
+            .setContentIntent(open)
+            // Android otherwise holds it back for ten seconds, by when a song is done.
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
-            .setProgress(100, (progress * 100).toInt(), progress <= 0f)
+            .setProgress(100, shown.percent ?: 0, shown.percent == null)
             .build()
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             ForegroundInfo(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
