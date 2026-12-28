@@ -441,7 +441,8 @@ fun LibraryScreen(contentPadding: PaddingValues, actions: SongActions, nav: Libr
     // own listens and the ones synced in from the account together, each
     // track once, latest first.
     val hideExplicit = AppSettings.library.collectAsState().value.hideExplicit
-    val recentSongs = remember(records, hideExplicit) { History.recents(com.opentune.data.ContentFilter.records(records, hideExplicit), 12) }
+    // Over the whole history, so off the main thread, as the play counts are.
+    val recentSongs = com.opentune.ui.home.rememberHomeDerived("library:recents", records, hideExplicit, initial = emptyList()) { History.recents(com.opentune.data.ContentFilter.records(records, hideExplicit), 12) }
     LaunchedEffect(tab) { if (tab == 1) YtmSync.check(); if (tab == 2) com.opentune.data.releases.ArtistSync.sync() }
     // In the list, which sources show all their playlists rather than the first few.
     val openGroups = remember { androidx.compose.runtime.mutableStateMapOf<String, Boolean>() }

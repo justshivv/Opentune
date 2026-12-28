@@ -1121,12 +1121,13 @@ class PlaybackService : MediaLibraryService() {
                 }
             }
         }
-        // Kept ready off the main thread for planning the queue (see planQueue).
+        // Kept ready off the main thread for planning the queue (see planQueue) and for a tap on Shuffle.
         scope.launch(Dispatchers.Default) {
             combine(History.records, LibraryStore.liked, AppSettings.playback.map { it.preloadUpcoming }.distinctUntilChanged()) { records, liked, wanted ->
                 Triple(records, liked, wanted)
             }.conflate().collect { (records, liked, wanted) ->
                 if (wanted) PreloadHistory.of(records, liked) { liked.mapTo(HashSet()) { it.videoId } }
+                com.opentune.data.reco.ListenerProfile.current(records, liked)
             }
         }
         scope.launch { skipDisliked(player) }

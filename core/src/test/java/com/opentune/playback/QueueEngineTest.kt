@@ -20,6 +20,14 @@ class QueueEngineTest {
 
     private fun noAdjacentArtists(list: List<Song>) = list.zipWithNext().none { (a, b) -> a.artist == b.artist }
 
+    @Test fun aShuffleUsesTheProfileKeptReadyWhileItIsFresh() {
+        val hour = 60 * 60_000L
+        val now = 500_000 * hour
+        val kept = ListenerProfile.current(listOf(PlayRecord("a", "a", "A", durationText = "3:00", playedAt = now - hour, listenedMs = 180_000)), now = now)
+        assertTrue(kept === ListenerProfile.gathered(now + hour))
+        assertNull(ListenerProfile.gathered(now + 3 * hour))
+    }
+
     @Test fun theLikeliestComeFirstButArtistsAreSpread() {
         val scored = listOf(
             song("a1", "A") to 0.9, song("a2", "A") to 0.85, song("a3", "A") to 0.8,

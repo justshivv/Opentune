@@ -941,7 +941,7 @@ class PlayerConnection(private val context: Context) {
     }
 
     /** The listener's long view, for the shuffles (see [QueueEngine.shuffle]). */
-    private fun listenerProfile() = com.opentune.data.reco.ListenerProfile.current(com.opentune.data.history.History.records.value, LibraryStore.liked.value)
+    private fun listenerProfile() = com.opentune.data.reco.ListenerProfile.gathered() ?: com.opentune.data.reco.ListenerProfile.current(com.opentune.data.history.History.records.value, LibraryStore.liked.value)
 
     /** Takes out added songs, not played yet, that the user has just hidden. */
     fun dropHiddenSmartShuffleSongs() {
