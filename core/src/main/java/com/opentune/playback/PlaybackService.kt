@@ -123,6 +123,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
@@ -1118,6 +1119,14 @@ class PlaybackService : MediaLibraryService() {
                     session.notifyChildrenChanged(CarLibrary.RECENT, count, null)
                     true
                 }
+            }
+        }
+        // Kept ready off the main thread for planning the queue (see planQueue).
+        scope.launch(Dispatchers.Default) {
+            combine(History.records, LibraryStore.liked, AppSettings.playback.map { it.preloadUpcoming }.distinctUntilChanged()) { records, liked, wanted ->
+                Triple(records, liked, wanted)
+            }.conflate().collect { (records, liked, wanted) ->
+                if (wanted) PreloadHistory.of(records, liked) { liked.mapTo(HashSet()) { it.videoId } }
             }
         }
         scope.launch { skipDisliked(player) }
@@ -3462,7 +3471,7 @@ class PlaybackService : MediaLibraryService() {
         val pb = AppSettings.playback.value
         if (!pb.preloadUpcoming) return emptyList()
         val reach = maxOf(PreloadSteps.reach(pb.preloadMore, pb.preloadMoreCount), PREFETCH_LOSSLESS_AHEAD)
-        return player.upcomingPlayOrder().drop(1).take(reach).map { player.getMediaItemAt(it) }
+        return player.upcomingPlayOrder(reach + 1).drop(1).map { player.getMediaItemAt(it) }
     }
 
     /** What's readied for the songs ahead now (see [planQueue]). */
@@ -3477,7 +3486,7 @@ class PlaybackService : MediaLibraryService() {
         val pb = AppSettings.playback.value
         val plan = if (!pb.preloadUpcoming) QueuePlan.NONE else {
             val liked = LibraryStore.liked.value
-            val history = PreloadHistory.of(History.records.value, liked) { liked.mapTo(HashSet()) { it.videoId } }
+            val history = PreloadHistory.gathered() ?: PreloadHistory.of(History.records.value, liked) { liked.mapTo(HashSet()) { it.videoId } }
             val chances = upcoming.mapIndexed { i, item ->
                 val song = item.toSong()
                 PlayChance.inQueue(i, item.queueTier, history.of(song.videoId, song.artist))
@@ -4273,7 +4282,7 @@ class PlaybackService : MediaLibraryService() {
         val player = mediaSession?.player ?: return
         val ids = (0 until player.mediaItemCount).map { player.getMediaItemAt(it).mediaId }
         if (ids.none(com.opentune.data.telegram.Telegram::isTelegram) && com.opentune.data.telegram.Telegram.inUse.all().isEmpty()) return
-        val next = if (AppSettings.playback.value.preloadUpcoming) player.upcomingPlayOrder().getOrNull(1)?.let { player.getMediaItemAt(it).mediaId } else null
+        val next = if (AppSettings.playback.value.preloadUpcoming) player.upcomingPlayOrder(2).getOrNull(1)?.let { player.getMediaItemAt(it).mediaId } else null
         com.opentune.data.telegram.Telegram.onQueue(ids, player.currentMediaItem?.mediaId, next)
     }
 
@@ -4288,7 +4297,7 @@ class PlaybackService : MediaLibraryService() {
         val previous = timeline.getPreviousWindowIndex(current, Player.REPEAT_MODE_OFF, player.shuffleModeEnabled)
         // The songs ahead whose chance earns it (see planQueue), or as many as before until that's worked out.
         val plan = queuePlan
-        val ahead = player.upcomingPlayOrder().drop(1)
+        val ahead = player.upcomingPlayOrder(maxOf(warmAheadCount(), (plan.warm.maxOrNull() ?: 0) + 1) + 1).drop(1)
         val indices = (if (plan.warm.isEmpty()) ahead.take(warmAheadCount()) else ahead.filterIndexed { i, _ -> i in plan.warm }) +
                 listOfNotNull(previous.takeIf { it != C.INDEX_UNSET })
         val now = SystemClock.elapsedRealtime()
@@ -4949,7 +4958,7 @@ class PlaybackService : MediaLibraryService() {
     private fun extendQueueIfNeeded() {
         val player = mediaSession?.player ?: return
         if (!radioWanted(player) || player.repeatMode != Player.REPEAT_MODE_OFF) return
-        val remaining = player.upcomingPlayOrder().size - 1
+        val remaining = player.upcomingPlayOrder(Autoplay.TRACKS_BEFORE_END + 2).size - 1
         if (!Autoplay.shouldExtend(remaining, player.mediaItemCount)) return
         val seedItem = player.getMediaItemAt(player.mediaItemCount - 1)
         val seed = seedItem.mediaId

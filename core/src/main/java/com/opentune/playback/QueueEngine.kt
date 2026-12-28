@@ -194,24 +194,30 @@ object QueueEngine {
 
     /** [ordered] with a song that would follow its own artist moved to the next place where it doesn't. */
     internal fun <T> spaced(ordered: List<T>, key: (T) -> String): List<T> {
-        val out = ArrayList<T>(ordered.size)
-        val waiting = ArrayList<T>()
+        // Each key worked out once: asked again at every comparison, a long list mostly by one
+        // artist took seconds.
+        val out = ArrayList<Pair<T, String>>(ordered.size)
+        val waiting = ArrayList<Pair<T, String>>()
         for (item in ordered) {
             val k = key(item)
-            if (out.isNotEmpty() && key(out.last()) == k) waiting += item
+            if (out.isNotEmpty() && out.last().second == k) waiting += item to k
             else {
-                out += item
-                val next = waiting.indexOfFirst { key(it) != k }
+                out += item to k
+                val next = waiting.indexOfFirst { it.second != k }
                 if (next >= 0) out += waiting.removeAt(next)
             }
         }
-        // What's left goes where it breaks the fewest runs.
-        for (item in waiting) {
-            val k = key(item)
-            val at = (0..out.size).firstOrNull { i -> (i == 0 || key(out[i - 1]) != k) && (i == out.size || key(out[i]) != k) } ?: out.size
-            out.add(at, item)
+        // What's left goes where it breaks the fewest runs. A key with no such place has none
+        // until another key's song goes in.
+        val noPlace = HashSet<String>()
+        for (entry in waiting) {
+            val k = entry.second
+            val at = if (k in noPlace) null else (0..out.size).firstOrNull { i -> (i == 0 || out[i - 1].second != k) && (i == out.size || out[i].second != k) }
+            noPlace.retainAll(setOf(k))
+            if (at == null) noPlace += k
+            out.add(at ?: out.size, entry)
         }
-        return out
+        return out.map { it.first }
     }
 
     /** [score] less what [song] loses for being unlike [style]. */

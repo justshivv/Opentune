@@ -357,8 +357,10 @@ class PlayerConnection(private val context: Context) {
         _connected.value = false
     }
 
+    private val queueView = QueueView()
+
     private fun refresh(player: Player) {
-        _queue.value = (0 until player.mediaItemCount).map { player.getMediaItemAt(it).toSong() }
+        _queue.value = queueView.songs(player)
         // A mix under way shows the song coming in, from the moment it starts, at its place in the
         // queue as it is now: the place it had when the mix began may hold another song since.
         val mixingAt = mixingIndex(player)
@@ -369,7 +371,7 @@ class PlayerConnection(private val context: Context) {
         // made after the app was reopened learns it again. An entry carrying none
         // (queued by hand, an autoplay continuation) leaves it as it was.
         (mixing?.item ?: player.currentMediaItem)?.queueSource?.let { _source.value = it }
-        _upNext.value = player.upcomingPlayOrder().drop(1).let { up -> if (mixingAt != null) up.dropWhile { it != mixingAt }.drop(1) else up }
+        _upNext.value = queueView.upNext(player).let { up -> if (mixingAt != null) up.dropWhile { it != mixingAt }.drop(1) else up }
         _hasNext.value = player.hasNextMediaItem()
         _hasPrevious.value = player.hasPreviousMediaItem()
         _shuffleEnabled.value = player.shuffleModeEnabled
@@ -588,7 +590,8 @@ class PlayerConnection(private val context: Context) {
      * Hands [ordered] to the player in chunks: the head — with the start
      * song in it — goes up at once, so playback begins without waiting for
      * a long list to cross to the playback service, and the rest follows
-     * behind it. However long the list, the first song starts the same.
+     * behind it, then in front of it (see [QueueLanding]). However long the
+     * list, and wherever in it, the first song starts the same.
      */
     private fun setQueue(controller: MediaController, ordered: List<Song>, startIndex: Int, startPositionMs: Long, places: Map<String, Int> = emptyMap()): Job? {
         fun item(song: Song) = song.toMediaItem().let { m -> places[song.videoId]?.let(m::atListPosition) ?: m }
@@ -596,23 +599,22 @@ class PlayerConnection(private val context: Context) {
         // A new queue: a shuffle turned on for the last one has nothing to put back.
         beforeShuffle = null
         beforeSmart = null
-        val headSize = maxOf(QUEUE_CHUNK, startIndex + 1)
-        val head = ordered.take(headSize)
-        controller.setMediaItems(head.map(::item), startIndex.coerceIn(head.indices), startPositionMs)
-        if (ordered.size <= head.size) return null
+        val start = startIndex.coerceIn(ordered.indices)
+        val landing = QueueLanding.of(ordered.size, start, QUEUE_CHUNK)
+        controller.setMediaItems(ordered.slice(landing.head).map(::item), start - landing.head.first, startPositionMs)
+        if (landing.rest.isEmpty()) return null
         return scope.launch {
-            var at = head.size
-            while (at < ordered.size) {
+            var landed = landing.head.count()
+            for ((part, at) in landing.rest) {
                 if (stamp != queueStamp) return@launch
                 // The queue was cleared or replaced meanwhile (a dismiss, a
                 // radio): stop landing instead of refilling it.
-                if (controller.mediaItemCount < at) return@launch
-                val chunk = ordered.subList(at, minOf(at + QUEUE_CHUNK, ordered.size))
+                if (controller.mediaItemCount < landed) return@launch
                 // Built off the main thread: a downloaded song's item looks at its file.
-                val items = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { chunk.map(::item) }
-                if (stamp != queueStamp || controller.mediaItemCount < at) return@launch
+                val items = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { ordered.slice(part).map(::item) }
+                if (stamp != queueStamp || controller.mediaItemCount < landed) return@launch
                 controller.addMediaItems(at, items)
-                at += chunk.size
+                landed += items.size
                 kotlinx.coroutines.delay(QUEUE_CHUNK_MS)
             }
         }
