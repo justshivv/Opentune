@@ -190,6 +190,45 @@ class SpokenDownloadTest {
         } finally { dir.deleteRecursively() }
     }
 
+    /** A host that cuts the file off once, then answers for the rest of it with [rest]. */
+    private fun cutOffOnce(header: ByteArray, asked: MutableList<String?>, rest: (Int) -> Pair<Int, String?>) = OkHttpClient.Builder().addInterceptor { chain ->
+        val range = chain.request().header("Range")
+        asked += range
+        val from = range?.removePrefix("bytes=")?.removeSuffix("-")?.toInt() ?: 0
+        val (code, said) = if (range == null) 200 to null else rest(from)
+        val sent = if (asked.size == 1) header.copyOf(20) else header.copyOfRange(from, header.size)
+        okhttp3.Response.Builder().request(chain.request()).protocol(okhttp3.Protocol.HTTP_1_1).message("OK").code(code).header("ETag", "\"v1\"")
+            .apply { said?.let { header("Content-Range", it) } }
+            .body(object : okhttp3.ResponseBody() {
+                override fun contentType() = null
+                override fun contentLength() = (header.size - from).toLong()
+                override fun source() = okio.Buffer().write(sent)
+            }).build()
+    }.build()
+
+    @Test fun aFileCutOffGoesOnFromWhereItWas() = runBlocking {
+        val header = "524946462400000057415645666d74201000000001000100401f0000803e0000020010006461746100000000"
+            .chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+        val dir = File(context.cacheDir, "spoken-rest").apply { mkdirs() }
+        try {
+            val asked = mutableListOf<String?>()
+            val told = mutableListOf<Float>()
+            val client = cutOffOnce(header, asked) { from -> 206 to "bytes $from-${header.size - 1}/${header.size}" }
+            assertArrayEquals(header, SpokenDownload.fetch("book:rest/1.mp3", dir, client, waitMs = 0) { told += it }.readBytes())
+            assertEquals(listOf(null, "bytes=20-"), asked)
+            assertEquals("never back to the start", told.sorted(), told)
+            dir.listFiles().orEmpty().forEach { it.delete() }
+
+            // The rest of another version, or a host that won't send it: never joined on, and nothing left behind.
+            for (answer in listOf(206 to "bytes 20-99/100", 200 to null, 416 to null)) {
+                asked.clear()
+                assertTrue(runCatching { SpokenDownload.fetch("book:rest/1.mp3", dir, cutOffOnce(header, asked) { answer }, waitMs = 0) {} }.exceptionOrNull() is IOException)
+                assertEquals(2, asked.size)
+                assertTrue(dir.listFiles().orEmpty().isEmpty())
+            }
+        } finally { dir.deleteRecursively() }
+    }
+
     @Test fun waitingForWifiStopsIt() = runBlocking {
         var asked = 0
         val client = OkHttpClient.Builder().addInterceptor { chain ->

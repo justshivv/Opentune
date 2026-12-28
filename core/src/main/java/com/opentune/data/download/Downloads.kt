@@ -1350,10 +1350,14 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                     }
                 }
                 // Last, YouTube's stream. Exported copies have to be AAC in MP4: the Music folder refuses WebM.
-                val stream = StreamResolver.resolveForDownload(id, maxKbps, requireM4a = exporting)
-                File(dir, "$id.${stream.downloadExtension}").also { target ->
-                    fetch(stream.url, File(dir, "$id.part"), target, entry.song.title) { p ->
-                        publish { it.copy(progress = p) }
+                val kept = RangedFetch.Kept()
+                goingOn(here = kept::bytes) {
+                    // Asked for each time: an address that stopped working is what often ends one.
+                    val stream = StreamResolver.resolveForDownload(id, maxKbps, requireM4a = exporting)
+                    File(dir, "$id.${stream.downloadExtension}").also { target ->
+                        fetch(stream.url, File(dir, "$id.part"), target, entry.song.title, kept = kept) { p ->
+                            publish { it.copy(progress = p) }
+                        }
                     }
                 }
             }
@@ -1442,7 +1446,8 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
     }
 
     /** The audio, in ranges (see [RangedFetch]), then moved into place. */
-    private suspend fun fetch(url: String, part: File, target: File, title: String, addon: com.opentune.data.addons.AddonStream? = null, onProgress: (Float) -> Unit) {
+    private suspend fun fetch(url: String, part: File, target: File, title: String, addon: com.opentune.data.addons.AddonStream? = null,
+                              kept: RangedFetch.Kept = RangedFetch.Kept(), onProgress: (Float) -> Unit) {
         fun permitted() {
             checkSmartPolicy()
             if (addon != null) {
@@ -1455,7 +1460,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         var reportedProgress = -1f
         RangedFetch.fetch(if (addon == null) Http.client else com.opentune.data.addons.AddonHttp.mediaClient, url,
             if (addon == null) StreamResolver.mediaHeadersFor(url) else emptyMap(), part,
-            maxBytes = if (addon == null) Long.MAX_VALUE else 512L * 1024 * 1024) { p ->
+            maxBytes = if (addon == null) Long.MAX_VALUE else 512L * 1024 * 1024, kept = kept) { p ->
             permitted()
             // Keep the shared entries map and notification calm: a progress tick copies the
             // whole map and redraws screens watching it, so a couple a second is plenty.
@@ -1468,7 +1473,13 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             }
         }
         permitted()
-        DownloadAudio.validate(part, addon)
+        try {
+            DownloadAudio.validate(part, addon)
+        } catch (e: Exception) {
+            // Going on with it would only bring the same bad file again.
+            kept.ranges.clear()
+            throw e
+        }
         if (!part.renameTo(target)) throw IOException("Couldn't save the file")
     }
 
@@ -1525,6 +1536,35 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
 }
 
 /**
+ * Runs [fetch] again after a failure for as long as that brings more of the file ([here], in
+ * bytes), so an hour of audio isn't started over for a moment without a connection. Given up
+ * after [STUCK_TRIES] in a row that brought nothing, or at once with nothing here yet.
+ */
+internal suspend fun <T> goingOn(here: () -> Long, waitMs: Long = 2_000L, fetch: suspend () -> T): T {
+    var most = 0L
+    var stuck = 0
+    while (true) {
+        try {
+            return fetch()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: SmartDownloadDeferred) {
+            throw e
+        } catch (e: Exception) {
+            val now = here()
+            if (now == 0L) throw e
+            stuck = if (now > most) 0 else stuck + 1
+            most = maxOf(most, now)
+            if (stuck >= STUCK_TRIES) throw e
+            delay(waitMs * (1 + 2 * stuck))
+        }
+    }
+}
+
+/** With the waits between them, some half a minute without a connection. */
+private const val STUCK_TRIES = 4
+
+/**
  * A file fetched in [CHUNK]-sized ranges, a few at a time. One open-ended
  * request is slowed by googlevideo to about the speed the song plays at;
  * ranges the size the player asks for come at the connection's full speed.
@@ -1537,6 +1577,19 @@ internal object RangedFetch {
     private const val PARALLEL = 3
     private const val ATTEMPTS = 3
 
+    /** The ranges already in the part file, for the same file asked for again (see [goingOn]). */
+    class Kept {
+        internal var of: String? = null
+        internal val ranges = java.util.concurrent.ConcurrentHashMap<Long, Long>()
+        fun bytes() = ranges.values.sum()
+    }
+
+    /** What tells YouTube's files apart, whichever address they come from: the format, its size and when it was made. */
+    private fun fileOf(url: String): String? {
+        val u = url.toHttpUrlOrNull() ?: return null
+        return listOf("itag", "clen", "lmt").map { u.queryParameter(it) ?: return null }.joinToString(" ")
+    }
+
     suspend fun fetch(
         client: OkHttpClient,
         url: String,
@@ -1544,20 +1597,26 @@ internal object RangedFetch {
         part: File,
         parallel: Int = PARALLEL,
         maxBytes: Long = Long.MAX_VALUE,
+        kept: Kept = Kept(),
         onProgress: (Float) -> Unit,
     ) = withContext(Dispatchers.IO) {
-        // Ranges land out of order, so a partial file isn't a prefix to resume from.
-        part.delete()
+        // Ranges land out of order, so a partial file isn't a prefix to resume from: [kept] says which are in.
+        val file = fileOf(url)
+        if (file == null || file != kept.of || !part.exists()) {
+            part.delete()
+            kept.ranges.clear()
+            kept.of = file
+        }
         val total = url.toHttpUrlOrNull()?.queryParameter("clen")?.toLongOrNull()?.takeIf { it > 0 }
             ?: sizeFrom(client, url, headers)
             // A server that doesn't serve ranges (many add-ons' file hosts) sends the file whole.
             ?: return@withContext fetchWhole(client, url, headers, part, maxBytes, onProgress)
         require(total in 1..maxBytes) { "Audio file exceeds the download size limit." }
-        val done = AtomicLong(0)
-        val reported = AtomicLong(0)
+        val done = AtomicLong(kept.bytes())
+        val reported = AtomicLong(done.get())
         RandomAccessFile(part, "rw").use { file ->
             file.setLength(total)
-            val starts = (0 until total step CHUNK).toList()
+            val starts = (0 until total step CHUNK).filterNot(kept.ranges::containsKey)
             val next = AtomicInteger(0)
             coroutineScope {
                 repeat(minOf(parallel, starts.size)) {
@@ -1570,6 +1629,7 @@ internal object RangedFetch {
                                 val last = reported.get()
                                 if (now - last > 256 * 1024 && reported.compareAndSet(last, now)) onProgress(now.toFloat() / total)
                             }
+                            kept.ranges[start] = end - start + 1
                         }
                     }
                 }
