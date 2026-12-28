@@ -1678,7 +1678,10 @@ internal object RangedFetch {
                         header("Range", "bytes=$start-$end")
                     }.build()
                     client.newCall(request).execute().use { response ->
-                        if (response.code != 206) throw IOException("Server answered ${response.code}")
+                        if (response.code != 206) {
+                            StreamResolver.onDownloadRefused(url, response.code)
+                            throw IOException("Server answered ${response.code}")
+                        }
                         if (response.header("Content-Range") != "bytes $start-$end/$total") {
                             throw IOException("Server returned a different audio range")
                         }
