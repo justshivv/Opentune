@@ -379,13 +379,15 @@ class PlaybackService : MediaLibraryService() {
      * Resolves the playing song's picture ahead of time, quietly, so switching
      * to video finds its address ready instead of asking then, and caches its
      * opening so the switch starts from the phone instead of the network.
-     * Skipped on metered or saving links, and only [VIDEO_WARM_BYTES] of the
+     * Waits until the app is on screen, where the switch is: a song played with it hidden costs
+     * no lookup. Skipped on metered or saving links, and only [VIDEO_WARM_BYTES] of the
      * picture are cached rather than the whole file. Nothing about playback
      * changes.
      */
-    private fun warmVideoPicture(id: String) {
-        if (!AppSettings.playback.value.videoModeEnabled || !isYouTubeId(id) || !unmeteredAndFree()) return
-        scope.launch(Dispatchers.IO) {
+    private fun warmVideoPicture(id: String): Job? {
+        if (!AppSettings.playback.value.videoModeEnabled || !isYouTubeId(id) || !unmeteredAndFree()) return null
+        return scope.launch(Dispatchers.IO) {
+            AppOnScreen.awaitShown()
             runCatching {
                 if (!unmeteredAndFree()) return@runCatching
                 val start = com.opentune.data.innertube.VideoQuality.START
@@ -400,6 +402,9 @@ class PlaybackService : MediaLibraryService() {
             }
         }
     }
+
+    /** The pictures being readied, or waiting for the app to be on screen: this song's and the next one's. */
+    private var videoWarmth: List<Job> = emptyList()
 
     private fun healVideoMode() {
         val id = videoModeSongId ?: return
@@ -2264,10 +2269,9 @@ class PlaybackService : MediaLibraryService() {
                 warmJob?.cancel()
                 scheduleUpgrade()
                 prefetchAhead()
-                mediaItem?.mediaId?.let { warmVideoPicture(it) }
-                (mediaSession?.player as? ExoPlayer)?.let { p ->
-                    p.upcomingPlayOrder().getOrNull(1)?.let { warmVideoPicture(p.getMediaItemAt(it).mediaId) }
-                }
+                videoWarmth.forEach { it.cancel() }
+                val next = (mediaSession?.player as? ExoPlayer)?.let { p -> p.upcomingPlayOrder().getOrNull(1)?.let { p.getMediaItemAt(it).mediaId } }
+                videoWarmth = listOfNotNull(mediaItem?.mediaId, next).distinct().mapNotNull(::warmVideoPicture)
             }
             // After this callback, not inside it: the queue changes under it otherwise.
             if (!swap) scope.launch(Dispatchers.Main) { dropPlayedHandQueued() }
@@ -2902,7 +2906,7 @@ class PlaybackService : MediaLibraryService() {
         if (normalizing && youtubeMaster && !pendingSelection && pick == null && id != null) {
             loudnessRetry = scope.launch {
                 delay(LOUDNESS_RETRY_MS)
-                withContext(Dispatchers.IO) { runCatching { StreamResolver.resolve(id) } }
+                withContext(Dispatchers.IO) { runCatching { StreamResolver.resolveAhead(id) } }
                 if (StreamResolver.loudnessDbFor(id) != null) whenStill()()
             }
         }
@@ -4337,11 +4341,11 @@ class PlaybackService : MediaLibraryService() {
             for (id in addresses) {
                 ensureActive()
                 runCatching {
-                    StreamResolver.resolve(id)
+                    StreamResolver.resolveAhead(id)
                     warmedAt[id] = SystemClock.elapsedRealtime()
                 }.onFailure { e ->
                     if (e is CancellationException) throw e
-                    Log.w(TAG, "Warm-up for $id failed: ${e.message}")
+                    if (e !is com.opentune.data.NotNowException) Log.w(TAG, "Warm-up for $id failed: ${e.message}")
                     warmedAt.remove(id)
                 }
             }

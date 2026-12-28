@@ -59,10 +59,13 @@ class LoudnessMeasuringTest {
     }
 
     @Test fun backgroundMeasuringNeedsLevellingOnAndTheChargerAndNoBatterySaver() {
-        assertTrue(Downloads.backgroundMeasuring(levelling = true, charging = true, saver = false))
-        assertFalse(Downloads.backgroundMeasuring(levelling = false, charging = true, saver = false))
-        assertFalse(Downloads.backgroundMeasuring(levelling = true, charging = false, saver = false))
-        assertFalse(Downloads.backgroundMeasuring(levelling = true, charging = true, saver = true))
+        assertTrue(Downloads.backgroundMeasuring(levelling = true, charging = true, saver = false, playing = false, warm = false))
+        assertFalse(Downloads.backgroundMeasuring(levelling = false, charging = true, saver = false, playing = false, warm = false))
+        assertFalse(Downloads.backgroundMeasuring(levelling = true, charging = false, saver = false, playing = false, warm = false))
+        assertFalse(Downloads.backgroundMeasuring(levelling = true, charging = true, saver = true, playing = false, warm = false))
+        // Decoding on top of playing and charging made the phone hot.
+        assertFalse(Downloads.backgroundMeasuring(levelling = true, charging = true, saver = false, playing = true, warm = false))
+        assertFalse(Downloads.backgroundMeasuring(levelling = true, charging = true, saver = false, playing = false, warm = true))
     }
 
     @Test fun aRecordedSourceFlagWinsOverTheGuess() {

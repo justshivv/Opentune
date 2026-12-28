@@ -591,17 +591,25 @@ object Downloads {
 
     private var power: android.os.PowerManager? = null
     private var battery: android.os.BatteryManager? = null
+    private var audio: android.media.AudioManager? = null
+    private var measuringIn: Context? = null
 
     /**
      * Whether files may be measured in the background: only with levelling on, and only while
-     * the phone charges outside battery saver. Each is a whole file decoded, and a playlist's
+     * the phone charges outside battery saver, cool and with nothing playing: decoding on top of
+     * charging and playing made it hot. Each is a whole file decoded, and a playlist's
      * downloads, or a library kept from before, are hundreds of them.
      */
     internal fun backgroundMeasuring(
         levelling: Boolean = AppSettings.playback.value.loudnessNormalization,
         charging: Boolean = battery?.isCharging == true,
         saver: Boolean = power?.isPowerSaveMode == true,
-    ): Boolean = levelling && charging && !saver
+        playing: Boolean = audio?.isMusicActive == true,
+        warm: Boolean = batteryWarm(),
+    ): Boolean = levelling && charging && !saver && !playing && !warm
+
+    private fun batteryWarm(): Boolean = (measuringIn?.registerReceiver(null, android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED))
+        ?.getIntExtra(android.os.BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0) >= WARM_TENTHS_C
 
     /**
      * Measures the downloads kept before measuring began, newest first and one at a time, when
@@ -611,6 +619,8 @@ object Downloads {
     private fun measureBacklog(context: Context): kotlinx.coroutines.Job {
         power = context.getSystemService(android.os.PowerManager::class.java)
         battery = context.getSystemService(android.os.BatteryManager::class.java)
+        audio = context.getSystemService(android.media.AudioManager::class.java)
+        measuringIn = context.applicationContext
         return scope.launch { measureOlder() }
     }
 
@@ -1185,6 +1195,8 @@ object Downloads {
     /** How long a file that wouldn't decode is left before it's tried again. */
     private const val UNMEASURABLE_RETRY_MS = 10 * 60_000L
     private const val BACKGROUND_GAP_MS = 2_000L
+    /** The battery's temperature, in tenths of a degree, from which files wait to be measured. */
+    private const val WARM_TENTHS_C = 360
 }
 
 /** Fetches one track's audio (and cover) into app storage, with progress. */
