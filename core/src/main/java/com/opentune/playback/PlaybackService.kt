@@ -1055,6 +1055,11 @@ class PlaybackService : MediaLibraryService() {
             combine(AppSettings.sound, AppSettings.playback, com.opentune.data.together.Together.room) { _, _, _ -> stretching() }
                 .distinctUntilChanged().drop(1).collect { rebuildOutput() }
         }
+        scope.launch {
+            // SponsorBlock turned on, or what it skips changed: for what's playing too, not only the next one.
+            AppSettings.playback.map { it.sponsorBlock to it.sponsorBlockCategories }
+                .distinctUntilChanged().drop(1).collect { watchSegments(mediaSession?.player?.currentMediaItem) }
+        }
         registerReceiver(volumeReceiver, IntentFilter("android.media.VOLUME_CHANGED_ACTION"), VOLUME_RECEIVER_FLAGS)
 
         val sessionActivity = PendingIntent.getActivity(
