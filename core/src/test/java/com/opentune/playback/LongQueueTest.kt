@@ -82,6 +82,14 @@ class LongQueueTest {
         }
     }
 
+    @Test fun `on a speaker nothing is added in front of the song playing`() {
+        for (start in listOf(0, 149, 150, 2500, 2999)) {
+            val landing = QueueLanding.of(3000, start, 150, frontWaits = false)
+            assertTrue(landing.head.first == 0 && start in landing.head && landing.rest.none { it.at == 0 })
+            assertEquals((0 until 3000).toList(), landing.head + landing.rest.flatMap { it.songs })
+        }
+    }
+
     /** [QueueEngine.spaced] as it was, asking for each key at every comparison. */
     private fun spacedBefore(ordered: List<Int>, key: (Int) -> String): List<Int> {
         val out = ArrayList<Int>(); val waiting = ArrayList<Int>()

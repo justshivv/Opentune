@@ -69,10 +69,14 @@ internal class QueueLanding(val head: IntRange, val rest: List<Part>) {
         /** Songs before the one started on that go up with it, for Previous. */
         const val BEFORE = 20
 
-        fun of(size: Int, start: Int, chunk: Int): QueueLanding {
+        /**
+         * [frontWaits]: whether songs can be added in front of the one playing later on. A speaker
+         * can't take them there, and plays them next instead, so for one the head has them all.
+         */
+        fun of(size: Int, start: Int, chunk: Int, frontWaits: Boolean = true): QueueLanding {
             // As ever for a song near the top: the list's first part, whole.
-            val from = if (start < chunk) 0 else start - BEFORE
-            val head = from until minOf(from + chunk, size)
+            val from = if (start < chunk || !frontWaits) 0 else start - BEFORE
+            val head = from until minOf(maxOf(from + chunk, start + 1), size)
             val after = (head.last + 1 until size step chunk).map { Part(it until minOf(it + chunk, size), it - from) }
             // What comes before goes in last, nearest part first, each to the front.
             val before = (from downTo 1 step chunk).map { Part(maxOf(it - chunk, 0) until it, 0) }

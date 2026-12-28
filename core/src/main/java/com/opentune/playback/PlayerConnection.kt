@@ -489,6 +489,9 @@ class PlayerConnection(private val context: Context) {
         queueStamp++
     }
 
+    /** Whether the music plays on a speaker of its own (Music Assistant, Cast) rather than from this phone. */
+    private fun onSpeaker(player: Player) = player.deviceInfo.playbackType == androidx.media3.common.DeviceInfo.PLAYBACK_TYPE_REMOTE
+
     private fun tiers(controller: MediaController) = (0 until controller.mediaItemCount).map { controller.getMediaItemAt(it).queueTier }
 
     /**
@@ -600,7 +603,7 @@ class PlayerConnection(private val context: Context) {
         beforeShuffle = null
         beforeSmart = null
         val start = startIndex.coerceIn(ordered.indices)
-        val landing = QueueLanding.of(ordered.size, start, QUEUE_CHUNK)
+        val landing = QueueLanding.of(ordered.size, start, QUEUE_CHUNK, frontWaits = !onSpeaker(controller))
         controller.setMediaItems(ordered.slice(landing.head).map(::item), start - landing.head.first, startPositionMs)
         if (landing.rest.isEmpty()) return null
         return scope.launch {
@@ -610,9 +613,11 @@ class PlayerConnection(private val context: Context) {
                 // The queue was cleared or replaced meanwhile (a dismiss, a
                 // radio): stop landing instead of refilling it.
                 if (controller.mediaItemCount < landed) return@launch
+                // Moved to a speaker meanwhile: what goes in front of the song playing would come next there.
+                if (at == 0 && onSpeaker(controller)) return@launch
                 // Built off the main thread: a downloaded song's item looks at its file.
                 val items = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { ordered.slice(part).map(::item) }
-                if (stamp != queueStamp || controller.mediaItemCount < landed) return@launch
+                if (stamp != queueStamp || controller.mediaItemCount < landed || at == 0 && onSpeaker(controller)) return@launch
                 controller.addMediaItems(at, items)
                 landed += items.size
                 kotlinx.coroutines.delay(QUEUE_CHUNK_MS)
