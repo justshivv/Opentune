@@ -598,12 +598,21 @@ internal enum class ListOrder(val label: String) {
  * rather than every one falling back to [ListOrder.RECENT].
  */
 @Composable
-internal fun rememberListOrder(key: String, initial: ListOrder): androidx.compose.runtime.MutableState<ListOrder> =
-    remember(key) {
-        mutableStateOf(
-            ListOrder.fromSaved(com.opentune.data.settings.AppSettings.listOrder(key)) ?: initial,
-        )
-    }
+internal fun rememberListOrder(key: String, initial: ListOrder, olderKey: String? = null): androidx.compose.runtime.MutableState<ListOrder> =
+    remember(key) { mutableStateOf(savedOrder(key, olderKey) ?: initial) }
+
+/** The order saved under [key], or, with none there, under [olderKey], which an earlier version saved it by. */
+internal fun savedOrder(key: String, olderKey: String? = null): ListOrder? =
+    ListOrder.fromSaved(com.opentune.data.settings.AppSettings.listOrder(key))
+        ?: olderKey?.let { ListOrder.fromSaved(com.opentune.data.settings.AppSettings.listOrder(it)) }
+
+/**
+ * What the order of a YouTube Music page is saved under. A playlist has one key however it is
+ * opened: from the account's list, by a link, or as the copy of it kept in Library, which each
+ * used to keep an order of their own, so one picked on one page wasn't there on the other.
+ */
+internal fun collectionOrderKey(browseId: String): String =
+    "collection:" + if (browseId.startsWith("PL")) "VL$browseId" else browseId
 
 /**
  * Whether the songs of [browseId] come in an order of their own that nobody adds to: an album
@@ -613,12 +622,9 @@ internal fun rememberListOrder(key: String, initial: ListOrder): androidx.compos
 internal fun hasFixedOrder(browseId: String): Boolean =
     browseId.startsWith("MPRE") || browseId.removePrefix("VL").startsWith("OLAK5uy_")
 
-/** The order the page of [browseId] opens in: the one [saved] for it, else its own, or newest first for a playlist. */
-internal fun openingOrder(browseId: String, saved: ListOrder?): ListOrder = when {
-    !hasFixedOrder(browseId) -> saved ?: ListOrder.RECENT
-    saved == ListOrder.RECENT -> ListOrder.DEFAULT
-    else -> saved ?: ListOrder.DEFAULT
-}
+/** The order the page of [browseId] opens in: the one [saved] for it, else its own, as YouTube Music has it. */
+internal fun openingOrder(browseId: String, saved: ListOrder?): ListOrder =
+    if (saved == ListOrder.RECENT && hasFixedOrder(browseId)) ListOrder.DEFAULT else saved ?: ListOrder.DEFAULT
 
 /**
  * [items] in this order where it is one that groups by artist, album or release; as they
@@ -1434,10 +1440,10 @@ fun CollectionScreen(
         if (searching) listState.scrollToItem(0)
     }
     // Albums and an artist's Top songs have no "Recently added": their order stays the default.
-    // Playlists open newest first, until the listener picks an order of their own, which each list keeps.
-    val orderKey = "collection:$browseId"
+    // Playlists open in YouTube Music's own order, until the listener picks another, which each list keeps.
+    val orderKey = collectionOrderKey(browseId)
     var order by remember(orderKey) {
-        mutableStateOf(openingOrder(browseId, ListOrder.fromSaved(com.opentune.data.settings.AppSettings.listOrder(orderKey))))
+        mutableStateOf(openingOrder(browseId, savedOrder(orderKey, "collection:$browseId")))
     }
     var sortOpen by remember { mutableStateOf(false) }
     var moreOpen by remember { mutableStateOf(false) }

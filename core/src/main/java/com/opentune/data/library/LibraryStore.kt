@@ -768,11 +768,11 @@ object LibraryStore {
      * way, since YouTube Music is behind until they land.
      */
     @Synchronized
-    internal fun applyRemote(id: String, remote: com.opentune.data.RemotePlaylist) {
+    internal fun applyRemote(id: String, remote: com.opentune.data.RemotePlaylist, followOrder: Boolean = true) {
         if (PlaylistSync.isWaiting(id)) return
         val p = playlist(id)?.takeIf { it.remoteId != null } ?: return
         missing.seen(id, remote.songs.map { it.videoId })
-        val merged = PlaylistMerge.pull(p, remote) { missing.gone(id, it) }
+        val merged = PlaylistMerge.pull(p, remote, followOrder) { missing.gone(id, it) }
         if (merged != p) editPlaylist(id) { merged }
     }
 

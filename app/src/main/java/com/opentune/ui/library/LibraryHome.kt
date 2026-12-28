@@ -2402,9 +2402,14 @@ fun LocalPlaylistScreen(id: String, contentPadding: PaddingValues, actions: Song
     val search = remember(id) { com.opentune.ui.browse.PlaylistSearch() }
     val query = search.query
     val searching = search.open
-    // Each list keeps the order it was left in; a local playlist opens newest first until then.
-    val orderKey = "playlist:$id"
-    var order by com.opentune.ui.browse.rememberListOrder(orderKey, com.opentune.ui.browse.ListOrder.RECENT)
+    // Each list keeps the order it was left in. Until then one linked to YouTube Music opens in
+    // the order it has there, and one of the phone's own newest first.
+    val orderKey = remoteId?.let { com.opentune.ui.browse.collectionOrderKey(it) } ?: "playlist:$id"
+    var order by com.opentune.ui.browse.rememberListOrder(
+        orderKey,
+        if (remoteId != null) com.opentune.ui.browse.ListOrder.DEFAULT else com.opentune.ui.browse.ListOrder.RECENT,
+        olderKey = "playlist:$id",
+    )
     var sortOpen by remember { mutableStateOf(false) }
     var moreOpen by remember { mutableStateOf(false) }
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
