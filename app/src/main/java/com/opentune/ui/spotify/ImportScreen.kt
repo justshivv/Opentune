@@ -287,7 +287,7 @@ fun ImportScreen(
                                 onClick = {
                                     playing = true
                                     scope.launch {
-                                        val song = runCatching { PlaylistImport.match(f.c.tracks.first()) }.getOrNull()
+                                        val song = runCatching { PlaylistImport.find(f.c.tracks.first()) }.getOrNull()
                                         playing = false
                                         if (song != null) actions.playAll(listOf(song), 0, false, "From Spotify")
                                         else com.opentune.data.Pills.error("Couldn't find this song on YouTube Music", context)
