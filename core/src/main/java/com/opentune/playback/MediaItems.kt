@@ -234,13 +234,15 @@ val MediaItem.queueSource: String?
 /**
  * Queue indices in the order they will play from here: the current item
  * first, then what follows it with shuffle applied and repeat ignored.
+ * Only the first [most] of them, for a look at the songs just ahead that
+ * shouldn't walk a queue of thousands.
  */
-fun Player.upcomingPlayOrder(): List<Int> {
+fun Player.upcomingPlayOrder(most: Int = Int.MAX_VALUE): List<Int> {
     val timeline = currentTimeline
     if (timeline.isEmpty) return emptyList()
     val out = mutableListOf(currentMediaItemIndex)
     var index = currentMediaItemIndex
-    while (true) {
+    while (out.size < most) {
         index = timeline.getNextWindowIndex(index, Player.REPEAT_MODE_OFF, shuffleModeEnabled)
         if (index == C.INDEX_UNSET || out.size > timeline.windowCount) break
         out += index
