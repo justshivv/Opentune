@@ -1645,6 +1645,16 @@ object AppSettings {
         return com.opentune.data.UnmeteredNetwork.available(cm)
     }
 
+    /**
+     * On mobile data, for the settings that say "on Wi-Fi only": Wi-Fi counts whatever Android makes
+     * of it, a hotspot or one marked metered too, as for downloads. No with no connection at all.
+     */
+    fun offWifi(): Boolean {
+        val cm = connectivity ?: return false
+        cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
+        return !com.opentune.data.UnmeteredNetwork.onWifi(cm)
+    }
+
     private fun askMetered(): Boolean {
         val cm = connectivity ?: return false
         cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
