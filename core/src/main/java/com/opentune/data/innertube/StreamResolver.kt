@@ -883,19 +883,24 @@ object StreamResolver {
             val found = try {
                 withTimeoutOrNull(INNERTUBEX_TIMEOUT_MS) { InnerTubeXResolver.extract(videoId, maxKbps, skip, requireM4a) }
             } catch (e: CancellationException) {
-                throw e
+                // InnerTubeX cancels its own requests when another song's lookup changes the
+                // visitor id. That's no cancelling of this one: asked again.
+                currentCoroutineContext().ensureActive()
+                return@repeat
             } catch (e: Throwable) {
                 // Errors as well as exceptions: it is third-party code, and a
                 // linkage error here must not take the track down with it.
                 TrackLog.w(TAG, "InnerTubeX failed for $videoId: ${e.javaClass.simpleName}: ${e.message}")
                 return null
             } ?: return null
-            if (probe(found.url) == Probe.OK) {
+            val verdict = probe(found.url)
+            if (verdict == Probe.OK) {
                 found.loudnessDb?.let { keepLoudness(videoId, it) }
                 TrackLog.d(TAG, "InnerTubeX served $videoId via ${found.clientName} at ${found.kbps} kbps")
                 return Stream(found.url, found.kbps, found.mimeType)
             }
-            InnerTubeXResolver.exclude(videoId, found.profileId)
+            // Unreachable says nothing about the client, as in [playerStream].
+            if (verdict == Probe.REFUSED) InnerTubeXResolver.exclude(videoId, found.profileId)
             skip += found.profileId
         }
         return null
@@ -1166,15 +1171,13 @@ object StreamResolver {
      *   bitrate: a setting changed mid-fetch, or a re-resolve after a refusal
      *   (see [Downloader.fetch][com.opentune.download.Downloader.fetch]),
      *   must not splice two different renditions into one file.
-     * @param walkFirst our own clients before InnerTubeX: for an address that stopped working.
      */
     suspend fun resolveForDownload(
         videoId: String,
         maxKbps: Int,
         requireM4a: Boolean = false,
-        walkFirst: Boolean = false,
     ): Stream {
-        val stream = downloadStream(videoId, maxKbps, requireM4a, walkFirst)
+        val stream = downloadStream(videoId, maxKbps, requireM4a)
         val allowed = if (requireM4a) setOf("m4a") else setOf("m4a", "webm")
         check(stream.downloadExtension in allowed) {
             com.opentune.i18n.Tr.f("Can't save {0} — try again", stream.mimeType)
@@ -1182,7 +1185,7 @@ object StreamResolver {
         return stream
     }
 
-    private suspend fun downloadStream(videoId: String, maxKbps: Int, requireM4a: Boolean, walkFirst: Boolean): Stream =
+    private suspend fun downloadStream(videoId: String, maxKbps: Int, requireM4a: Boolean): Stream =
         withContext(TrackLog.about(videoId)) {
             init
 
@@ -1195,16 +1198,16 @@ object StreamResolver {
 
             // The engine the songs play on goes first here too. While YouTube refuses [CLIENTS],
             // walking them first held up a download InnerTubeX had an address for, and swapped
-            // the visitor id InnerTubeX was being served with.
-            val wanted = if (requireM4a) "m4a" else "webm"
+            // the visitor id InnerTubeX was being served with. Not for a low ceiling or for MP4:
+            // InnerTubeX only has its best or its smallest to give, and picks Opus.
             leadingFirst(
-                leads = !walkFirst && engine == Engine.INNERTUBEX && !downloadsWalkFirst(videoId),
+                leads = !requireM4a && maxKbps >= com.opentune.data.settings.AudioQuality.HIGH.maxKbps && engine == Engine.INNERTUBEX && !downloadsWalkFirst(videoId),
                 innerTubeX = {
                     com.opentune.playback.SongFirst.await()
                     innerTubeXStream(videoId, maxKbps, requireM4a)
                 },
                 // InnerTubeX has no ceiling of its own: over it, the walk may have a smaller one.
-                fits = { it.downloadExtension == wanted && it.kbps <= maxKbps },
+                fits = { it.downloadExtension == "webm" && it.kbps <= maxKbps },
                 walk = walk@{
                     repeat(DOWNLOAD_ATTEMPTS) { attempt ->
                         if (attempt > 0) delay(DOWNLOAD_RETRY_MS)

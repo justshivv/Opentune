@@ -1578,8 +1578,9 @@ internal object RangedFetch {
         if (part.length() != total) throw IOException("Download came out the wrong size")
     }
 
-    private fun refusal(url: String, code: Int): IOException {
-        StreamResolver.onDownloadRefused(url, code)
+    /** Told on only by the [last] try: a refusal that passes says nothing about the address. */
+    private fun refusal(url: String, code: Int, last: Boolean = true): IOException {
+        if (last) StreamResolver.onDownloadRefused(url, code)
         return IOException("Server answered $code")
     }
 
@@ -1619,7 +1620,7 @@ internal object RangedFetch {
                         header("Accept-Encoding", "identity")
                     }.build()
                     client.newCall(request).execute().use { response ->
-                        if (!response.isSuccessful) throw refusal(url, response.code)
+                        if (!response.isSuccessful) throw refusal(url, response.code, last = attempt + 1 >= ATTEMPTS)
                         val type = response.header("Content-Type").orEmpty().lowercase()
                         if (type.contains("text/") || type.contains("json") || type.contains("html")) {
                             throw IOException("Server returned a page instead of audio")
@@ -1683,7 +1684,7 @@ internal object RangedFetch {
                         header("Range", "bytes=$start-$end")
                     }.build()
                     client.newCall(request).execute().use { response ->
-                        if (response.code != 206) throw refusal(url, response.code)
+                        if (response.code != 206) throw refusal(url, response.code, last = attempt + 1 >= ATTEMPTS)
                         if (response.header("Content-Range") != "bytes $start-$end/$total") {
                             throw IOException("Server returned a different audio range")
                         }
