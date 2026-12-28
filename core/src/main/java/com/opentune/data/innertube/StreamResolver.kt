@@ -1196,7 +1196,8 @@ object StreamResolver {
             // the visitor id InnerTubeX was being served with.
             val wanted = if (requireM4a) "m4a" else "webm"
             leadingFirst(
-                leads = engine == Engine.INNERTUBEX,
+                // Refused for this track already, it lets the walk go first on the next try.
+                leads = engine == Engine.INNERTUBEX && !InnerTubeXResolver.refusedLately(videoId),
                 innerTubeX = {
                     com.opentune.playback.SongFirst.await()
                     innerTubeXStream(videoId, maxKbps, requireM4a)
@@ -1229,6 +1230,8 @@ object StreamResolver {
                     }
                     null
                 },
+                // As for a song: the next downloads don't wait for it to give up again.
+                gaveUp = { lead(Engine.OWN) },
             )?.let { return@withContext it }
 
             // Not "try again later" — every client being refused at once is a state
@@ -1259,20 +1262,24 @@ object StreamResolver {
 
     /**
      * InnerTubeX's stream before the [walk] when it [leads] and the stream [fits], otherwise
-     * after it: a stream that didn't fit is still better than none.
+     * after it: a stream that didn't fit is still better than none. [gaveUp] is told when it led
+     * with nothing and the walk had a stream.
      */
     internal suspend fun <T : Any> leadingFirst(
         leads: Boolean,
         innerTubeX: suspend () -> T?,
         fits: (T) -> Boolean,
         walk: suspend () -> T?,
+        gaveUp: () -> Unit,
     ): T? {
         val first = if (leads) innerTubeX() else null
         if (first != null && fits(first)) return first
-        return walk() ?: first ?: innerTubeX()
+        val walked = walk() ?: return first ?: innerTubeX()
+        if (leads && first == null) gaveUp()
+        return walked
     }
 
-    /** A download's address was refused after its probe: InnerTubeX's next try skips that client. */
+    /** An address from [resolveForDownload] was refused after its probe: InnerTubeX's next try skips that client. */
     internal fun onDownloadRefused(url: String, responseCode: Int) {
         if (responseCode in REFUSAL_CODES) InnerTubeXResolver.onRefused(url)
     }

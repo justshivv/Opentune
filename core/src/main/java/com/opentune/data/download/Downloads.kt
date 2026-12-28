@@ -1578,6 +1578,11 @@ internal object RangedFetch {
         if (part.length() != total) throw IOException("Download came out the wrong size")
     }
 
+    private fun refusal(url: String, code: Int): IOException {
+        StreamResolver.onDownloadRefused(url, code)
+        return IOException("Server answered $code")
+    }
+
     /**
      * The file's size, from the total in a one-byte range's Content-Range;
      * null when the server doesn't serve ranges (it answers with the whole
@@ -1590,7 +1595,7 @@ internal object RangedFetch {
             header("Range", "bytes=0-0")
         }.build()
         client.newCall(request).execute().use { r ->
-            if (!r.isSuccessful) throw IOException("Server answered ${r.code}")
+            if (!r.isSuccessful) throw refusal(url, r.code)
             if (r.code != 206) return null
             return r.header("Content-Range")?.substringAfterLast('/')?.toLongOrNull()?.takeIf { it > 0 }
         }
@@ -1614,7 +1619,7 @@ internal object RangedFetch {
                         header("Accept-Encoding", "identity")
                     }.build()
                     client.newCall(request).execute().use { response ->
-                        if (!response.isSuccessful) throw IOException("Server answered ${response.code}")
+                        if (!response.isSuccessful) throw refusal(url, response.code)
                         val type = response.header("Content-Type").orEmpty().lowercase()
                         if (type.contains("text/") || type.contains("json") || type.contains("html")) {
                             throw IOException("Server returned a page instead of audio")
@@ -1678,10 +1683,7 @@ internal object RangedFetch {
                         header("Range", "bytes=$start-$end")
                     }.build()
                     client.newCall(request).execute().use { response ->
-                        if (response.code != 206) {
-                            StreamResolver.onDownloadRefused(url, response.code)
-                            throw IOException("Server answered ${response.code}")
-                        }
+                        if (response.code != 206) throw refusal(url, response.code)
                         if (response.header("Content-Range") != "bytes $start-$end/$total") {
                             throw IOException("Server returned a different audio range")
                         }

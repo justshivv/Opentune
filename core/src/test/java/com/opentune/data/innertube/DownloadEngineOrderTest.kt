@@ -13,6 +13,7 @@ class DownloadEngineOrderTest {
             innerTubeX = { asked += "innerTubeX"; innerTubeX },
             fits = { it <= 160 },
             walk = { asked += "walk"; walk },
+            gaveUp = { asked += "gave up" },
         )
     }
 
@@ -33,6 +34,17 @@ class DownloadEngineOrderTest {
     @Test fun aStreamOverTheCeilingIsKeptWhenTheWalkFindsNothing() {
         assertEquals(256, find(leads = true, innerTubeX = 256, walk = null))
         assertEquals(listOf("innerTubeX", "walk"), asked)
+    }
+
+    @Test fun theWalkLeadsFromThenOnWhenInnerTubeXHadNothing() {
+        assertEquals(130, find(leads = true, innerTubeX = null, walk = 130))
+        assertEquals(listOf("innerTubeX", "walk", "gave up"), asked)
+    }
+
+    @Test fun aRefusedTrackIsRememberedForThatTrackOnly() {
+        InnerTubeXResolver.exclude("refused-download-test", "VISIONOS")
+        assertEquals(true, InnerTubeXResolver.refusedLately("refused-download-test"))
+        assertEquals(false, InnerTubeXResolver.refusedLately("another-download-test"))
     }
 
     @Test fun innerTubeXIsAskedAgainAfterAWalkThatFoundNothing() {

@@ -277,8 +277,15 @@ object InnerTubeXResolver {
             .onFailure { TrackLog.w(TAG, "cipher work stays on Dispatchers.Default: $it") }
     }
 
-    /** What each minted URL was, so its fetch can be dressed and its refusal attributed. */
-    private val minted = ConcurrentHashMap<String, Extracted>()
+    /**
+     * What each minted URL was, so its fetch can be dressed and its refusal attributed. The
+     * longest unused goes first, so a queue of downloads doesn't push out the song playing.
+     */
+    private val minted = java.util.Collections.synchronizedMap(
+        object : LinkedHashMap<String, Extracted>(16, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Extracted>) = size > MAX_REMEMBERED
+        },
+    )
 
     /** Client variants refused a track, by videoId, and until when. */
     private val excluded = ConcurrentHashMap<String, ConcurrentHashMap<String, Long>>()
@@ -321,7 +328,6 @@ object InnerTubeXResolver {
             profileId = stream.profileId,
             headers = stream.headers,
         )
-        if (minted.size >= MAX_REMEMBERED) minted.clear()
         minted[extracted.url] = extracted
         return extracted
     }
@@ -366,7 +372,6 @@ object InnerTubeXResolver {
             height = stream.videoHeight ?: 0,
             availableHeights = stream.availableVideoHeights.orEmpty(),
         )
-        if (minted.size >= MAX_REMEMBERED) minted.clear()
         minted[extracted.url] = extracted
         return extracted
     }
@@ -398,6 +403,9 @@ object InnerTubeXResolver {
         // A new cookie or visitor means a new player config and PoToken binding.
         if (prefs != null) warm(0)
     }
+
+    /** Whether any of its clients was refused [videoId] lately. */
+    fun refusedLately(videoId: String): Boolean = excludedFor(videoId).isNotEmpty()
 
     private fun excludedFor(videoId: String): Set<String> {
         val entries = excluded[videoId] ?: return emptySet()

@@ -409,7 +409,10 @@ object Cast {
 
     /** A YouTube song's stream address and type, preferring AAC; held until it stops working. */
     private suspend fun youtube(id: String, fresh: Boolean): Pair<String, String> {
-        if (!fresh) streams[id]?.let { return it }
+        streams[id]?.let {
+            if (!fresh) return it
+            StreamResolver.onDownloadRefused(it.first, 403)
+        }
         // AAC in MP4 plays on every receiver; WebM/Opus doesn't on many amplifiers (a Denon among
         // them), so AAC is asked for twice before settling for WebM.
         val found = runCatching { StreamResolver.resolveForDownload(id, maxKbps = 320, requireM4a = true).url to "audio/mp4" }
