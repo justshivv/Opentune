@@ -8,6 +8,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
@@ -99,6 +100,7 @@ internal object SpokenDownload {
         progress: (Float) -> Unit,
     ): File = withContext(Dispatchers.IO) {
         val url = if (Audiobooks.isChapter(id)) Audiobooks.urlOf(id) else PodcastFeeds.urlOf(id)
+        val first = url.toHttpUrlOrNull() ?: throw IOException("Audio unavailable")
         val key = downloadKey(id)
         val part = File(dir, "$key.part")
         /** The file what's in [part] is of; null when its rest can't be asked for. */
@@ -107,19 +109,26 @@ internal object SpokenDownload {
             goingOn(here = { if (rest != null) part.length() else 0L }, waitMs) {
                 val from = rest
                 val have = if (from != null) part.length() else 0L
+                // Off Wi-Fi by now, say: that's found out here, before asking for more.
+                if (from != null) progress(have.toFloat() / from.size)
                 // As it's streamed: some podcast hosts turn OkHttp's own agent away.
-                val request = Request.Builder().apply { if (from != null) url(from.url) else url(url) }.header("User-Agent", com.opentune.playback.DIRECT_AGENT).header("Accept-Encoding", "identity")
+                val request = Request.Builder().url(from?.url ?: first).header("User-Agent", com.opentune.playback.DIRECT_AGENT).header("Accept-Encoding", "identity")
                 if (from != null) request.header("Range", "bytes=$have-").header("If-Range", from.tag)
                 http.newCall(request.build()).execute().use { response ->
                     // Refused, or another file by now: the next try is from the start, as it would be without this.
-                    if (from != null && response.code < 500 && response.code !in BUSY && !from.goesOn(response, have)) rest = null
-                    if (response.code != (if (from == null) 200 else 206) || from != null && rest == null) throw IOException("Audio unavailable")
+                    if (from != null && response.code < 500 && response.code !in BUSY && !from.goesOn(response, have)) {
+                        // A redirect's own address may only work for a while: the feed's gives a new one.
+                        rest = first.takeIf { response.code >= 400 && it != from.url }?.let { Rest(it, from.tag, from.size) }
+                        throw IOException("Audio unavailable")
+                    }
+                    if (response.code != (if (from == null) 200 else 206)) throw IOException("Audio unavailable")
                     if (response.header("Content-Type").orEmpty().substringBefore(';').trim().lowercase() in PAGES) {
                         rest = null
                         throw IOException("Expected audio")
                     }
                     val body = response.body ?: throw IOException("Missing audio")
-                    val length = body.contentLength().let { if (it < 0) it else have + it }
+                    // Not every host gives the length of the rest: the whole file's is known.
+                    val length = from?.size ?: body.contentLength()
                     val buffer = ByteArray(64 * 1024)
                     var total = have
                     val input = body.byteStream()

@@ -78,6 +78,10 @@ class RangedFetchTest {
         RangedFetch.fetch(expiring, url("new.invalid", 1), emptyMap(), part, kept = kept) {}
         assertArrayEquals(data, part.readBytes())
         assertTrue("what was here isn't asked for again", ranges.none { it.first == 0L })
+        // An address that doesn't say which file it is: nothing to go on from.
+        val unnamed = RangedFetch.Kept()
+        assertTrue(runCatching { RangedFetch.fetch(expiring, "https://old.invalid/audio?clen=${data.size}", emptyMap(), part, parallel = 1, kept = unnamed) {} }.isFailure)
+        assertEquals(0L, unnamed.bytes())
         // Another file, though the same size: all of it.
         ranges.clear()
         RangedFetch.fetch(expiring, url("new.invalid", 2), emptyMap(), part, kept = kept) {}
@@ -98,6 +102,7 @@ class RangedFetchTest {
         assertEquals(1, tries)
         assertTrue("stuck", !run(10))
         assertEquals(5, tries)
+        assertTrue("begun again as another file, it still gets further", run(60, -50, 10, 10, 10, 10, 50))
     }
 
     @Test fun aServerWithoutRangesSendsTheWholeFile() = runBlocking {

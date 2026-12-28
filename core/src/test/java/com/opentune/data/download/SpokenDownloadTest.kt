@@ -196,12 +196,12 @@ class SpokenDownloadTest {
         asked += range
         val from = range?.removePrefix("bytes=")?.removeSuffix("-")?.toInt() ?: 0
         val (code, said) = if (range == null) 200 to null else rest(from)
-        val sent = if (asked.size == 1) header.copyOf(20) else header.copyOfRange(from, header.size)
+        val sent = if (asked.size == 1) header.copyOf(20) else header.copyOfRange(from, if (asked.size == 2) 30 else header.size)
         okhttp3.Response.Builder().request(chain.request()).protocol(okhttp3.Protocol.HTTP_1_1).message("OK").code(code).header("ETag", "\"v1\"")
             .apply { said?.let { header("Content-Range", it) } }
             .body(object : okhttp3.ResponseBody() {
                 override fun contentType() = null
-                override fun contentLength() = (header.size - from).toLong()
+                override fun contentLength() = if (range == null) header.size.toLong() else -1L
                 override fun source() = okio.Buffer().write(sent)
             }).build()
     }.build()
@@ -215,7 +215,8 @@ class SpokenDownloadTest {
             val told = mutableListOf<Float>()
             val client = cutOffOnce(header, asked) { from -> 206 to "bytes $from-${header.size - 1}/${header.size}" }
             assertArrayEquals(header, SpokenDownload.fetch("book:rest/1.mp3", dir, client, waitMs = 0) { told += it }.readBytes())
-            assertEquals(listOf(null, "bytes=20-"), asked)
+            // The second one stops short too, and doesn't say how much it was going to send.
+            assertEquals(listOf(null, "bytes=20-", "bytes=30-"), asked)
             assertEquals("never back to the start", told.sorted(), told)
             dir.listFiles().orEmpty().forEach { it.delete() }
 
@@ -226,6 +227,34 @@ class SpokenDownloadTest {
                 assertEquals(2, asked.size)
                 assertTrue(dir.listFiles().orEmpty().isEmpty())
             }
+        } finally { dir.deleteRecursively() }
+    }
+
+    @Test fun aRedirectThatStoppedWorkingIsAskedForAgain() = runBlocking {
+        val header = "524946462400000057415645666d74201000000001000100401f0000803e0000020010006461746100000000"
+            .chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+        val dir = File(context.cacheDir, "spoken-moved").apply { mkdirs() }
+        val asked = mutableListOf<String>()
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val url = chain.request().url
+            val from = chain.request().header("Range")?.removePrefix("bytes=")?.removeSuffix("-")?.toInt() ?: 0
+            asked += "${url.encodedPath} $from"
+            // The feed's address redirects to one that works once.
+            val gone = url.encodedPath == "/signed"
+            val sent = if (from == 0) header.copyOf(20) else header.copyOfRange(from, header.size)
+            okhttp3.Response.Builder().protocol(okhttp3.Protocol.HTTP_1_1).message("OK").header("ETag", "\"v1\"")
+                .request(chain.request().newBuilder().url(url.newBuilder().encodedPath("/signed").build()).build())
+                .code(if (gone) 403 else if (from == 0) 200 else 206).header("Content-Range", "bytes $from-${header.size - 1}/${header.size}")
+                .body(object : okhttp3.ResponseBody() {
+                    override fun contentType() = null
+                    override fun contentLength() = (header.size - from).toLong()
+                    override fun source() = okio.Buffer().write(sent)
+                }).build()
+        }.build()
+        try {
+            val id = PodcastFeeds.episodeId("https://example.invalid/episode.mp3")
+            assertArrayEquals(header, SpokenDownload.fetch(id, dir, client, waitMs = 0) {}.readBytes())
+            assertEquals(listOf("/episode.mp3 0", "/signed 20", "/episode.mp3 20"), asked)
         } finally { dir.deleteRecursively() }
     }
 

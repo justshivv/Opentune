@@ -1351,7 +1351,9 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 }
                 // Last, YouTube's stream. Exported copies have to be AAC in MP4: the Music folder refuses WebM.
                 val kept = RangedFetch.Kept()
-                goingOn(here = kept::bytes) {
+                // Twice only: each try asks YouTube for the stream all over again.
+                goingOn(here = kept::bytes, tries = 2) {
+                    checkSmartPolicy(force = true)
                     // Asked for each time: an address that stopped working is what often ends one.
                     val stream = StreamResolver.resolveForDownload(id, maxKbps, requireM4a = exporting)
                     File(dir, "$id.${stream.downloadExtension}").also { target ->
@@ -1538,10 +1540,12 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
 /**
  * Runs [fetch] again after a failure for as long as that brings more of the file ([here], in
  * bytes), so an hour of audio isn't started over for a moment without a connection. Given up
- * after [STUCK_TRIES] in a row that brought nothing, or at once with nothing here yet.
+ * after [tries] in a row that brought nothing (four take some half a minute), or at once with
+ * nothing here to go on from.
  */
-internal suspend fun <T> goingOn(here: () -> Long, waitMs: Long = 2_000L, fetch: suspend () -> T): T {
-    var most = 0L
+internal suspend fun <T> goingOn(here: () -> Long, waitMs: Long = 2_000L, tries: Int = 4, fetch: suspend () -> T): T {
+    // Of the last try, not the most ever: it may have become another file, begun again.
+    var last = 0L
     var stuck = 0
     while (true) {
         try {
@@ -1553,16 +1557,13 @@ internal suspend fun <T> goingOn(here: () -> Long, waitMs: Long = 2_000L, fetch:
         } catch (e: Exception) {
             val now = here()
             if (now == 0L) throw e
-            stuck = if (now > most) 0 else stuck + 1
-            most = maxOf(most, now)
-            if (stuck >= STUCK_TRIES) throw e
+            stuck = if (now > last) 0 else stuck + 1
+            last = now
+            if (stuck >= tries) throw e
             delay(waitMs * (1 + 2 * stuck))
         }
     }
 }
-
-/** With the waits between them, some half a minute without a connection. */
-private const val STUCK_TRIES = 4
 
 /**
  * A file fetched in [CHUNK]-sized ranges, a few at a time. One open-ended
@@ -1581,7 +1582,8 @@ internal object RangedFetch {
     class Kept {
         internal var of: String? = null
         internal val ranges = java.util.concurrent.ConcurrentHashMap<Long, Long>()
-        fun bytes() = ranges.values.sum()
+        /** What the next fetch can go on from: nothing, when it couldn't tell the file is the same. */
+        fun bytes() = if (of == null) 0L else ranges.values.sum()
     }
 
     /** What tells YouTube's files apart, whichever address they come from: the format, its size and when it was made. */
