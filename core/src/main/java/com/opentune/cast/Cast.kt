@@ -409,14 +409,11 @@ object Cast {
 
     /** A YouTube song's stream address and type, preferring AAC; held until it stops working. */
     private suspend fun youtube(id: String, fresh: Boolean): Pair<String, String> {
-        streams[id]?.let {
-            if (!fresh) return it
-            StreamResolver.onDownloadRefused(it.first, 403)
-        }
+        if (!fresh) streams[id]?.let { return it }
         // AAC in MP4 plays on every receiver; WebM/Opus doesn't on many amplifiers (a Denon among
         // them), so AAC is asked for twice before settling for WebM.
-        val found = runCatching { StreamResolver.resolveForDownload(id, maxKbps = 320, requireM4a = true).url to "audio/mp4" }
-            .recoverCatching { StreamResolver.resolveForDownload(id, maxKbps = 320, requireM4a = true).url to "audio/mp4" }
+        val found = runCatching { StreamResolver.resolveForDownload(id, maxKbps = 320, requireM4a = true, walkFirst = fresh).url to "audio/mp4" }
+            .recoverCatching { StreamResolver.resolveForDownload(id, maxKbps = 320, requireM4a = true, walkFirst = fresh).url to "audio/mp4" }
             .getOrElse { StreamResolver.resolve(id) to "audio/webm" }
         // Given up on, the AAC attempts failed for that alone: what's left isn't kept as the song's stream.
         kotlinx.coroutines.currentCoroutineContext().ensureActive()

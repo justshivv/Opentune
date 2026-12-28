@@ -404,9 +404,6 @@ object InnerTubeXResolver {
         if (prefs != null) warm(0)
     }
 
-    /** Whether any of its clients was refused [videoId] lately. */
-    fun refusedLately(videoId: String): Boolean = excludedFor(videoId).isNotEmpty()
-
     private fun excludedFor(videoId: String): Set<String> {
         val entries = excluded[videoId] ?: return emptySet()
         val now = SystemClock.elapsedRealtime()

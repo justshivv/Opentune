@@ -1166,13 +1166,15 @@ object StreamResolver {
      *   bitrate: a setting changed mid-fetch, or a re-resolve after a refusal
      *   (see [Downloader.fetch][com.opentune.download.Downloader.fetch]),
      *   must not splice two different renditions into one file.
+     * @param walkFirst our own clients before InnerTubeX: for an address that stopped working.
      */
     suspend fun resolveForDownload(
         videoId: String,
         maxKbps: Int,
         requireM4a: Boolean = false,
+        walkFirst: Boolean = false,
     ): Stream {
-        val stream = downloadStream(videoId, maxKbps, requireM4a)
+        val stream = downloadStream(videoId, maxKbps, requireM4a, walkFirst)
         val allowed = if (requireM4a) setOf("m4a") else setOf("m4a", "webm")
         check(stream.downloadExtension in allowed) {
             com.opentune.i18n.Tr.f("Can't save {0} — try again", stream.mimeType)
@@ -1180,7 +1182,7 @@ object StreamResolver {
         return stream
     }
 
-    private suspend fun downloadStream(videoId: String, maxKbps: Int, requireM4a: Boolean): Stream =
+    private suspend fun downloadStream(videoId: String, maxKbps: Int, requireM4a: Boolean, walkFirst: Boolean): Stream =
         withContext(TrackLog.about(videoId)) {
             init
 
@@ -1196,12 +1198,10 @@ object StreamResolver {
             // the visitor id InnerTubeX was being served with.
             val wanted = if (requireM4a) "m4a" else "webm"
             leadingFirst(
-                // Refused for this track already, it lets the walk go first on the next try.
-                leads = engine == Engine.INNERTUBEX && !InnerTubeXResolver.refusedLately(videoId),
+                leads = !walkFirst && engine == Engine.INNERTUBEX && !downloadsWalkFirst(videoId),
                 innerTubeX = {
                     com.opentune.playback.SongFirst.await()
                     innerTubeXStream(videoId, maxKbps, requireM4a)
-                        ?.takeIf { if (requireM4a) it.downloadExtension == "m4a" else true }
                 },
                 // InnerTubeX has no ceiling of its own: over it, the walk may have a smaller one.
                 fits = { it.downloadExtension == wanted && it.kbps <= maxKbps },
@@ -1230,9 +1230,10 @@ object StreamResolver {
                     }
                     null
                 },
-                // As for a song: the next downloads don't wait for it to give up again.
-                gaveUp = { lead(Engine.OWN) },
-            )?.let { return@withContext it }
+                // The next downloads don't wait for it to give up again.
+                gaveUp = { walkDownloadsFirst(ANY_DOWNLOAD) },
+            )?.takeIf { !requireM4a || it.downloadExtension == "m4a" }
+                ?.let { return@withContext it }
 
             // Not "try again later" — every client being refused at once is a state
             // that lasts hours, and it is precisely the state [resolve] extracts its
@@ -1279,9 +1280,25 @@ object StreamResolver {
         return walked
     }
 
-    /** An address from [resolveForDownload] was refused after its probe: InnerTubeX's next try skips that client. */
+    /**
+     * The downloads the walk goes first for, and until when: a track's, or all under
+     * [ANY_DOWNLOAD]. Apart from [engine], so a download never changes what songs play on.
+     */
+    private val walkDownloads = ConcurrentHashMap<String, Long>()
+
+    private fun walkDownloadsFirst(key: String) {
+        walkDownloads[key] = SystemClock.elapsedRealtime() + ENGINE_RETRY_MS
+    }
+
+    internal fun downloadsWalkFirst(videoId: String): Boolean {
+        val now = SystemClock.elapsedRealtime()
+        walkDownloads.values.removeAll { it <= now }
+        return videoId in walkDownloads.keys || ANY_DOWNLOAD in walkDownloads.keys
+    }
+
+    /** A download's address was refused after its probe: its next try has the walk first, and skips that client. */
     internal fun onDownloadRefused(url: String, responseCode: Int) {
-        if (responseCode in REFUSAL_CODES) InnerTubeXResolver.onRefused(url)
+        if (responseCode in REFUSAL_CODES) InnerTubeXResolver.onRefused(url)?.let(::walkDownloadsFirst)
     }
 
     /**
@@ -2770,6 +2787,9 @@ object StreamResolver {
 
     /** See [resolveForDownload]: one walk to burn a stale visitor id, one to use its replacement. */
     private const val DOWNLOAD_ATTEMPTS = 2
+
+    /** Not a video id: every download, in [walkDownloads]. */
+    private const val ANY_DOWNLOAD = "*"
 
     private const val ENGINE_RETRY_MS = 10 * 60 * 1000L
 

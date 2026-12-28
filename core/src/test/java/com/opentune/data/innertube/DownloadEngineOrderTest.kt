@@ -41,10 +41,9 @@ class DownloadEngineOrderTest {
         assertEquals(listOf("innerTubeX", "walk", "gave up"), asked)
     }
 
-    @Test fun aRefusedTrackIsRememberedForThatTrackOnly() {
-        InnerTubeXResolver.exclude("refused-download-test", "VISIONOS")
-        assertEquals(true, InnerTubeXResolver.refusedLately("refused-download-test"))
-        assertEquals(false, InnerTubeXResolver.refusedLately("another-download-test"))
+    @Test fun anAddressInnerTubeXDidNotMakeLeavesTheOrderAlone() {
+        StreamResolver.onDownloadRefused("https://rr1---sn-test.googlevideo.com/videoplayback?id=other", 403)
+        assertEquals(false, StreamResolver.downloadsWalkFirst("another-download-test"))
     }
 
     @Test fun innerTubeXIsAskedAgainAfterAWalkThatFoundNothing() {
