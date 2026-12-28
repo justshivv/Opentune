@@ -1131,7 +1131,7 @@ class PlaybackService : MediaLibraryService() {
     /**
      * Paused for a while, the player is stopped: it stops buffering ahead, lets go of its
      * decoders and connections, and the checks in this service have nothing to do. The queue
-     * and the position stay, and Play prepares it again. Left prepared, a paused player kept
+     * and the position stay, the session still shows it paused, and Play prepares it again. Left prepared, a paused player kept
      * fetching audio and the app stayed busy in the background for hours after listening.
      */
     private suspend fun releaseWhenIdle(player: ExoPlayer) {
@@ -1142,7 +1142,7 @@ class PlaybackService : MediaLibraryService() {
             if (!player.playWhenReady && (state == Player.STATE_READY || state == Player.STATE_BUFFERING)) {
                 Log.i(TAG, "Paused for ${IDLE_RELEASE_MS / 60_000} minutes; stopping the player until Play")
                 upgradeJob?.cancel()
-                player.stop()
+                (mediaSession?.player as? FadingSessionPlayer)?.rest() ?: player.stop()
             }
         }
     }
@@ -3941,7 +3941,7 @@ class PlaybackService : MediaLibraryService() {
                 if (player.currentMediaItem?.mediaId != next.mediaId ||
                     player.currentMediaItem?.localConfiguration?.uri != uri || player.playerError != null ||
                     player.playbackState == Player.STATE_ENDED) return@withTimeoutOrNull false
-                if (player.playbackState == Player.STATE_READY) {
+                if (player.playbackState == Player.STATE_READY && !player.atRest()) {
                     val codec = player.audioFormat?.sampleMimeType
                     if (upgradeFormatReady(lossless, codec)) return@withTimeoutOrNull true
                 }
@@ -4124,7 +4124,7 @@ class PlaybackService : MediaLibraryService() {
     private suspend fun awaitSongReady(player: ExoPlayer, id: String): Boolean =
         kotlinx.coroutines.withTimeoutOrNull(BRIDGE_CATCH_UP_MS) {
             while (player.currentMediaItem?.mediaId == id && player.playbackState != Player.STATE_ENDED) {
-                if (player.playbackState == Player.STATE_READY) return@withTimeoutOrNull true
+                if (player.playbackState == Player.STATE_READY && !player.atRest()) return@withTimeoutOrNull true
                 delay(30)
             }
             false
@@ -4564,7 +4564,7 @@ class PlaybackService : MediaLibraryService() {
     private fun rebuildOutputAfterUsbHandoff() {
         val player = mediaSession?.player as? ExoPlayer ?: return
         if (player.currentMediaItem == null) return
-        if (player.playbackState != Player.STATE_READY && player.playbackState != Player.STATE_BUFFERING) return
+        if (player.atRest() || (player.playbackState != Player.STATE_READY && player.playbackState != Player.STATE_BUFFERING)) return
         val id = player.currentMediaItem?.mediaId
         val at = player.currentPosition
         usbHandoffJob?.cancel()
@@ -4839,7 +4839,7 @@ class PlaybackService : MediaLibraryService() {
         val pb = AppSettings.playback.value
         if (!force && !pb.floatOutput && !pb.bitPerfectUsb && pb.bitPerfectOutput == com.opentune.data.settings.BitPerfectOutput.OFF) return
         if (player.currentMediaItem == null) return
-        if (player.playbackState != Player.STATE_READY && player.playbackState != Player.STATE_BUFFERING) return
+        if (player.atRest() || (player.playbackState != Player.STATE_READY && player.playbackState != Player.STATE_BUFFERING)) return
         Log.i(TAG, "Rebuilding output at ${player.currentPosition} ms (force=$force, state=${player.playbackState})")
         val at = player.currentPosition
         player.stop()
