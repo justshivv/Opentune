@@ -18,6 +18,8 @@
          tell a move to a new phone from one, so downloads don't come along there. -->
     <exclude domain="file" path="downloads/" />
     <exclude domain="sharedpref" path="music_assistant.xml" />
+    <!-- Whether this phone was asked about notifications. -->
+    <exclude domain="sharedpref" path="download_notice.xml" />
     <!-- Devices last cast to: names and addresses on the home network. -->
     <exclude domain="sharedpref" path="cast.xml" />
 </full-backup-content>
