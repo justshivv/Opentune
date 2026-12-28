@@ -34,6 +34,7 @@ class FadingSessionPlayerTest {
         var index = 0
         var pauses = 0
         var prepares = 0
+        var songs = 3
         var state = Player.STATE_READY
         val listeners = mutableListOf<Player.Listener>()
 
@@ -62,7 +63,7 @@ class FadingSessionPlayerTest {
                 "getVolume" -> volume
                 "setVolume" -> { volume = args!![0] as Float; Unit }
                 "getMediaMetadata" -> androidx.media3.common.MediaMetadata.Builder().setTitle("Song").setArtist("Artist").build()
-                "getMediaItemCount" -> 3
+                "getMediaItemCount" -> songs
                 "getCurrentMediaItemIndex" -> index
                 "hasNextMediaItem" -> index < 2
                 "getNextMediaItemIndex" -> if (index < 2) index + 1 else -1
@@ -164,6 +165,22 @@ class FadingSessionPlayerTest {
         session.stop()
         assertEquals(Player.STATE_IDLE, session.playbackState)
         assertEquals(listOf(Player.STATE_IDLE), states)
+    }
+
+    @Test fun aQueueClearedAtRestIsNoLongerShownAsPaused() {
+        val states = mutableListOf<Int>()
+        repeat(2) {
+            session.addListener(object : Player.Listener {
+                override fun onPlaybackStateChanged(playbackState: Int) { states += playbackState }
+            })
+        }
+        session.rest()
+        states.clear()
+        fake.songs = 0
+        fake.listeners.toList().forEach { it.onTimelineChanged(androidx.media3.common.Timeline.EMPTY, Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) }
+        assertEquals(Player.STATE_IDLE, session.playbackState)
+        // Each listener told once.
+        assertEquals(listOf(Player.STATE_IDLE, Player.STATE_IDLE), states)
     }
 
     // Android Auto reads the session: how the song sounds goes after the artist, and changes as it does.

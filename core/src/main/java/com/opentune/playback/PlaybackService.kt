@@ -1142,7 +1142,8 @@ class PlaybackService : MediaLibraryService() {
             if (!player.playWhenReady && (state == Player.STATE_READY || state == Player.STATE_BUFFERING)) {
                 Log.i(TAG, "Paused for ${IDLE_RELEASE_MS / 60_000} minutes; stopping the player until Play")
                 upgradeJob?.cancel()
-                (mediaSession?.player as? FadingSessionPlayer)?.rest() ?: player.stop()
+                // While a speaker has the queue, the session shows the speaker and the phone's own waits in phoneShown.
+                ((phoneShown ?: mediaSession?.player) as? FadingSessionPlayer)?.rest() ?: player.stop()
             }
         }
     }
