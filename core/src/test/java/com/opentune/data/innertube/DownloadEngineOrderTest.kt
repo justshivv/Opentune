@@ -46,8 +46,13 @@ class DownloadEngineOrderTest {
         assertEquals(false, StreamResolver.downloadsWalkFirst("another-download-test"))
     }
 
-    @Test fun innerTubeXIsAskedAgainAfterAWalkThatFoundNothing() {
+    @Test fun innerTubeXIsAskedOnceWhenNeitherHasAnything() {
         assertEquals(null, find(leads = true, innerTubeX = null, walk = null))
-        assertEquals(listOf("innerTubeX", "walk", "innerTubeX"), asked)
+        assertEquals(listOf("innerTubeX", "walk"), asked)
+    }
+
+    @Test fun innerTubeXIsStillAskedAfterAWalkThatLedAndFoundNothing() {
+        assertEquals(151, find(leads = false, innerTubeX = 151, walk = null))
+        assertEquals(listOf("walk", "innerTubeX"), asked)
     }
 }

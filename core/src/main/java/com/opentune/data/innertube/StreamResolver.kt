@@ -764,6 +764,8 @@ object StreamResolver {
         unplayable.clear()
         standDownUntil.clear()
         refusalsByClient.clear()
+        walkDownloads.clear()
+        downloadMisses.set(0)
         preferred = null
         upgrades.clear()
         late.newSession()
@@ -893,14 +895,12 @@ object StreamResolver {
                 TrackLog.w(TAG, "InnerTubeX failed for $videoId: ${e.javaClass.simpleName}: ${e.message}")
                 return null
             } ?: return null
-            val verdict = probe(found.url)
-            if (verdict == Probe.OK) {
+            if (probe(found.url) == Probe.OK) {
                 found.loudnessDb?.let { keepLoudness(videoId, it) }
                 TrackLog.d(TAG, "InnerTubeX served $videoId via ${found.clientName} at ${found.kbps} kbps")
                 return Stream(found.url, found.kbps, found.mimeType)
             }
-            // Unreachable says nothing about the client, as in [playerStream].
-            if (verdict == Probe.REFUSED) InnerTubeXResolver.exclude(videoId, found.profileId)
+            InnerTubeXResolver.exclude(videoId, found.profileId)
             skip += found.profileId
         }
         return null
@@ -1204,10 +1204,11 @@ object StreamResolver {
                 leads = !requireM4a && maxKbps >= com.opentune.data.settings.AudioQuality.HIGH.maxKbps && engine == Engine.INNERTUBEX && !downloadsWalkFirst(videoId),
                 innerTubeX = {
                     com.opentune.playback.SongFirst.await()
-                    innerTubeXStream(videoId, maxKbps, requireM4a)
+                    innerTubeXStream(videoId, maxKbps, requireM4a)?.also { downloadMisses.set(0) }
                 },
                 // InnerTubeX has no ceiling of its own: over it, the walk may have a smaller one.
-                fits = { it.downloadExtension == "webm" && it.kbps <= maxKbps },
+                // A tenth over is still the 160 kbps Opus, whose rate varies.
+                fits = { it.downloadExtension == "webm" && it.kbps - it.kbps / 10 <= maxKbps },
                 walk = walk@{
                     repeat(DOWNLOAD_ATTEMPTS) { attempt ->
                         if (attempt > 0) delay(DOWNLOAD_RETRY_MS)
@@ -1233,8 +1234,11 @@ object StreamResolver {
                     }
                     null
                 },
-                // The next downloads don't wait for it to give up again.
-                gaveUp = { walkDownloadsFirst(ANY_DOWNLOAD) },
+                // One track says little; after a few in a row the next don't wait for it to give up again.
+                gaveUp = {
+                    walkDownloadsFirst(videoId)
+                    if (downloadMisses.incrementAndGet() >= REFUSALS_BEFORE_STANDING_DOWN) walkDownloadsFirst(ANY_DOWNLOAD)
+                },
             )?.takeIf { !requireM4a || it.downloadExtension == "m4a" }
                 ?.let { return@withContext it }
 
@@ -1278,7 +1282,7 @@ object StreamResolver {
     ): T? {
         val first = if (leads) innerTubeX() else null
         if (first != null && fits(first)) return first
-        val walked = walk() ?: return first ?: innerTubeX()
+        val walked = walk() ?: return if (leads) first else innerTubeX()
         if (leads && first == null) gaveUp()
         return walked
     }
@@ -1288,6 +1292,9 @@ object StreamResolver {
      * [ANY_DOWNLOAD]. Apart from [engine], so a download never changes what songs play on.
      */
     private val walkDownloads = ConcurrentHashMap<String, Long>()
+
+    /** Downloads in a row that InnerTubeX had nothing for and the walk did. */
+    private val downloadMisses = java.util.concurrent.atomic.AtomicInteger()
 
     private fun walkDownloadsFirst(key: String) {
         walkDownloads[key] = SystemClock.elapsedRealtime() + ENGINE_RETRY_MS
