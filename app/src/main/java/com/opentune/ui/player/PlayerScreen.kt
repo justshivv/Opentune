@@ -153,13 +153,17 @@ import com.opentune.ui.components.posterGlass
  * is on screen (MediaController extrapolates between updates, so this is
  * smooth), and a few times a second while paused, to catch seeks. With the
  * app off screen neither runs: no frames come, and the paused check waits.
+ *
+ * With [everyMs], only that often while playing too: for a line that creeps along with the
+ * song, which has no use for a reading, and the main thread woken for it, on every frame.
  */
 @Composable
-fun rememberPlaybackPosition(vm: PlayerViewModel): () -> Long {
+fun rememberPlaybackPosition(vm: PlayerViewModel, everyMs: () -> Long = { 0L }): () -> Long {
     val position = remember { mutableLongStateOf(vm.positionMs()) }
     LaunchedEffect(vm) {
         while (true) {
-            if (vm.isPlaying.value) withFrameMillis { } else { com.opentune.playback.AppOnScreen.awaitShown(); delay(250) }
+            val every = if (vm.isPlaying.value) everyMs() else 250L
+            if (every <= 0L) withFrameMillis { } else { com.opentune.playback.AppOnScreen.awaitShown(); delay(every) }
             // Through a quality switch, where the song is heard rather than the main player's stalled reading.
             position.longValue =
                 if (com.opentune.data.connect.Connect.controlling.value != null) vm.positionMs()
@@ -3330,7 +3334,8 @@ fun MiniPlayerBar(
     val hasNext by vm.hasNext.collectAsState()
     val hasPrevious by vm.hasPrevious.collectAsState()
     val duration by vm.durationMs.collectAsState()
-    val position = rememberPlaybackPosition(vm)
+    // As often as the ring round the button has a step to take; soon enough after a seek, too.
+    val position = rememberPlaybackPosition(vm) { (vm.durationMs.value / RING_STEPS).coerceIn(100L, 250L) }
     val haptics = com.opentune.ui.components.rememberHaptics()
     val remote by com.opentune.data.connect.Connect.controlling.collectAsState()
     remote?.let { device -> RemoteMiniPlayer(device, onExpand, modifier, inline, replica); return }

@@ -252,7 +252,8 @@ private fun QualityBadge(mediaId: String, format: AudioFormatInfo?, onClick: () 
     val dolby = source != null && com.opentune.playback.dolbyName(format) != null
     val tier = isHighestQuality(source, format)
     val lit = tier || dolby
-    val phase = if (ui.reduceAnimation || !lit) null else rememberInfiniteTransition(label = "quality light")
+    // Lite mode is for phones where a light that never stops is felt by everything else.
+    val phase = if (ui.reduceAnimation || ui.liteMode || !lit) null else rememberInfiniteTransition(label = "quality light")
         .animateFloat(-0.15f, 1.15f, infiniteRepeatable(tween(2800, easing = LinearEasing)), label = "quality sweep")
     // The press lights the plate itself; a ripple across the whole touch
     // band would paint far outside the small plate the eye is on.

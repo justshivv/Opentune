@@ -82,4 +82,18 @@ class SeenMotionTest {
         assertTrue("in sight they run again: ${seen.size}", seen.size > 40)
         assertEquals(at.longValue.toFloat(), seen.last().toFloat(), 60f)
     }
+
+    @Test fun aWaveIsDrawnAgainOnceItHasMovedEnoughToSee() {
+        // The clock at its slowest, a 120 Hz frame at a time, in a quiet passage: far less than a pixel.
+        assertTrue(waveMoved(13f, 2.4f, 0.3f / 120, 0f, 0f) < 0.02f)
+        // A hit that lifts the wave by a tenth of its height is seen at once.
+        assertTrue(waveMoved(13f, 2.4f, 0f, 0.2f, 0.3f) > 1f)
+        // Never an underestimate: no point of the wave moves further than it says.
+        fun y(phase: Double, level: Float) = (0.5 + 0.5 * kotlin.math.sin(phase)) * 13 * (0.32 + 0.95 * level)
+        for (i in 0..200) {
+            val phase = i * 0.05
+            val moved = kotlin.math.abs(y(phase, 0.4f) - y(phase - 2 * Math.PI / 2.4 * 0.05, 0.55f))
+            assertTrue(moved <= waveMoved(13f, 2.4f, 0.05f, 0.4f, 0.55f) + 1e-4)
+        }
+    }
 }

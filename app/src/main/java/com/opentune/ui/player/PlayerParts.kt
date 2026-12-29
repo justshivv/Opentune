@@ -1041,6 +1041,16 @@ internal fun SeekTaps(
     }
 }
 
+/** How far, in dp, a wave over the seek bar moves before it's drawn again: under a pixel. */
+private const val WAVE_STEP_DP = 0.25f
+
+/**
+ * The most any point of a wave [heightDp] high has moved up or down, in dp, since it was drawn:
+ * its roll ([rolled] of the waves' clock, one wave every [period]) and its swell from [was] to [now].
+ */
+internal fun waveMoved(heightDp: Float, period: Float, rolled: Float, was: Float, now: Float): Float =
+    heightDp * (0.32f + 0.95f * maxOf(was, now)) * 0.5f * (2 * PI.toFloat() / period) * rolled + heightDp * 0.95f * abs(now - was)
+
 /** The least the glow's swell changes by before it's drawn again. */
 private const val GLOW_STEP = 1f / 40
 
@@ -1216,6 +1226,9 @@ fun SeekBar(
         val highXV = floatArrayOf(0f, 0f)
         var seeded = false
         var last = 0L
+        // Followed on every frame, handed to the drawing once a wave has moved far enough to
+        // see: a calm passage rolls a few pixels a second, and was drawn as often as a storm.
+        var clock = waveClock.floatValue
         while (true) {
             // An endless animation, so tests waiting for the screen to settle don't wait forever.
             androidx.compose.animation.core.withInfiniteAnimationFrameNanos { now ->
@@ -1250,14 +1263,26 @@ fun SeekBar(
                     step(midXV, lvl?.tMid ?: 0f)
                     step(highXV, lvl?.tHigh ?: 0f)
                 }
-                waveLow.floatValue = lowXV[0].coerceIn(0f, 1f)
-                waveMid.floatValue = midXV[0].coerceIn(0f, 1f)
-                waveHigh.floatValue = highXV[0].coerceIn(0f, 1f)
                 if (last != 0L) {
                     val dt = (now - last) / 1_000_000_000f
-                    waveClock.floatValue = (waveClock.floatValue + dt * (0.3f + paceS * 1.3f)) % 93.6f
+                    clock = (clock + dt * (0.3f + paceS * 1.3f)) % 93.6f
                 }
                 last = now
+                val low = lowXV[0].coerceIn(0f, 1f)
+                val mid = midXV[0].coerceIn(0f, 1f)
+                val high = highXV[0].coerceIn(0f, 1f)
+                val rolled = abs(clock - waveClock.floatValue)
+                if (maxOf(
+                        waveMoved(13f, 2.4f, rolled, waveLow.floatValue, low),
+                        waveMoved(10f, 1.8f, rolled, waveMid.floatValue, mid),
+                        waveMoved(7.5f, 1.3f, rolled, waveHigh.floatValue, high),
+                    ) >= WAVE_STEP_DP
+                ) {
+                    waveClock.floatValue = clock
+                    waveLow.floatValue = low
+                    waveMid.floatValue = mid
+                    waveHigh.floatValue = high
+                }
             }
         }
     }
@@ -1379,7 +1404,10 @@ fun SeekBar(
                     // and the landing: one clean thread.
                     val transition = minOf(44.dp.toPx(), span * 0.5f)
                     val invTransition = if (transition > 0f) 1f / transition else 0f
-                    val step = 1.5.dp.toPx()
+                    // The curves are long and gentle: joined at this distance they stray from the
+                    // true line by a twentieth of a dp. The bar's rounded tips need closer points.
+                    val step = 4.dp.toPx()
+                    val tipStep = 1.dp.toPx()
                     fun smootherstep(t: Float): Float {
                         val c = t.coerceIn(0f, 1f)
                         return c * c * c * (c * (c * 6f - 15f) + 10f)
@@ -1408,7 +1436,7 @@ fun SeekBar(
                                 1f
                             }
                             path.lineTo(x, baseY(x) - (0.5f + 0.5f * sin(x * k - phase)) * amp * envelope)
-                            x += step
+                            x += if (x < r || x + step > span - r) tipStep else step
                         }
                         path.lineTo(span, mid)
                         // Close the shape along the bar's own outline, walking
@@ -1416,11 +1444,13 @@ fun SeekBar(
                         // wave standing on the bar — filled, not a hollow line.
                         // The two edges meet at the tips (both are mid there),
                         // so the fill pinches shut at the ends and never spills.
-                        var bx = span - step
-                        while (bx > 0f) {
-                            path.lineTo(bx, baseY(bx))
-                            bx -= step
-                        }
+                        // Between the tips the bar's edge is straight: one line covers it.
+                        var bx = span - tipStep
+                        while (bx > span - r) { path.lineTo(bx, baseY(bx)); bx -= tipStep }
+                        path.lineTo(span - r, topY)
+                        path.lineTo(r, topY)
+                        bx = r - tipStep
+                        while (bx > 0f) { path.lineTo(bx, baseY(bx)); bx -= tipStep }
                         path.lineTo(0f, mid)
                         path.close()
                     }
@@ -2008,11 +2038,13 @@ private fun Modifier.hiddenWhilePulled(): Modifier = graphicsLayer {
     else com.opentune.ui.components.LiquidStart.miniCoverAlpha()
 }
 
+/** The steps the mini player's ring goes round in: a thousandth of the way is under half a pixel. */
+internal const val RING_STEPS = 1_000
+
 /** A circle that fills clockwise from the top as [progress] goes 0 to 1. */
 @Composable
 private fun ProgressRing(progress: () -> Float, color: Color, track: Color, stroke: Dp, modifier: Modifier = Modifier) {
-    // A small ring: a thousandth of the way round is under half a pixel.
-    val shown = com.opentune.ui.components.rememberStepped({ 1_000 }, progress)
+    val shown = com.opentune.ui.components.rememberStepped({ RING_STEPS }, progress)
     // Its own layer: the ring redraws as the song plays, the glass under it needn't.
     Canvas(modifier.graphicsLayer()) {
         val w = stroke.toPx()
