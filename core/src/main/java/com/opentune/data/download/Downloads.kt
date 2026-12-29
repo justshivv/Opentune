@@ -604,7 +604,7 @@ object Downloads {
         levelling: Boolean = AppSettings.playback.value.loudnessNormalization,
         charging: Boolean = battery?.isCharging == true,
         saver: Boolean = power?.isPowerSaveMode == true,
-        playing: Boolean = audio?.isMusicActive == true,
+        playing: Boolean = com.opentune.playback.SongFirst.playing || audio?.isMusicActive == true,
         warm: Boolean = batteryWarm(),
     ): Boolean = levelling && charging && !saver && !playing && !warm
 

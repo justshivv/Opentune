@@ -68,6 +68,17 @@ class LoudnessMeasuringTest {
         assertFalse(Downloads.backgroundMeasuring(levelling = true, charging = true, saver = false, playing = false, warm = true))
     }
 
+    /** With the volume at nothing the system says no music plays; the app's own player knows better. */
+    @Test fun backgroundMeasuringWaitsForTheAppsOwnPlayer() {
+        assertTrue(Downloads.backgroundMeasuring(levelling = true, charging = true, saver = false, warm = false))
+        com.opentune.playback.SongFirst.playing = true
+        try {
+            assertFalse(Downloads.backgroundMeasuring(levelling = true, charging = true, saver = false, warm = false))
+        } finally {
+            com.opentune.playback.SongFirst.playing = false
+        }
+    }
+
     @Test fun aRecordedSourceFlagWinsOverTheGuess() {
         val youtube = DownloadEntry(SongRef.of(Song("y", "Song", "Artist", null)))
         assertTrue(youtube.isYouTubeFile)

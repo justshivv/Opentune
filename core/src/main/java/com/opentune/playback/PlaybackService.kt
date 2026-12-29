@@ -1588,6 +1588,7 @@ class PlaybackService : MediaLibraryService() {
      */
     private fun publishSongPlaying() {
         val p = mediaSession?.player
+        SongFirst.playing = p is ExoPlayer && p.playWhenReady && (p.playbackState == Player.STATE_BUFFERING || p.playbackState == Player.STATE_READY)
         SongFirst.waiting(p is ExoPlayer && p.playWhenReady && p.playbackState == Player.STATE_BUFFERING &&
             p.currentMediaItem?.localConfiguration?.uri?.scheme != "file")
         PlaybackRequests.publishSongPlaying(
@@ -1647,6 +1648,7 @@ class PlaybackService : MediaLibraryService() {
             com.opentune.playback.nativeout.NativeOutputProvider.onBitPerfectDsp = null
         }
         SongFirst.waiting(false)
+        SongFirst.playing = false
         handBack(resume = false)
         // The card comes down with the service, and the session closes with it,
         // now: a socket left to die on its own keeps the card up until Discord's
