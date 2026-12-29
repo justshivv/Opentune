@@ -5213,7 +5213,8 @@ class PlaybackService : MediaLibraryService() {
             // On Wi-Fi too, at the edge of its reach: there it may also be that file's server, and the hold is soon over.
             val mobile = ExternalStreams.onMobileData()
             if (rendition.picked) continue
-            if (!draining.look(uri.toString(), player.bufferedPosition - player.currentPosition, player.isLoading)) continue
+            // How it came in on one connection says nothing about the other.
+            if (!draining.look("$mobile $uri", player.bufferedPosition - player.currentPosition, player.isLoading)) continue
             Log.w(TAG, "Lossless stream for $id is running out at ${player.currentPosition}ms; moving to normal quality")
             tooSlowFor = id
             stalls = id to 0
