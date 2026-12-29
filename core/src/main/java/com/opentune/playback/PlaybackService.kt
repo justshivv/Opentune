@@ -5222,7 +5222,7 @@ class PlaybackService : MediaLibraryService() {
             upgradeAsked = false
             NerdStats.onUpgrade(null)
             if (player.duration > 0 && player.duration - player.currentPosition < UPGRADE_MIN_REMAINING_MS) continue
-            upgradeJob = scope.launch { swapToUpgrade(player, id, fallbackUri(id, uri, lossless = false), quiet = true) }
+            upgradeJob = scope.launch { swapToUpgrade(player, id, fallbackUri(id, uri), quiet = true) }
         }
     }
 
@@ -5366,7 +5366,8 @@ class PlaybackService : MediaLibraryService() {
      * song, and YouTube's own only when there's neither. It went straight to YouTube when
      * JioSaavn's link was more than a few minutes old.
      */
-    private fun fallbackUri(mediaId: String, failed: android.net.Uri?, lossless: Boolean = !ExternalStreams.slowHold()): android.net.Uri {
+    private fun fallbackUri(mediaId: String, failed: android.net.Uri?): android.net.Uri {
+        val lossless = !ExternalStreams.slowHold() && mediaId != tooSlowFor
         beforeSwap?.takeIf { it.first == mediaId }?.second?.takeIf { it != failed }
             ?.let(::externalStreamKeyOf)?.takeIf { key -> ExternalStreams.get(mediaId, key)?.let { lossless || !it.lossless } == true }
             ?.let { return externalStreamUri(mediaId, it) }

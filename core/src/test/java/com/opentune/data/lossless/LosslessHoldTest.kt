@@ -45,6 +45,14 @@ class LosslessHoldTest {
 
     private fun looks(vararg ahead: Long, loading: Boolean = true) = Draining().let { d -> ahead.map { d.look("a", it, loading) }.last() }
 
+    @Test fun theSameStreamTriedAgainIsJudgedAfresh() {
+        val draining = Draining()
+        fun looks(vararg ahead: Long) = ahead.map { draining.look("a", it, true) }.last()
+        assertTrue(looks(18_000, 17_200, 16_400, 15_500, 14_600, 13_700, 12_800, 11_900))
+        assertFalse("back on it and filling", looks(10_000))
+        assertTrue("running out again", looks(14_500, 14_100, 13_700, 13_300, 12_900, 12_500, 12_100, 11_700))
+    }
+
     @Test fun aStreamRunningOutIsNoticedBeforeItStops() {
         assertTrue(looks(18_000, 17_200, 16_400, 15_500, 14_600, 13_700, 12_800, 11_900))
         assertTrue("slowly too", looks(14_400, 14_050, 13_700, 13_350, 13_000, 12_650, 12_300, 11_950))

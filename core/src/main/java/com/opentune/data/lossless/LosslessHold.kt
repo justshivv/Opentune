@@ -59,7 +59,10 @@ internal class Draining {
         if (!loading) return false
         ahead.addLast(aheadMs)
         if (ahead.size > LOOKS) ahead.removeFirst()
-        return ahead.size == LOOKS && aheadMs < LOW_MS && ahead.first() - aheadMs >= FALLEN_MS
+        val runningOut = ahead.size == LOOKS && aheadMs < LOW_MS && ahead.first() - aheadMs >= FALLEN_MS
+        // Told once: the same stream tried again later is judged afresh.
+        if (runningOut) ahead.clear()
+        return runningOut
     }
 
     companion object {
