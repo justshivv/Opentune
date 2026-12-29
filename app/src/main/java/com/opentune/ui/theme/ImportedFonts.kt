@@ -18,7 +18,7 @@ internal object ImportedFonts {
         val resolver = context.contentResolver
         val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
             if (cursor.moveToFirst()) cursor.getString(0) else null
-        }.orEmpty().ifBlank { uri.lastPathSegment.orEmpty() }.take(100)
+        }.orEmpty().ifBlank { uri.lastPathSegment.orEmpty() }
         require(name.endsWith(".ttf", true) || name.endsWith(".otf", true)) { "Choose a .ttf or .otf font file." }
         val id = UUID.randomUUID().toString()
         val dir = File(context.filesDir, "fonts").apply { mkdirs() }
@@ -39,7 +39,7 @@ internal object ImportedFonts {
             // Validate using Android's actual font parser before storing the selection.
             if (android.os.Build.VERSION.SDK_INT >= 29) android.graphics.fonts.Font.Builder(destination).build()
             requireNotNull(Typeface.Builder(destination).build()) { "Android could not read this font." }
-            return id to name
+            return id to name.take(100)
         } catch (error: Exception) {
             destination.delete()
             throw error
