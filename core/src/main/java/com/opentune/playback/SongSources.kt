@@ -18,7 +18,10 @@ import com.opentune.data.Http
 import com.opentune.data.innertube.StreamResolver
 import com.opentune.data.lossless.ExternalStreams
 import java.io.IOException
+import java.net.SocketTimeoutException
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.runBlocking
+import okhttp3.OkHttpClient
 
 /**
  * Where songs are read from: an `opentune://track/<id>` item through the
@@ -36,7 +39,7 @@ class SongSources(context: Context) {
     // stream URL is bound to the connection context of the request that
     // minted it, so a separate HTTP stack here risks a 403 on playback.
     // No fixed User-Agent: [resolveTrack] sends the minting client's own.
-    private val refusing = RefusalReportingDataSource.Factory(OkHttpDataSource.Factory(Http.client))
+    private val refusing = RefusalReportingDataSource.Factory(OkHttpDataSource.Factory(songClient(Http.client)))
     // An add-on's file that answers HTTP 429 is waited on and asked again, and one that
     // refuses its link gets a new link from the add-on, rather than the song falling back.
     // A request the player has stopped reading is ended, and the rest asked for when it reads
@@ -74,6 +77,18 @@ class SongSources(context: Context) {
     val routing: DataSource.Factory = SchemeRoutingDataSource.Factory(streams = cached, local = direct)
 }
 
+/**
+ * [base] with less patience for YouTube's media servers: they answer at once or not at all, and
+ * thirty seconds on a connection that went silent is longer than the song has buffered. An
+ * add-on's server may need its time, so it keeps [base]'s. Same connections, see [Http].
+ */
+internal fun songClient(base: OkHttpClient, silenceMs: Int = 8_000): OkHttpClient = base.newBuilder()
+    .addInterceptor { chain ->
+        val patience = if (chain.request().url.host.endsWith(".googlevideo.com")) chain.withReadTimeout(silenceMs, TimeUnit.MILLISECONDS) else chain
+        patience.proceed(chain.request())
+    }
+    .build()
+
 /** Swaps an `opentune://track/<id>` spec for the stream URL it stands for, with the headers that URL needs. */
 @OptIn(UnstableApi::class)
 internal fun resolveTrack(dataSpec: DataSpec): DataSpec {
@@ -104,9 +119,11 @@ internal fun resolveTrack(dataSpec: DataSpec): DataSpec {
  * Tells [StreamResolver] when googlevideo refuses a URL it handed out, so
  * the cached URL is dropped and the next attempt resolves a new one, and when
  * one opens so a successful play clears any earlier video refusal count.
+ * After a timeout it closes the connections nobody is using, the silent one among
+ * them, so the player's next try, which comes at once, opens a new one.
  */
 @OptIn(UnstableApi::class)
-private class RefusalReportingDataSource(
+internal class RefusalReportingDataSource(
     private val upstream: HttpDataSource,
 ) : DataSource by upstream {
     // Passed on by hand: Kotlin's `by` skips DataSource's Java default for this one, which
@@ -118,6 +135,21 @@ private class RefusalReportingDataSource(
     } catch (e: HttpDataSource.InvalidResponseCodeException) {
         StreamResolver.onPlaybackRefused(dataSpec.uri.toString(), e.responseCode)
         throw e
+    } catch (e: HttpDataSource.HttpDataSourceException) {
+        throw e.also(::dropSilent)
+    }
+
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int = try {
+        upstream.read(buffer, offset, length)
+    } catch (e: HttpDataSource.HttpDataSourceException) {
+        throw e.also(::dropSilent)
+    }
+
+    private fun dropSilent(e: HttpDataSource.HttpDataSourceException) {
+        if (e.cause !is SocketTimeoutException) return
+        // Its own is in use until it's closed; closing twice is harmless.
+        runCatching { upstream.close() }
+        Http.client.connectionPool.evictAll()
     }
 
     class Factory(private val upstream: HttpDataSource.Factory) : DataSource.Factory {

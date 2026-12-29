@@ -65,6 +65,8 @@ object DataPolicy {
         recompute()
         runCatching {
             cm.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+                // Another network, or the same one back: what was open before may never answer again.
+                override fun onAvailable(network: Network) = Http.client.connectionPool.evictAll()
                 override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) =
                     onNetwork(meteredFrom(networkCapabilities, cm))
                 override fun onLost(network: Network) = onNetwork(AppSettings.onMeteredNetwork())

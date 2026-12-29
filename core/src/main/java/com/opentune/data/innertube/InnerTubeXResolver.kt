@@ -181,7 +181,9 @@ object InnerTubeXResolver {
         install(HttpTimeout) {
             requestTimeoutMillis = 30_000
             connectTimeoutMillis = 15_000
-            socketTimeoutMillis = 20_000
+            // Under the 8 seconds InnerTubeX gives a player request, so OkHttp sees the silence and
+            // drops the connection (see Innertube's PLAYER_SILENCE_MS).
+            socketTimeoutMillis = 7_000
         }
         expectSuccess = false
     }

@@ -481,6 +481,13 @@ object Innertube {
     /** See [postPlayer] — the per-request ceiling on the walk's hot path. */
     private const val PLAYER_TIMEOUT_MS = 6_000L
 
+    /**
+     * Just under [PLAYER_TIMEOUT_MS], so a request nothing answers ends in OkHttp's own timeout.
+     * One the app cancels tells OkHttp nothing: it kept a connection that had gone silent, and
+     * every client after it was asked over the same one.
+     */
+    private const val PLAYER_SILENCE_MS = 5_000L
+
     private val client = HttpClient(OkHttp) {
         // Same OkHttp instance ExoPlayer streams through — see Http.
         engine { preconfigured = com.opentune.data.Http.client }
@@ -1561,7 +1568,10 @@ object Innertube {
         if (authenticated && cookie != null) ensureSessionScope()
         val session = scope
         return client.post("${playerClient.apiBase()}/player") {
-            timeout { requestTimeoutMillis = PLAYER_TIMEOUT_MS }
+            timeout {
+                requestTimeoutMillis = PLAYER_TIMEOUT_MS
+                socketTimeoutMillis = PLAYER_SILENCE_MS
+            }
             contentType(ContentType.Application.Json)
             parameter("prettyPrint", "false")
             header("User-Agent", playerClient.userAgent)
