@@ -67,6 +67,12 @@ class RelayHealthTest {
         assertEquals(first, RelayHealth.ranked(urls, spread = a).last())
     }
 
+    // It wants paying for Connect's messages, and being refused there would drop it for rooms as well.
+    @Test fun connectLeavesOutTheRelayThatChargesForItsMessages() {
+        assertTrue("wss://offchain.pub" in Together.RELAYS)
+        assertEquals(Together.RELAYS.filterNot { "offchain.pub" in it }, Together.CONNECT_RELAYS)
+    }
+
     @Test fun aWaitAskedForIsRead() {
         assertEquals(30_000L, Refusal.retryAfter("rate-limited: try again in 30 seconds"))
         assertEquals(5 * 60_000L, Refusal.retryAfter("slow down, retry after 5 min"))

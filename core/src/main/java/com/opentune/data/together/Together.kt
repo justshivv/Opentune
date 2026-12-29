@@ -62,6 +62,14 @@ object Together {
         "wss://nostr-pub.wellorder.net",
     )
 
+    /**
+     * The relays for Connect and pairing. offchain.pub stopped passing their messages on for free on
+     * 28 December 2026 (issue 318): it turns down a pool that asks for them alone, which would have it
+     * dropped for rooms too, and says nothing to one that also asks for stored events, which would go
+     * on counting it as heard. Rooms and sign-in are still free there.
+     */
+    val CONNECT_RELAYS = RELAYS - "wss://offchain.pub"
+
     enum class Phase { Connecting, FindingHost, Waiting, Live, LostHost, Ended }
 
     data class ChatLine(

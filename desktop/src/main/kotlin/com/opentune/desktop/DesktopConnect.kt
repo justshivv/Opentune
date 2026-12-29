@@ -434,7 +434,7 @@ internal object DesktopConnect {
             var relays: RelayPool? = null
             val made = withContext(Dispatchers.Default) {
                 addonMail = if (sharingAddons) AddonMail(g.secret) else null
-                val pool = RelayPool(Together.RELAYS, listOfNotNull(filter, addonMail?.filter()), spread = g.tag)
+                val pool = RelayPool(Together.CONNECT_RELAYS, listOfNotNull(filter, addonMail?.filter()), spread = g.tag)
                 relays = pool
                 ConnectSession(
                     group = g,

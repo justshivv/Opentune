@@ -184,7 +184,7 @@ object WatchPairing {
     }.getOrNull()
 
     internal fun transportFor(code: WatchCode): RoomTransport = RelayPool(
-        Together.RELAYS,
+        Together.CONNECT_RELAYS,
         buildJsonObject {
             put("kinds", JsonArray(listOf(JsonPrimitive(ConnectSession.KIND))))
             put("#t", JsonArray(listOf(JsonPrimitive(code.tag))))

@@ -197,7 +197,7 @@ object ConnectDoor {
     private val json = Json { ignoreUnknownKeys = true }
     private val random = SecureRandom()
 
-    internal fun transportFor(tags: List<String>): RoomTransport = RelayPool(Together.RELAYS, filter(tags))
+    internal fun transportFor(tags: List<String>): RoomTransport = RelayPool(Together.CONNECT_RELAYS, filter(tags))
 
     internal fun filter(tags: List<String>) = buildJsonObject {
         put("kinds", JsonArray(listOf(JsonPrimitive(ConnectSession.KIND))))
