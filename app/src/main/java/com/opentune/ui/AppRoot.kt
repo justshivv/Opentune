@@ -1213,6 +1213,7 @@ fun AppRoot(vm: PlayerViewModel, mountStage: Int = Int.MAX_VALUE) {
                         onTogether = { nav.navigate("together") },
                         onEqualizer = { nav.navigate("equalizer") },
                         onDevices = { nav.navigate("connect") },
+                        onAudioEffects = { nav.navigate("settings?page=audio-effects") },
                         docked = true,
                     )
                 }
@@ -1244,6 +1245,7 @@ fun AppRoot(vm: PlayerViewModel, mountStage: Int = Int.MAX_VALUE) {
                     onTogether = { fromPlayer { nav.navigate("together") } },
                     onEqualizer = { fromPlayer { nav.navigate("equalizer") } },
                     onDevices = { fromPlayer { nav.navigate("connect") } },
+                    onAudioEffects = { fromPlayer { nav.navigate("settings?page=audio-effects") } },
                 )
             }
             // The player and the floating hosts mount last: the page

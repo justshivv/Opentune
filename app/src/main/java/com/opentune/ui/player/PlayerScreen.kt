@@ -236,10 +236,11 @@ fun PlayerScreen(
     onCollapse: () -> Unit,
     /** True while the player sits fully open, not being dragged down. */
     onCovering: (Boolean) -> Unit = {},
-    onTogether: () -> Unit = {},
-    onEqualizer: () -> Unit = {},
-    onAudioEffects: () -> Unit = {},
-    onDevices: () -> Unit = {},
+    // Where its buttons lead: no defaults, so one left unconnected is not a button that does nothing.
+    onTogether: () -> Unit,
+    onEqualizer: () -> Unit,
+    onAudioEffects: () -> Unit,
+    onDevices: () -> Unit,
     /** Docked beside the page on a large screen; see [PlayerLayout]. */
     docked: Boolean = false,
 ) {
