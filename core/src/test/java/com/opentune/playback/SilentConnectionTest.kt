@@ -104,8 +104,19 @@ class SilentConnectionTest {
             override fun createSocket(host: InetAddress?, port: Int) = createSocket()
             override fun createSocket(address: InetAddress?, port: Int, localAddress: InetAddress?, localPort: Int) = createSocket()
         }).build()
-        assertThrows(SocketTimeoutException::class.java) { refusing.newCall(Request.Builder().url("http://away.example/").build()).execute() }
+        assertThrows(SocketTimeoutException::class.java) { refusing.newCall(Request.Builder().url("http://www.youtube.com/").build()).execute() }
         assertEquals(1, Http.client.connectionPool.connectionCount())
+    }
+
+    @Test fun aSlowServerElsewhereLeavesThemAlone() = Server(whole).use { other ->
+        Server("").use { server ->
+            leaveOneOpen(other)
+            assertThrows(SocketTimeoutException::class.java) {
+                Http.impatient(local, 200) { true }.newCall(Request.Builder().url("http://lyrics.example:${server.port}/").build()).execute()
+            }
+            // The idle one, and its own.
+            assertTrue(Http.client.connectionPool.connectionCount() >= 1)
+        }
     }
 
     @Test fun anotherServerKeepsItsTime() = Server(cutShort).use { server ->

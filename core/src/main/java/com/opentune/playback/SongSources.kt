@@ -18,7 +18,6 @@ import com.opentune.data.Http
 import com.opentune.data.innertube.StreamResolver
 import com.opentune.data.lossless.ExternalStreams
 import java.io.IOException
-import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 
@@ -81,12 +80,8 @@ class SongSources(context: Context) {
  * thirty seconds on a connection that went silent is longer than the song has buffered. An
  * add-on's server may need its time, so it keeps [base]'s. Same connections, see [Http].
  */
-internal fun songClient(base: OkHttpClient, silenceMs: Int = 8_000): OkHttpClient = base.newBuilder()
-    .addInterceptor { chain ->
-        val patience = if (chain.request().url.host.endsWith(".googlevideo.com")) chain.withReadTimeout(silenceMs, TimeUnit.MILLISECONDS) else chain
-        patience.proceed(chain.request())
-    }
-    .build()
+internal fun songClient(base: OkHttpClient, silenceMs: Int = 8_000): OkHttpClient =
+    Http.impatient(base, silenceMs) { it.host.endsWith(".googlevideo.com") }
 
 /** Swaps an `opentune://track/<id>` spec for the stream URL it stands for, with the headers that URL needs. */
 @OptIn(UnstableApi::class)

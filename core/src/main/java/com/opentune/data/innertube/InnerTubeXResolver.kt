@@ -174,16 +174,16 @@ object InnerTubeXResolver {
     // The app's own OkHttp client underneath, so the stream URL is minted on
     // the same connection setup that will fetch it.
     private val http = HttpClient(OkHttp) {
-        engine { preconfigured = Http.client }
+        // Under the 8 seconds InnerTubeX gives a player request, so OkHttp sees the silence and lets
+        // go of the connection (see Innertube's PLAYER_SILENCE_MS). Player scripts keep their time.
+        engine { preconfigured = Http.impatient(Http.client, 7_000) { it.encodedPath.endsWith("/player") } }
         install(ContentNegotiation) {
             json(Json { ignoreUnknownKeys = true; explicitNulls = false; encodeDefaults = true })
         }
         install(HttpTimeout) {
             requestTimeoutMillis = 30_000
             connectTimeoutMillis = 15_000
-            // Under the 8 seconds InnerTubeX gives a player request, so OkHttp sees the silence and
-            // drops the connection (see Innertube's PLAYER_SILENCE_MS).
-            socketTimeoutMillis = 7_000
+            socketTimeoutMillis = 20_000
         }
         expectSuccess = false
     }
