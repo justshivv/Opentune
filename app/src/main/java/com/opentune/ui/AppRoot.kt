@@ -266,6 +266,7 @@ fun AppRoot(vm: PlayerViewModel, mountStage: Int = Int.MAX_VALUE) {
     if (mountStage >= MOUNT_HOSTS && update == null) com.opentune.ui.connect.AccountSyncAsk()
     if (mountStage >= MOUNT_HOSTS && update == null) com.opentune.ui.connect.AddonSyncAsk()
     if (mountStage >= MOUNT_HOSTS) com.opentune.ui.connect.AddonArrivals()
+    if (mountStage >= MOUNT_HOSTS) com.opentune.ui.library.DownloadNoticeAsk()
     if (mountStage >= MOUNT_HOSTS) update?.let { r ->
         com.opentune.ui.settings.UpdateDialog(
             r,
@@ -529,6 +530,7 @@ fun AppRoot(vm: PlayerViewModel, mountStage: Int = Int.MAX_VALUE) {
             is LinkTarget.TvRemote -> { playerOpen = false; com.opentune.ui.remote.RemoteCodes.pending.value = link.code; nav.navigate("tv-remote") { launchSingleTop = true } }
             is LinkTarget.Recognize -> { playerOpen = false; nav.navigate("recognize?listen=true") { launchSingleTop = true } }
             is LinkTarget.Player -> playerOpen = true
+            is LinkTarget.Downloads -> { playerOpen = false; nav.navigate("downloads") { launchSingleTop = true } }
             is LinkTarget.Search -> {
                 playerOpen = false
                 nav.navigate(SEARCH_ROUTE) { launchSingleTop = true }
