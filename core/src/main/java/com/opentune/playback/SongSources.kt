@@ -18,7 +18,6 @@ import com.opentune.data.Http
 import com.opentune.data.innertube.StreamResolver
 import com.opentune.data.lossless.ExternalStreams
 import java.io.IOException
-import java.net.SocketTimeoutException
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
@@ -119,11 +118,9 @@ internal fun resolveTrack(dataSpec: DataSpec): DataSpec {
  * Tells [StreamResolver] when googlevideo refuses a URL it handed out, so
  * the cached URL is dropped and the next attempt resolves a new one, and when
  * one opens so a successful play clears any earlier video refusal count.
- * After a timeout it closes the connections nobody is using, the silent one among
- * them, so the player's next try, which comes at once, opens a new one.
  */
 @OptIn(UnstableApi::class)
-internal class RefusalReportingDataSource(
+private class RefusalReportingDataSource(
     private val upstream: HttpDataSource,
 ) : DataSource by upstream {
     // Passed on by hand: Kotlin's `by` skips DataSource's Java default for this one, which
@@ -135,22 +132,6 @@ internal class RefusalReportingDataSource(
     } catch (e: HttpDataSource.InvalidResponseCodeException) {
         StreamResolver.onPlaybackRefused(dataSpec.uri.toString(), e.responseCode)
         throw e
-    } catch (e: HttpDataSource.HttpDataSourceException) {
-        throw e.also(::dropSilent)
-    }
-
-    override fun read(buffer: ByteArray, offset: Int, length: Int): Int = try {
-        upstream.read(buffer, offset, length)
-    } catch (e: HttpDataSource.HttpDataSourceException) {
-        throw e.also(::dropSilent)
-    }
-
-    private fun dropSilent(e: HttpDataSource.HttpDataSourceException) {
-        // An open's timeout comes wrapped in others, a read's doesn't.
-        if (generateSequence<Throwable>(e) { it.cause }.none { it is SocketTimeoutException }) return
-        // Its own is in use until it's closed; closing twice is harmless.
-        runCatching { upstream.close() }
-        Http.client.connectionPool.evictAll()
     }
 
     class Factory(private val upstream: HttpDataSource.Factory) : DataSource.Factory {

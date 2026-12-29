@@ -482,9 +482,9 @@ object Innertube {
     private const val PLAYER_TIMEOUT_MS = 6_000L
 
     /**
-     * Just under [PLAYER_TIMEOUT_MS], so a request nothing answers ends in OkHttp's own timeout.
-     * One the app cancels tells OkHttp nothing: it kept a connection that had gone silent, and
-     * every client after it was asked over the same one.
+     * Just under [PLAYER_TIMEOUT_MS], so a request nothing answers ends in OkHttp's own timeout,
+     * and its connection is let go of (see [com.opentune.data.Http]). Cancelled at the ceiling, it
+     * wasn't: every client after it was asked over the same silent connection.
      */
     private const val PLAYER_SILENCE_MS = 5_000L
 

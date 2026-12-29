@@ -1,11 +1,6 @@
 package com.opentune.playback
 
 import android.net.ConnectivityManager
-import android.net.Uri
-import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.DataSpec
-import androidx.media3.datasource.HttpDataSource
-import androidx.media3.datasource.okhttp.OkHttpDataSource
 import com.opentune.data.DataPolicy
 import com.opentune.data.Http
 import java.io.Closeable
@@ -33,7 +28,6 @@ import org.robolectric.shadows.ShadowNetwork
 /** Connections that stay open and never answer again: how they're noticed, and let go of. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = android.app.Application::class)
-@androidx.annotation.OptIn(UnstableApi::class)
 class SilentConnectionTest {
     /** Answers each request with [answer] and says nothing more. */
     private class Server(private val answer: String) : Closeable {
@@ -83,30 +77,35 @@ class SilentConnectionTest {
         assertEquals(0, Http.client.connectionPool.connectionCount())
     }
 
-    @Test fun aSongThatGoesSilentPartwayLetsGoOfTheConnections() = Server(whole).use { other ->
-        Server(cutShort).use { server ->
+    /** A song's request, given up on after 200 ms without a byte, while another server's connection is idle. */
+    private fun silentOn(answer: String) = Server(whole).use { other ->
+        Server(answer).use { server ->
             leaveOneOpen(other)
-            val source = RefusalReportingDataSource.Factory(OkHttpDataSource.Factory(songClient(local, silenceMs = 200))).createDataSource()
-            source.open(DataSpec(Uri.parse("http://rr1---sn-test.googlevideo.com:${server.port}/videoplayback")))
-            val e = assertThrows(HttpDataSource.HttpDataSourceException::class.java) {
-                val buffer = ByteArray(16)
-                while (source.read(buffer, 0, buffer.size) != -1) Unit
+            assertThrows(SocketTimeoutException::class.java) {
+                songClient(local, silenceMs = 200).newCall(Request.Builder().url("http://rr1---sn-test.googlevideo.com:${server.port}/").build())
+                    .execute().use { it.body.string() }
             }
-            assertTrue("${e.cause}", e.cause is SocketTimeoutException)
             assertEquals(0, Http.client.connectionPool.connectionCount())
-            source.close()
         }
     }
 
-    @Test fun aSongThatIsNeverAnsweredLetsGoOfThemToo() = Server(whole).use { other ->
-        Server("").use { server ->
-            leaveOneOpen(other)
-            val source = RefusalReportingDataSource.Factory(OkHttpDataSource.Factory(songClient(local, silenceMs = 200))).createDataSource()
-            assertThrows(HttpDataSource.HttpDataSourceException::class.java) {
-                source.open(DataSpec(Uri.parse("http://rr1---sn-test.googlevideo.com:${server.port}/videoplayback")))
+    @Test fun aSongThatGoesSilentPartwayLetsGoOfTheConnections() = silentOn(cutShort)
+
+    @Test fun aRequestThatIsNeverAnsweredLetsGoOfThemToo() = silentOn("")
+
+    @Test fun aServerThatCannotBeReachedLeavesThemAlone() = Server(whole).use { other ->
+        leaveOneOpen(other)
+        val refusing = local.newBuilder().socketFactory(object : javax.net.SocketFactory() {
+            override fun createSocket() = object : Socket() {
+                override fun connect(endpoint: java.net.SocketAddress?, timeout: Int) = throw SocketTimeoutException("connect timed out")
             }
-            assertEquals(0, Http.client.connectionPool.connectionCount())
-        }
+            override fun createSocket(host: String?, port: Int) = createSocket()
+            override fun createSocket(host: String?, port: Int, localHost: InetAddress?, localPort: Int) = createSocket()
+            override fun createSocket(host: InetAddress?, port: Int) = createSocket()
+            override fun createSocket(address: InetAddress?, port: Int, localAddress: InetAddress?, localPort: Int) = createSocket()
+        }).build()
+        assertThrows(SocketTimeoutException::class.java) { refusing.newCall(Request.Builder().url("http://away.example/").build()).execute() }
+        assertEquals(1, Http.client.connectionPool.connectionCount())
     }
 
     @Test fun anotherServerKeepsItsTime() = Server(cutShort).use { server ->
