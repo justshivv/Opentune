@@ -146,7 +146,8 @@ internal class RefusalReportingDataSource(
     }
 
     private fun dropSilent(e: HttpDataSource.HttpDataSourceException) {
-        if (e.cause !is SocketTimeoutException) return
+        // An open's timeout comes wrapped in others, a read's doesn't.
+        if (generateSequence<Throwable>(e) { it.cause }.none { it is SocketTimeoutException }) return
         // Its own is in use until it's closed; closing twice is harmless.
         runCatching { upstream.close() }
         Http.client.connectionPool.evictAll()

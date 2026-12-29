@@ -98,6 +98,17 @@ class SilentConnectionTest {
         }
     }
 
+    @Test fun aSongThatIsNeverAnsweredLetsGoOfThemToo() = Server(whole).use { other ->
+        Server("").use { server ->
+            leaveOneOpen(other)
+            val source = RefusalReportingDataSource.Factory(OkHttpDataSource.Factory(songClient(local, silenceMs = 200))).createDataSource()
+            assertThrows(HttpDataSource.HttpDataSourceException::class.java) {
+                source.open(DataSpec(Uri.parse("http://rr1---sn-test.googlevideo.com:${server.port}/videoplayback")))
+            }
+            assertEquals(0, Http.client.connectionPool.connectionCount())
+        }
+    }
+
     @Test fun anotherServerKeepsItsTime() = Server(cutShort).use { server ->
         val client = songClient(local.newBuilder().readTimeout(1_500, java.util.concurrent.TimeUnit.MILLISECONDS).build(), silenceMs = 200)
         fun silentFor(host: String): Long {
