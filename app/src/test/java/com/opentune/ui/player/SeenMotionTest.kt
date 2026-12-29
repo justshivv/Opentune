@@ -96,4 +96,23 @@ class SeenMotionTest {
             assertTrue(moved <= waveMoved(13f, 2.4f, 0.05f, 0.4f, 0.55f) + 1e-4)
         }
     }
+
+    @Test fun theLightOnTheBadgeRestsBetweenItsPasses() {
+        compose.mainClock.autoAdvance = false
+        val seen = mutableListOf<Float>()
+        compose.setContent {
+            val at = rememberRestingSweep()
+            Reader { seen += at.value }
+        }
+        fun run(ms: Long): Int {
+            val before = seen.size
+            repeat((ms / 16).toInt()) { compose.mainClock.advanceTimeByFrame(); compose.waitForIdle() }
+            return seen.size - before
+        }
+        assertTrue("it crosses", run(3_000) > 100)
+        assertEquals("gone past the end", 1.15f, seen.last(), 0f)
+        assertEquals("nothing moves while it rests", 0, run(SWEEP_REST_MS - 1_000))
+        assertTrue("and it comes again", run(2_500) > 50)
+        assertTrue(seen.last() < 1.15f)
+    }
 }
