@@ -849,6 +849,7 @@ fun AppRoot(vm: PlayerViewModel, mountStage: Int = Int.MAX_VALUE) {
                                         onRecognize = { pages.open("recognize") },
                                         covered = playerCovers,
                                         onOpenSpeedDial = { pages.open("speed-dial") },
+                                        onOpenDownloads = libraryNav.downloads,
                                     )
                                 }
                                 page("speed-dial") {

@@ -217,7 +217,7 @@ internal object LibraryPins {
 private const val YT_PLAYLISTS = "library:ytPlaylists"
 
 /** Wide enough that two and a bit show across a phone, as in the other music apps. */
-private val TILE_WIDTH = 168.dp
+internal val TILE_WIDTH = 168.dp
 private val ARTIST_TILE_WIDTH = 104.dp
 
 /**
@@ -562,6 +562,7 @@ fun LibraryScreen(contentPadding: PaddingValues, actions: SongActions, nav: Libr
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
             )
         }
+        item(key = "offline-downloads") { OfflineDownloads(actions, nav.downloads) }
         if (recentSongs.isNotEmpty()) {
             item(key = "recent-head") {
                 SectionHeader("Recently played", action = {
@@ -1256,7 +1257,7 @@ private fun ArtistTile(artist: com.opentune.data.releases.NewReleases.Followed, 
 
 /** A recently played song on Library's shelf: its cover, its name and artist under it. A tap plays the shelf from that song. The song the player has now wears a small badge of level bars over its corner: dancing while it plays, resting low while it is paused. */
 @Composable
-private fun RecentTile(song: Song, modifier: Modifier = Modifier, current: Boolean = false, playing: Boolean = false, onPlay: () -> Unit) {
+internal fun RecentTile(song: Song, modifier: Modifier = Modifier, current: Boolean = false, playing: Boolean = false, onPlay: () -> Unit) {
     Column(modifier.clip(MaterialTheme.shapes.medium).then(Modifier.menuClickable(onClick = onPlay, onLongClick = {})).padding(6.dp)) {
         Box {
             Artwork(song.thumbnailUrl.artworkAt(CARD_ART_PX), Modifier.fillMaxWidth().aspectRatio(1f), MaterialTheme.shapes.medium)

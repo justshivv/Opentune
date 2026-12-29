@@ -132,6 +132,8 @@ fun HomeScreen(
     covered: Boolean = false,
     /** Opens every Speed dial pick on a page of its own. */
     onOpenSpeedDial: () -> Unit = {},
+    /** Opens Downloads, from its songs shown here while offline. */
+    onOpenDownloads: (() -> Unit)? = null,
 ) {
     val platform = "android"
     val runtime by com.opentune.data.config.RemoteConfig.state.collectAsState()
@@ -430,6 +432,10 @@ fun HomeScreen(
                     seed = (state as? UiState.Success<List<HomeShelf>>)?.data
                         ?.let { it + more },
                 )
+            }
+            // Offline, what still plays comes first.
+            if (sectionStage >= 1) item(key = "offline-downloads", contentType = "offline-downloads") {
+                com.opentune.ui.library.OfflineDownloads(actions, onOpenDownloads)
             }
             if (sectionStage >= 1 && ui.homeStreaks) item(key = "streaks", contentType = "streaks") { val badges = badgesHolder.value; if (badges.isNotEmpty()) StreakPills(badges) }
             // One card at a time above the music, so it starts on the first screen: the festival
