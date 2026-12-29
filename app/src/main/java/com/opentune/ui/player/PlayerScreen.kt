@@ -1920,8 +1920,10 @@ fun PlayerLayout(
                                                     // drawing every frame; they stay on their line, so coming in needs no scroll.
                                                     // One clock that asks whether they're parked: handing over a different one
                                                     // as they came out rebuilt the whole lyrics on the opening's first frame.
+                                                    // Under the queue they are as far out of sight.
+                                                    val underQueue by remember { androidx.compose.runtime.derivedStateOf { toQueue.value == 1f } }
                                                     val parkedNow by androidx.compose.runtime.rememberUpdatedState(
-                                                        hidden
+                                                        hidden || (list == Pane.QUEUE && underQueue)
                                                     )
                                                     val lyricsClock = remember(lyricsPosition) {
                                                         { if (parkedNow) lyricsPosition() / HIDDEN_LYRICS_STEP_MS * HIDDEN_LYRICS_STEP_MS else lyricsPosition() }
@@ -1947,6 +1949,7 @@ fun PlayerLayout(
                                                         shareMotion = state.coverVideo,
                                                         shareOffsetMs = offsetMs,
                                                         onSyncLine = syncLine,
+                                                        parked = { parkedNow },
                                                         playing = lyricsPlaying,
                                                         seeks = lyricsSeeks,
                                                         controlsVisible = !controlsHidden,

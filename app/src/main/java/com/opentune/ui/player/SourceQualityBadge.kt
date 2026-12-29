@@ -218,10 +218,14 @@ private fun Modifier.lightSweep(phase: State<Float>?, color: Color): Modifier =
     if (phase == null) this else graphicsLayer {
         compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen
     }.drawWithCache {
+        val half = 9.dp.toPx()
+        // Before the light comes in and after it has gone there is nothing new to draw.
+        val at = androidx.compose.runtime.derivedStateOf {
+            (phase.value * size.width).takeIf { it > -half && it < size.width + half }
+        }
         onDrawWithContent {
             drawContent()
-            val x = phase.value * size.width
-            val half = 9.dp.toPx()
+            val x = at.value ?: return@onDrawWithContent
             drawRect(
                 androidx.compose.ui.graphics.Brush.horizontalGradient(
                     0f to color.copy(alpha = 0f),

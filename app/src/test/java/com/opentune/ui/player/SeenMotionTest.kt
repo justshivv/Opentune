@@ -1,0 +1,85 @@
+package com.opentune.ui.player
+
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.test.junit4.createComposeRule
+import com.opentune.ui.components.DRIFT_MS
+import com.opentune.ui.components.driftFrame
+import com.opentune.ui.components.rememberStepped
+import com.opentune.ui.components.stepped
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/** What creeps along with the song is drawn when it has moved far enough to see, not on every frame. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], application = android.app.Application::class)
+class SeenMotionTest {
+    @get:Rule val compose = createComposeRule()
+
+    @Test fun stepsAreNeverFurtherOffThanHalfAStep() {
+        for (i in 0..1_000) assertEquals(i / 1_000f, stepped(i / 1_000f, 300), 0.5f / 300 + 1e-6f)
+        assertEquals(0f, stepped(0f, 300), 0f)
+        assertEquals(1f, stepped(1f, 300), 0f)
+        assertEquals("before the size is known", 0.12345f, stepped(0.12345f, 0), 0f)
+    }
+
+    @androidx.compose.runtime.Composable private fun Reader(read: () -> Unit) = read()
+
+    @Test fun aLineIsDrawnAgainOnlyWhenItHasMoved() {
+        val at = mutableFloatStateOf(0f)
+        val steps = mutableIntStateOf(100)
+        var drawn = 0
+        var last = -1f
+        compose.setContent {
+            val shown = rememberStepped({ steps.intValue }) { at.floatValue }
+            // Read while composing, which counts the same as reading while drawing and runs in a test.
+            Reader { last = shown(); drawn++ }
+        }
+        compose.waitForIdle()
+        val before = drawn
+        // A second of a three-minute song, frame by frame.
+        repeat(60) { compose.runOnIdle { at.floatValue += 1f / (180 * 60) }; compose.waitForIdle() }
+        assertTrue("drawn ${drawn - before} times", drawn - before <= 1)
+        compose.runOnIdle { at.floatValue = 0.5f }
+        compose.waitForIdle()
+        assertEquals(0.5f, last, 0f)
+    }
+
+    @Test fun aDriftStepsAtItsOwnPace() {
+        compose.mainClock.autoAdvance = false
+        var steps = 0
+        compose.setContent {
+            androidx.compose.runtime.LaunchedEffect(Unit) { while (true) { driftFrame(DRIFT_MS); steps++ } }
+        }
+        compose.mainClock.advanceTimeBy(2_000)
+        assertTrue("$steps steps in 2 s", steps in 15..60)
+    }
+
+    @Test fun parkedLyricsStandBetweenTheirSteps() {
+        val at = androidx.compose.runtime.mutableLongStateOf(0L)
+        val parked = androidx.compose.runtime.mutableStateOf(true)
+        val seen = mutableSetOf<Long>()
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            // Once a second while parked, as the player hands it over.
+            val clock = rememberLyricsClock({ if (parked.value) at.longValue / 1_000 * 1_000 else at.longValue }, { true }, { 0L }, Unit, { parked.value })
+            Reader { seen += clock() }
+        }
+        fun play(frames: Int) = repeat(frames) {
+            compose.runOnIdle { at.longValue += 16 }
+            compose.mainClock.advanceTimeByFrame()
+            compose.waitForIdle()
+        }
+        play(300) // 4.8 s
+        assertEquals(setOf(0L, 1_000L, 2_000L, 3_000L, 4_000L), seen)
+        compose.runOnIdle { parked.value = false }
+        play(60)
+        assertTrue("in sight they run again: ${seen.size}", seen.size > 40)
+        assertEquals(at.longValue.toFloat(), seen.last().toFloat(), 60f)
+    }
+}
