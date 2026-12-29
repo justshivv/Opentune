@@ -5210,18 +5210,19 @@ class PlaybackService : MediaLibraryService() {
             if (player.duration > 0 && player.bufferedPosition >= player.duration - 1_000) continue
             // Asked at each look while a lossless song is still coming in, so it's known which it was on when
             // the signal goes; not for any other song, as it takes several calls into Android each time.
-            // On Wi-Fi it's more likely that file's server: another's is tried once it stops (see [watchStall]).
-            if (!ExternalStreams.onMobileData() || rendition.picked) continue
+            val mobile = ExternalStreams.onMobileData()
+            if (rendition.picked) continue
             if (!draining.look(uri.toString(), player.bufferedPosition - player.currentPosition, player.isLoading)) continue
             Log.w(TAG, "Lossless stream for $id is running out at ${player.currentPosition}ms; moving to normal quality")
             tooSlowFor = id
             stalls = id to 0
-            holdLossless(rendition)
+            // On Wi-Fi it may be that file's server: the next songs still start on lossless.
+            if (mobile) holdLossless(rendition)
             upgradeJob?.cancel()
             upgradeAsked = false
             NerdStats.onUpgrade(null)
             if (player.duration > 0 && player.duration - player.currentPosition < UPGRADE_MIN_REMAINING_MS) continue
-            upgradeJob = scope.launch { swapToUpgrade(player, id, fallbackUri(id, uri), quiet = true) }
+            upgradeJob = scope.launch { swapToUpgrade(player, id, fallbackUri(id, uri, lossless = false), quiet = true) }
         }
     }
 
@@ -5365,9 +5366,9 @@ class PlaybackService : MediaLibraryService() {
      * song, and YouTube's own only when there's neither. It went straight to YouTube when
      * JioSaavn's link was more than a few minutes old.
      */
-    private fun fallbackUri(mediaId: String, failed: android.net.Uri?): android.net.Uri {
+    private fun fallbackUri(mediaId: String, failed: android.net.Uri?, lossless: Boolean = !ExternalStreams.slowHold()): android.net.Uri {
         beforeSwap?.takeIf { it.first == mediaId }?.second?.takeIf { it != failed }
-            ?.let(::externalStreamKeyOf)?.takeIf { key -> ExternalStreams.get(mediaId, key)?.let { !(it.lossless && ExternalStreams.slowHold()) } == true }
+            ?.let(::externalStreamKeyOf)?.takeIf { key -> ExternalStreams.get(mediaId, key)?.let { lossless || !it.lossless } == true }
             ?.let { return externalStreamUri(mediaId, it) }
         ExternalStreams.saavnFor(mediaId)?.let { return externalStreamUri(mediaId, it.key) }
         return youtubeFallbackUri(mediaId)
