@@ -81,6 +81,8 @@ class CarLibraryTest {
     @Test
     @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
     fun iconsAreWhite() = runBlocking {
+        // Robolectric's Windows build can't read a path's ".5" (it wants "0.5").
+        assumeNotWindows()
         val rows = car.children(CarLibrary.ROOT, null) + car.libraryItems()
         val icons = rows.mapNotNull { it.mediaMetadata.artworkUri }.filter { it.scheme == "android.resource" }.map { it.lastPathSegment!! }.toSet()
         assertTrue(icons.size > 4)
@@ -1431,6 +1433,9 @@ class CarLibraryTest {
         assertEquals(1, requests)
     }
 
+    /** For what only Robolectric's Windows build does differently; phones and CI don't. */
+    private fun assumeNotWindows() = org.junit.Assume.assumeFalse(System.getProperty("os.name").orEmpty().startsWith("Windows"))
+
     private suspend fun withDownloadedFiles(ids: List<String>, check: suspend () -> Unit) {
         val file = File(context.cacheDir, "car-chapter.mp3").apply { writeText("local audio") }
         ids.forEach { id ->
@@ -1447,6 +1452,8 @@ class CarLibraryTest {
     @Test
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun invalidArtworkIsNeverPublishedAndCanBeRetried() {
+        // Robolectric keeps a decoded file open for a while, and Windows renames no open file.
+        assumeNotWindows()
         val file = java.io.File(context.cacheDir, "test-cover")
         fun cache(bytes: ByteArray, type: String) =
             bytes.toResponseBody(type.toMediaType()).use { ArtworkProvider.cacheImage(it, file) }
