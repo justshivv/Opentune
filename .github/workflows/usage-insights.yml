@@ -68,6 +68,7 @@ jobs:
               body: JSON.stringify({ query, variables: { acc: process.env.CLOUDFLARE_ACCOUNT_ID, ...variables } }) });
             const body = await response.json();
             if (body.errors?.length) { console.log(name, JSON.stringify(body.errors)); return null; }
+            if (body.data.__type) console.log(name, body.data.__type.fields.map(f => f.name).join(" "));
             return body.data.viewer.accounts[0];
           };
           const ist = at => new Date(Date.parse(at) + 330 * 6e4).toISOString().slice(0, 16).replace("T", " ");
@@ -92,6 +93,12 @@ jobs:
             d1AnalyticsAdaptiveGroups(limit: 100, filter: {databaseId: "0f977bd8-a4ec-46f9-985f-c1bc8bccac78", date_geq: $since}, orderBy: [date_ASC]) {
               sum { rowsRead rowsWritten } dimensions { date } } } } }`, { since: ago(8).slice(0, 10) });
           for (const r of d1?.d1AnalyticsAdaptiveGroups || []) console.log(r.dimensions.date, "read", r.sum.rowsRead, "written", r.sum.rowsWritten);
+          console.log("=== failed queries (IST), by first words");
+          const known = await ask("fields", `query($acc: String!) { viewer { accounts(filter: {accountTag: $acc}) { __typename } } __type(name: "AccountD1QueriesAdaptiveGroupsDimensions") { fields { name } } }`, {});
+          const failed = await ask("failed", `query($acc: String!, $since: Time!) { viewer { accounts(filter: {accountTag: $acc}) {
+            d1QueriesAdaptiveGroups(limit: 200, filter: {databaseId: "0f977bd8-a4ec-46f9-985f-c1bc8bccac78", datetime_geq: $since, error_neq: ""}, orderBy: [datetimeHour_ASC]) {
+              count sum { rowsRead queryDurationMs } dimensions { datetimeHour error query } } } } }`, { since: ago(6.9) });
+          for (const r of failed?.d1QueriesAdaptiveGroups || []) console.log(ist(r.dimensions.datetimeHour), "IST", r.count, "x", JSON.stringify(r.dimensions.error), "read", r.sum.rowsRead, "ms", Math.round(r.sum.queryDurationMs), "|", r.dimensions.query.replace(/\\s+/g, " ").slice(0, 90));
           '
       - name: Saved dashboard counts (a few dozen rows read)
         env:
