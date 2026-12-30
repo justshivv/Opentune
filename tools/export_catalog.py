@@ -151,6 +151,27 @@ def entries():
         sm = re.search(r'summary = "((?:[^"\\]|\\.)*)"', chunk)
         if sm:
             summary = sm.group(1)
+        else:
+            # Dynamic summary (if/when/enum): the longest real
+            # sentence inside the summary/detail expression is
+            # its source description. Nothing outside it.
+            expr = ""
+            em = re.search(r'(?:summary|detail) = (.{0,900}?)(?:, icon|, beta|, trailing|, below|, enabled|\n\s*\))', chunk, re.S)
+            if em:
+                expr = em.group(1)
+            lits = [x for x in re.findall(
+                r'"((?:[^"\\]|\\.){25,})"', expr)
+                if " " in x and "://" not in x and "{" not in x and "\n" not in x and "->" not in x and "::" not in x]
+            if lits:
+                summary = max(lits, key=len)
+        # Exact alias: the row's own title when it differs
+        # from the Entry title members search by.
+        exact = []
+        rm2 = re.search(
+            r'(?:ToggleRow|NavRow|SettingRow|ServiceRow)\(\s*'
+            r'(?:ServiceKind\.\w+,\s*)?"([^"]+)"', chunk)
+        if rm2 and rm2.group(1) != title:
+            exact = [rm2.group(1)]
         rng = None
         if "TRANSPORT_FADE_MIN_MS" in chunk:
             rng = [0.3, 3.0]
@@ -159,6 +180,7 @@ def entries():
             rng = [float(rm.group(1)), float(rm.group(2))]
         out[title] = {
             "keywords": kw.group(1).split() if kw else [],
+            "exact": exact,
             "summary": summary, "range": rng,
             "toggle": "ToggleRow(" in chunk[:1200],
             "nav": "NavRow(" in chunk[:1200],
@@ -226,7 +248,7 @@ def main():
                     "description_null_reason": None if e["summary"]
                         else "no real description in source",
                     "options_null_reason": CHOICE_NO_OPTIONS.get(title),
-                    "aliases": {"exact": [],
+                    "aliases": {"exact": e["exact"],
                                 "related": e["keywords"]}})
     missing = set(ents) - seen
     if missing:
