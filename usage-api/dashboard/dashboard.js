@@ -9,7 +9,10 @@ let apiPromise, summaryPromise, allController, periodController, periodData, sel
 const node = (tag, text, className) => { const el = document.createElement(tag); if (text != null) el.textContent = text; if (className) el.className = className; return el; };
 async function response(url, signal) {
   const result = await request(url, signal);
-  if (!result.ok) { const error = new Error('HTTP ' + result.status); error.status = result.status; throw error; }
+  if (!result.ok) {
+    const reason = await result.json().then(body => body.reason, () => '');
+    const error = new Error('HTTP ' + result.status + (reason ? `: ${reason}` : '')); error.status = result.status; throw error;
+  }
   return result.json();
 }
 function empty(id, message) { $(id).replaceChildren(node('p', message, 'empty')); }
@@ -122,6 +125,8 @@ async function loadPeriod() {
     if (signal.aborted) return;
     if (reportZone() === 'Asia/Kolkata' && data.timeZone !== 'Asia/Kolkata') throw new Error('IST reporting needs the API update.');
     periodData = data;
+    // Kept figures from before, sent because today's count failed: they are for these dates.
+    if (data.stale) $('period-title').textContent = `${dateLabel(data.range.from)} – ${dateLabel(data.range.to)}`;
     const hasHistory = data.coverageSince && range.to >= data.coverageSince;
     $('period-active').textContent = fmt(hasHistory ? data.totals.active : null);
     // New and returning, each installation once across the whole period (needs the API's split).
@@ -129,7 +134,7 @@ async function loadPeriod() {
     $('period-returning').textContent = fmt(hasHistory && data.split ? data.split.returningInstallations : null);
     $('period-plays').textContent = fmt(hasHistory ? data.totals.plays : null);
     $('period-average').textContent = fmt(hasHistory && data.totals.active > 0 ? data.totals.plays / data.totals.active : null);
-    $('period-status').textContent = data.limited ? 'Limited server: daily counts available; period-wide unique counts and version filters need the analytics API update.' : !hasHistory ? (reportZone() === 'Asia/Kolkata' ? 'No IST reports for these dates yet. Updated apps report IST; older counts remain in UTC history.' : 'No activity history available for these dates.') : `Reports available since ${dateLabel(data.coverageSince)}. Today and recent days may still change: late reports for earlier days join the unique and new/returning counts at the nightly recount (06:05 IST).`;
+    $('period-status').textContent = data.stale ? `The latest count failed. These are the last saved figures, from ${new Date(data.asOf).toLocaleString('en-GB', { timeZone: 'Asia/Kolkata' })} IST.` : data.limited ? 'Limited server: daily counts available; period-wide unique counts and version filters need the analytics API update.' : !hasHistory ? (reportZone() === 'Asia/Kolkata' ? 'No IST reports for these dates yet. Updated apps report IST; older counts remain in UTC history.' : 'No activity history available for these dates.') : `Reports available since ${dateLabel(data.coverageSince)}. Today and recent days may still change: late reports for earlier days join the unique and new/returning counts at the nightly recount (06:05 IST).`;
     const days = dailyRows(data).reverse();
     if (data.cohorts) table('daily-table', [`Date (${zoneLabel()})`, 'Active', 'New', 'Returning', 'Plays'], days.map(row => [row.day, row.active, row.newInstallations, row.returningInstallations, row.plays]), { daily: true });
     else table('daily-table', [`Date (${zoneLabel()})`, 'Active', 'Plays'], days.map(row => [row.day, row.active, row.plays]), { daily: true });
@@ -177,7 +182,7 @@ async function loadAll() {
         empty('current-versions-table', 'Current version counts need the API update.');
         $('current-versions-note').textContent = 'Historical version activity remains available above.';
       }
-      $('updated').textContent = `Activity updated ${new Date(data.asOf).toLocaleString('en-GB', { timeZone: 'Asia/Kolkata' })} IST`;
+      $('updated').textContent = `Activity updated ${new Date(data.asOf).toLocaleString('en-GB', { timeZone: 'Asia/Kolkata' })} IST${data.stale ? '. The latest count failed, so these are the last saved figures.' : ''}`;
     }).catch(() => { if (!signal.aborted) { $('lifetime-status').textContent = 'Reporting totals unavailable — not zero.'; empty('browser-table', 'Unavailable. Try refreshing data.'); empty('current-versions-table', 'Unavailable. Try refreshing data.'); $('current-versions-note').textContent = 'Current versions unavailable — not zero.'; } }),
     (async () => {
       try {

@@ -706,7 +706,7 @@ test('opening the dashboard again reads one saved row per request, or nothing in
   assert.ok(other.log.every(q=>q.includes('FROM report_cache')),other.log.join('\n'));
   // Past the half hour it is worked out again.
   let counted=0; const later=Date.now()+31*60_000;
-  await reuse(other,'summary:Asia/Kolkata:'+new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata'}).format(new Date()),e=>later-e.at<30*60_000,async()=>++counted,{now:later});
+  await reuse(other,'summary:Asia/Kolkata',e=>later-e.at<30*60_000,async()=>++counted,{now:later});
   assert.equal(counted,1);
 });
 test('when D1 refuses writes, the dashboard still answers, with the same figures', async () => {
@@ -722,6 +722,72 @@ test('when D1 refuses writes, the dashboard still answers, with the same figures
     const fresh=await (await getPage(wrapped(live),path)).json(); delete fresh.asOf; delete fresh.currentVersionsAsOf;
     assert.deepEqual(page,fresh);
   }
+});
+// A database whose window count fails, as D1's did from 11 December 2026. [error] can be changed.
+function failing(sql, error='D1_ERROR: out of memory') {
+  const db=wrapped(sql), batch=db.batch.bind(db); db.error=error; db.tries=0;
+  db.batch=async list=>{ if(db.error&&list.some(s=>s.query.includes('WITH latest'))) { db.tries++; throw new Error(db.error); } return batch(list); };
+  return db;
+}
+async function quietly(run) {
+  const lines=[], real=console.error; console.error=line=>lines.push(JSON.parse(line));
+  try { return [await run(),lines]; } finally { console.error=real; }
+}
+test('a failed count says why, is logged, and is not started again by every visit or instance', async () => {
+  const sql=new DatabaseSync(':memory:'); sql.exec(schemaText);
+  const [path]=await recentHistory(wrapped(sql)), db=failing(sql);
+  const [first,lines]=await quietly(()=>getPage(db,path));
+  assert.equal(first.status,503); assert.match((await first.json()).reason,/out of memory/);
+  assert.ok(lines.some(l=>l.failed==='window:Asia/Kolkata'&&/out of memory/.test(l.error)));
+  assert.equal(db.tries,1);
+  const other=failing(sql);
+  await quietly(async()=>{ for(const d of [db,db,other]) assert.equal((await getPage(d,path)).status,503); });
+  assert.equal(db.tries+other.tries,1,'not counted again');
+  // The nightly run counts regardless, and the page is back.
+  db.error=other.error=null;
+  await housekeeping(other,new Date());
+  const page=await getPage(other,path); assert.equal(page.status,200); assert.equal((await page.json()).stale,undefined);
+});
+test('past D1\'s daily limit nothing is remembered as failed: the next visit after the reset counts', async () => {
+  const sql=new DatabaseSync(':memory:'); sql.exec(schemaText);
+  const [path]=await recentHistory(wrapped(sql)), db=failing(sql,"Your account has exceeded D1's free tier daily row read limit.");
+  await quietly(async()=>assert.equal((await getPage(db,path)).status,503));
+  db.error=null; assert.equal((await getPage(db,path)).status,200);
+});
+test('when a count fails, the last saved figures are shown, marked as such, for the summary and the presets', async () => {
+  const sql=new DatabaseSync(':memory:'); sql.exec(schemaText);
+  const db=wrapped(sql), [summaryPath,monthPath]=await recentHistory(db), pages=[];
+  for(const path of [summaryPath,monthPath]) pages.push(await (await getPage(db,path)).json());
+  // Three days on: the saved pages are old, the window count is gone, and counting fails.
+  sql.exec(`UPDATE report_cache SET computed_at=computed_at-${3*86400000}`);
+  await quietly(()=>housekeeping(failing(sql),new Date()));
+  assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM report_cache WHERE key LIKE '%window:Asia/Kolkata'").get().n,0);
+  const broken=failing(sql);
+  await quietly(async()=>{ for(const [i,path] of [summaryPath,monthPath].entries()) {
+    const r=await getPage(broken,path); assert.equal(r.status,200); assert.deepEqual(await r.json(),{...pages[i],stale:true});
+  } });
+});
+test('one zone failing at night leaves the other counts made, and the log names it', async () => {
+  const {sql}=built(), db=wrapped(sql), batch=db.batch.bind(db);
+  db.batch=async list=>{ if(list.some(s=>s.query.includes('WITH latest')&&s.query.includes('activity_ist'))) throw new Error('D1_ERROR: too heavy'); return batch(list); };
+  const [,lines]=await quietly(()=>housekeeping(db,nightly));
+  assert.deepEqual(lines,[{failed:'nightly window:Asia/Kolkata',error:'D1_ERROR: too heavy'}]);
+  assert.deepEqual(sql.prepare("SELECT key FROM report_cache ORDER BY key").all().map(r=>r.key),['dash2:lifetime','dash2:window:UTC']);
+});
+test('the public and reporting routes never show the database\'s own words', async () => {
+  const DB={prepare(){throw new Error('secret detail');},batch(){throw new Error('secret detail');}};
+  const [r]=await quietly(()=>worker.fetch(new Request('https://example.test/v1/public'),{DB}));
+  assert.equal(r.status,503); assert.ok(!(await r.text()).includes('secret detail'));
+});
+test('the nightly clean-up deletes only when a row is past the retention', async () => {
+  const {sql}=built(), db=wrapped(sql);
+  await housekeeping(db,nightly);
+  assert.ok(!db.log.some(q=>/DELETE FROM activity(_ist)? WHERE \(installation/.test(q)));
+});
+test('no count over many days keeps a set of installations per day or version', async () => {
+  const {sql}=built(), db=wrapped(sql);
+  await housekeeping(db,nightly); await analytics(db,lastDays(90),evening,'Asia/Kolkata',{shared:true});
+  for(const q of db.log) assert.ok((q.match(/COUNT\(DISTINCT/g)||[]).length<=2,q.slice(0,200));
 });
 test('before schema.sql adds the dashboard tables, the same figures are counted directly', async () => {
   const {sql}=built(schemaText.slice(0,schemaText.indexOf("-- For the owner's dashboard"))), db=wrapped(sql);
@@ -739,10 +805,10 @@ test('the deploy check\'s probe signs in and checks the route without reading th
 });
 test('with more versions than fit in columns, the nightly count sorts by version instead, with the same figures', async () => {
   const {sql}=built(), add=sql.prepare('INSERT INTO activity_ist VALUES(?,?,?,?,?)');
-  for(let n=0;n<14;n++) add.run(`00000000-0000-4000-8000-${String(n+1).padStart(12,'0')}`,'2026-11-20',`2.0.${n}`,n,'x');
+  for(let n=0;n<50;n++) add.run(`00000000-0000-4000-8000-${String(n+1).padStart(12,'0')}`,'2026-11-20',`2.0.${n}`,n,'x');
   const db=wrapped(sql);
   await housekeeping(db,nightly);
-  assert.ok(db.log.some(q=>/GROUP BY version/.test(q)));
+  assert.ok(db.log.some(q=>/GROUP BY a\.version,a\.day/.test(q)));
   await sameAsBefore(db,evening,'many versions');
 });
 

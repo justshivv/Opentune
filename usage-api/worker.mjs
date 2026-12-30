@@ -128,11 +128,25 @@ const descending = (a, b) => a < b ? 1 : a > b ? -1 : 0;
 
 const memo = new WeakMap(), working = new WeakMap();
 const mapOf = (store, db) => store.get(db) || store.set(db, new Map()).get(db);
-async function keptCopy(db, key) {
+async function keptCopy(db, key) { return (await keptCopies(db, key)).copy; }
+/** The copy kept under [key], and when counting it last failed (see [reuse]): one read for both. */
+async function keptCopies(db, key) {
   try {
-    const [{results: [row]}] = await db.batch([db.prepare('SELECT payload,computed_at FROM report_cache WHERE key=?1').bind(KEPT + key)]);
-    return row ? {at: Number(row.computed_at), value: JSON.parse(row.payload)} : null;
-  } catch { return null; }   // no table yet
+    const [{results}] = await db.batch([db.prepare('SELECT key,payload,computed_at FROM report_cache WHERE key IN (?1,?2)').bind(KEPT + key, KEPT + FAILED + key)]);
+    const of = name => { const row = results.find(row => row.key === KEPT + name); return row ? {at: Number(row.computed_at), value: JSON.parse(row.payload)} : null; };
+    return {copy: of(key), failed: of(FAILED + key)};
+  } catch { return {copy: null, failed: null}; }   // no table yet
+}
+// A heavy count that failed isn't tried again by every visit: each try can read over a million rows
+// of D1's 5 million a day before it fails, and past that limit D1 also refuses the apps' reports
+// (30 December 2026). The nightly run tries again whatever happened before it.
+export const RETRY_AFTER_MS = 6 * 60 * 60_000;
+// Refused before anything was read, so asking again costs nothing and works once the day is over.
+const overLimit = error => /daily row (read|write) limit/i.test(String(error?.message || error));
+const FAILED = 'failed:';
+/** One line for Workers Logs saying what failed and why. Only the error's own words: no request data. */
+function logFailure(what, error) {
+  console.error(JSON.stringify({ failed: what, error: String(error?.message || error).slice(0, 400) }));
 }
 async function keepCopy(db, key, value, at) {
   try {
@@ -148,16 +162,34 @@ function hold(db, key, entry, now) {
 /**
  * The value kept under [key] while [fresh] says so: from this instance's memory (for at most
  * [memoryMs]), else from report_cache, else [compute]d and kept in both. Concurrent callers share
- * one computation. With [shared] false only memory is used.
+ * one computation. With [shared] false only memory is used. With [retryMs], a [compute] that failed
+ * less than that ago (in any instance) fails again at once. With [stale], a failure is answered with
+ * the last copy kept, however old, passed through it.
  */
-export async function reuse(db, key, isFresh, compute, {now = Date.now(), shared = true, memoryMs = Infinity} = {}) {
+export async function reuse(db, key, isFresh, compute, {now = Date.now(), shared = true, memoryMs = Infinity, retryMs = 0, stale = null} = {}) {
   const fresh = entry => entry.at <= now + 60_000 && isFresh(entry);   // never one dated ahead of the clock
   const hit = mapOf(memo, db).get(key);
   if (hit && fresh(hit) && now - hit.held < memoryMs) return hit.value;
   const busy = mapOf(working, db);
   if (!busy.has(key)) busy.set(key, (async () => {
-    const copy = shared ? await keptCopy(db, key) : null;
-    const entry = copy && fresh(copy) ? copy : {at: now, value: await compute()};
+    const {copy, failed} = shared ? await keptCopies(db, key) : {copy: null, failed: null};
+    let entry = copy && fresh(copy) ? copy : null;
+    if (!entry) {
+      try {
+        const lately = [failed, mapOf(memo, db).get(FAILED + key)].find(f => f && now - f.at >= 0 && now - f.at < retryMs);
+        if (lately) throw Object.assign(new Error(lately.value.error), { again: true });
+        entry = {at: now, value: await compute()};
+      } catch (error) {
+        if (retryMs && !error.again) logFailure(key, error);
+        if (retryMs && !error.again && !overLimit(error)) {
+          const value = { error: String(error?.message || error).slice(0, 400) };
+          hold(db, FAILED + key, {at: now, value}, now);
+          if (shared) await keepCopy(db, FAILED + key, value, now);
+        }
+        if (stale && copy) return stale(copy.value);
+        throw error;
+      }
+    }
     if (shared && entry !== copy) await keepCopy(db, key, entry.value, now);
     hold(db, key, entry, now);
     return entry.value;
@@ -179,40 +211,63 @@ function windowStarts(through) {
 const newSql = table => `SELECT i.first_day AS day,COUNT(DISTINCT i.installation) AS installs,COALESCE(SUM(a.plays),0) AS plays,
  COUNT(DISTINCT CASE WHEN a.day=i.first_day THEN i.installation END) AS firstDay,
  COALESCE(SUM(CASE WHEN a.day=i.first_day THEN a.plays END),0) AS firstDayPlays
- FROM installations i JOIN ${table} a ON a.installation=i.installation AND a.day BETWEEN i.first_day AND ?2
- WHERE i.first_day BETWEEN ?1 AND ?2 GROUP BY i.first_day`;
+ FROM installations i CROSS JOIN ${table} a ON a.installation=i.installation AND a.day BETWEEN i.first_day AND ?2
+ WHERE i.first_day BETWEEN ?1 AND ?2 GROUP BY i.first_day`;   // CROSS JOIN: the new installations first, then each one's rows
+
+// Unique installations over many days, without holding them all in memory. A COUNT(DISTINCT) keeps
+// every installation it has seen until the statement ends, and the count used to keep about forty
+// such sets side by side (one per day, range and version): from 11 December 2026 there were too
+// many installations for that and it failed every time. Counting each installation on its last
+// active day says the same: active since a day is every installation whose last day is that one or
+// later. That is a look-up per row in the primary key, and nothing is kept.
+/** How many installations were last active on each day of [from, through]. */
+async function lastDays(db, table, from, through) {
+  const [{results}] = await db.batch([db.prepare(`WITH latest AS MATERIALIZED (
+    SELECT (SELECT a.day FROM ${table} a WHERE a.installation=i.installation AND a.day BETWEEN ?1 AND ?2 ORDER BY a.day DESC LIMIT 1) AS day FROM installations i)
+    SELECT day,COUNT(*) AS n FROM latest WHERE day IS NOT NULL GROUP BY day`).bind(from, through)]);
+  return results;
+}
+// D1 allows 100 columns: the day, its listeners and two per version.
+const VERSION_COLUMNS = 49;
+/**
+ * Each day of [from, through]: its listeners, and per version its plays and the installations whose
+ * last day on that version it is. One pass in the day index's order, so only one day's listeners
+ * are held at a time.
+ */
+async function dayRows(db, table, from, through) {
+  const [{results: seen}] = await db.batch([db.prepare('SELECT version FROM versions_seen WHERE last_day>=?1').bind(from)]);
+  const last = `NOT EXISTS (SELECT 1 FROM ${table} b WHERE b.installation=a.installation AND b.day>a.day AND b.day<=?2 AND b.version=a.version)`;
+  const listed = seen.length <= VERSION_COLUMNS;
+  const columns = listed ? seen.map((_, i) => `,SUM(CASE WHEN a.version=?${i + 3} THEN a.plays END) AS p${i},COUNT(CASE WHEN a.version=?${i + 3} AND ${last} THEN 1 END) AS l${i}`) : [];
+  const [{results: rows}] = await db.batch([db.prepare(`SELECT a.day,COUNT(DISTINCT CASE WHEN a.plays>0 THEN a.installation END) AS listeners${columns.join('')}
+    FROM ${table} a WHERE a.day BETWEEN ?1 AND ?2 GROUP BY a.day`).bind(from, through, ...(listed ? seen.map(v => v.version) : []))]);
+  const listeners = Object.fromEntries(rows.map(row => [row.day, row.listeners]));
+  if (listed) return { listeners, versions: seen.map(({version}, i) => ({ version, rows: rows.map(row => ({ day: row.day, plays: row[`p${i}`], last: row[`l${i}`] })) })) };
+  // More versions than fit in columns: a sort by version instead.
+  const [{results: sorted}] = await db.batch([db.prepare(`SELECT a.version,a.day,SUM(a.plays) AS plays,COUNT(CASE WHEN ${last} THEN 1 END) AS last
+    FROM ${table} a WHERE a.day BETWEEN ?1 AND ?2 GROUP BY a.version,a.day`).bind(from, through)]);
+  const versions = new Map();
+  for (const row of sorted) versions.set(row.version, [...(versions.get(row.version) || []), row]);
+  return { listeners, versions: [...versions].map(([version, rows]) => ({ version, rows })) };
+}
 
 /** The nightly count of [zone]'s last WINDOW_DAYS days, up to and including [through]. */
 export async function countWindow(db, zone, through) {
   const table = activityTable(zone), start = addDays(through, 1 - WINDOW_DAYS), starts = windowStarts(through);
   const days = [];
   for (let day = start; day <= through; day = addDays(day, 1)) days.push(day);
-  // Each COUNT(DISTINCT) is worked out in the one pass over the window's rows.
-  const since = starts.map((_, i) => `COUNT(DISTINCT CASE WHEN day>=?${i + 3} THEN installation END) AS s${i}`);
-  const heard = days.map((_, i) => `COUNT(DISTINCT CASE WHEN day=?${starts.length + i + 3} AND plays>0 THEN installation END) AS h${i}`);
   // Versions are needed for the 7- and 30-day presets only (the summary's week and month show none).
   const presets = [...new Set([-5, -4, -28, -27].map(n => addDays(through, n)))].sort();
-  const [{results: seen}] = await db.batch([db.prepare('SELECT version FROM versions_seen WHERE last_day>=?1').bind(start)]);
-  // Two columns per version and preset, in one pass, while they fit (D1 allows 100); else a sort.
-  const listed = seen.length > 0 && seen.length * presets.length * 2 <= 88;
-  const at = i => `?${i + 3}`, named = j => `?${presets.length + j + 3}`;
-  const byVersion = listed
-    ? seen.flatMap((_, j) => presets.map((_, i) => `COUNT(DISTINCT CASE WHEN version=${named(j)} AND day>=${at(i)} THEN installation END) AS i${j}_${i},` +
-      `COALESCE(SUM(CASE WHEN version=${named(j)} AND day>=${at(i)} THEN plays END),0) AS p${j}_${i}`))
-    : presets.map((_, i) => `COUNT(DISTINCT CASE WHEN day>=${at(i)} THEN installation END) AS i0_${i},SUM(CASE WHEN day>=${at(i)} THEN plays ELSE 0 END) AS p0_${i}`);
-  const [[unique = {}], versionRows, firsts] = (await db.batch([
-    db.prepare(`SELECT ${[...since, ...heard].join(',')} FROM ${table} WHERE day BETWEEN ?1 AND ?2`).bind(start, through, ...starts, ...days),
-    listed
-      ? db.prepare(`SELECT ${byVersion.join(',')} FROM ${table} WHERE day BETWEEN ?1 AND ?2`).bind(start, through, ...presets, ...seen.map(v => v.version))
-      : db.prepare(`SELECT version,${byVersion.join(',')} FROM ${table} WHERE day BETWEEN ?1 AND ?2 GROUP BY version`).bind(start, through, ...presets),
-    db.prepare(newSql(table)).bind(start, through),
-  ])).map(result => result.results);
-  const versions = listed
-    ? seen.map(({version}, j) => ({ version, installs: presets.map((_, i) => versionRows[0][`i${j}_${i}`]), plays: presets.map((_, i) => versionRows[0][`p${j}_${i}`]) }))
-    : versionRows.map(row => ({ version: row.version, installs: presets.map((_, i) => row[`i0_${i}`]), plays: presets.map((_, i) => row[`p0_${i}`]) }));
+  // One statement at a time: each is small, and a failure says which.
+  const lasts = await lastDays(db, table, start, through);
+  const byDay = await dayRows(db, table, start, through);
+  const [{results: firsts}] = await db.batch([db.prepare(newSql(table)).bind(start, through)]);
+  const from = (rows, key, day) => rows.reduce((n, row) => row.day >= day ? n + (row[key] ?? 0) : n, 0);
+  const versions = byDay.versions.map(({ version, rows }) => ({ version,
+    installs: presets.map(day => from(rows, 'last', day)), plays: presets.map(day => from(rows, 'plays', day)) }));
   return { zone, start, through, starts, presets,
-    active: starts.map((_, i) => unique[`s${i}`] ?? 0),
-    listeners: Object.fromEntries(days.map((day, i) => [day, unique[`h${i}`] ?? 0])),
+    active: starts.map(day => from(lasts, 'n', day)),
+    listeners: Object.fromEntries(days.map(day => [day, byDay.listeners[day] ?? 0])),
     versions: versions.filter(v => v.installs.some(n => n > 0)),
     firsts: Object.fromEntries(firsts.map(row => [row.day, [row.installs, row.plays, row.firstDay, row.firstDayPlays]])) };
 }
@@ -234,12 +289,22 @@ function windowDay(window, day, live) {
 function windowCount(db, zone, now) {
   const today = calendarDay(new Date(now), zone), oldest = addDays(today, -2);
   return reuse(db, 'window:' + zone, entry => entry.value.through >= oldest && entry.value.through < today,
-    () => countWindow(db, zone, addDays(today, -1)), { now, memoryMs: 60 * 60_000 });
+    () => countWindow(db, zone, addDays(today, -1)), { now, memoryMs: 60 * 60_000, retryMs: RETRY_AFTER_MS });
 }
 
+// Up to this many days are counted in one statement, from those days' rows alone.
+const DIRECT_DAYS = 3;
 /** Unique installations, new ones and their plays, and versions, over [from, through], counted directly. */
 async function countRange(db, zone, from, through) {
   const table = activityTable(zone);
+  if (addDays(from, DIRECT_DAYS) <= through) {
+    // As the nightly count does it: over many days, distinct installations don't fit in memory.
+    const lasts = await lastDays(db, table, from, through), { versions } = await dayRows(db, table, from, through);
+    const [{results: [added]}] = await db.batch([db.prepare(`SELECT COALESCE(SUM(installs),0) AS installs,COALESCE(SUM(plays),0) AS plays FROM (${newSql(table)})`).bind(from, through)]);
+    const total = (rows, key) => rows.reduce((n, row) => n + (row[key] ?? 0), 0);
+    return { active: total(lasts, 'n'), new: added.installs, newPlays: added.plays,
+      versions: versions.map(({ version, rows }) => ({ version, installations: total(rows, 'last'), plays: total(rows, 'plays') })).filter(v => v.installations > 0) };
+  }
   // Every version seen on or after [from] (versions_seen, a few rows) gets two columns, so the
   // unique count and the versions come from one pass over the rows instead of a pass and a sort.
   const [{results: seen}] = await db.batch([db.prepare('SELECT version FROM versions_seen WHERE last_day>=?1').bind(from)]);
@@ -330,7 +395,7 @@ async function rangeCount(c, from, to, { versions = true } = {}) {
   } else {
     const through = to < today ? to : addDays(today, -1), final = through < addDays(today, -WINDOW_DAYS);
     base = from > through ? nothing : await reuse(db, `range:${zone}:${from}:${through}`,
-      entry => now - entry.at < (final ? 7 * DAY : 12 * 60 * 60_000), () => countRange(db, zone, from, through), { now });
+      entry => now - entry.at < (final ? 7 * DAY : 12 * 60 * 60_000), () => countRange(db, zone, from, through), { now, retryMs: RETRY_AFTER_MS });
     r0 = from > through ? from : addDays(through, 1); lo = from;
   }
   // The live part is shared by every range and page that needs the same days (and, through
@@ -472,7 +537,7 @@ export async function countLifetime(db, now = Date.now(), previous = null) {
   return { ...grown(last, rest), currentVersions: current, cutoff, plays: last.plays + plays, at: now };
 }
 function lifetime(db, now) {
-  return reuse(db, 'lifetime', entry => now - entry.at < 26 * 60 * 60_000, () => countLifetime(db, now), { now, memoryMs: 60 * 60_000 });
+  return reuse(db, 'lifetime', entry => now - entry.at < 26 * 60 * 60_000, () => countLifetime(db, now), { now, memoryMs: 60 * 60_000, retryMs: RETRY_AFTER_MS });
 }
 
 export async function summary(db, now = new Date(), timeZone = 'UTC', { shared = false } = {}) {
@@ -557,7 +622,9 @@ export async function analytics(db, range, now = new Date(), timeZone = 'UTC', {
 /** Last night's counts for the dashboard, made by the cron so that no request has to. */
 export async function refreshDashboard(db, now = new Date()) {
   const at = now.getTime();
-  for (const zone of ['Asia/Kolkata', 'UTC']) {
+  // Each on its own: one that fails doesn't cost the others, and the log says which it was.
+  const attempt = async (what, count) => { try { await count(); } catch (error) { logFailure('nightly ' + what, error); } };
+  for (const zone of ['Asia/Kolkata', 'UTC']) await attempt('window:' + zone, async () => {
     const window = await countWindow(db, zone, addDays(calendarDay(now, zone), -1));
     await keepCopy(db, 'window:' + zone, window, at);
     hold(db, 'window:' + zone, { at, value: window }, at);
@@ -566,12 +633,14 @@ export async function refreshDashboard(db, now = new Date()) {
     const [{results: [live]}] = await db.batch([db.prepare(`SELECT day,COUNT(DISTINCT installation) AS active,SUM(plays) AS plays
       FROM ${activityTable(zone)} WHERE day=?1 GROUP BY day`).bind(window.start)]);
     if (live) await keepCohorts(db, zone, [windowDay(window, window.start, live)]);
-  }
-  const life = await countLifetime(db, at, (await keptCopy(db, 'lifetime'))?.value);
-  await keepCopy(db, 'lifetime', life, at);
-  hold(db, 'lifetime', { at, value: life }, at);
-  // Copies of earlier days' pages and ranges.
-  try { await db.prepare('DELETE FROM report_cache WHERE computed_at<?1').bind(at - 2 * DAY).run(); } catch { /* next night */ }
+  });
+  await attempt('lifetime', async () => {
+    const life = await countLifetime(db, at, (await keptCopy(db, 'lifetime'))?.value);
+    await keepCopy(db, 'lifetime', life, at);
+    hold(db, 'lifetime', { at, value: life }, at);
+  });
+  // Copies of earlier days' ranges. The last summaries and presets stay: a failed count falls back on them.
+  try { await db.prepare("DELETE FROM report_cache WHERE computed_at<?1 AND key NOT LIKE ?2 AND key NOT LIKE ?3").bind(at - 2 * DAY, KEPT + 'summary:%', KEPT + 'analytics:%:last%').run(); } catch { /* next night */ }
 }
 
 // Aggregate-only, no version breakdown or per-day series: safe to serve without
@@ -685,13 +754,16 @@ export async function housekeeping(db, now = new Date()) {
   // the dashboard's counts, the heaviest in JavaScript, come last and are also made at the first
   // dashboard load. On 28 Nov the run stopped after the public counts and the recount never ran.
   let recounted = 0;
-  try { recounted = await recountDailyTotals(db, now); } catch { /* tomorrow night */ }
-  try { await sharedCounts(db, 'Asia/Kolkata', now.getTime()); } catch { /* counted at the first request instead */ }
+  try { recounted = await recountDailyTotals(db, now); } catch (error) { logFailure('nightly recount', error); /* tomorrow night */ }
+  try { await sharedCounts(db, 'Asia/Kolkata', now.getTime()); } catch (error) { logFailure('nightly public counts', error); /* counted at the first request instead */ }
   const cutoff = calendarDay(new Date(now.getTime() - KEEP_DAYS * DAY), 'UTC');
   let removed = 0;
   try {
     for (const table of ['activity', 'activity_ist']) {
-      for (let round = 0; round < PRUNE_ROUNDS; round++) {
+      // One row through the day index. The clean-up itself reads the whole table (588,000 rows on
+      // 30 December 2026), and until the history is KEEP_DAYS long there is nothing to remove.
+      const [{results: old}] = await db.batch([db.prepare(`SELECT day FROM ${table} WHERE day<?1 LIMIT 1`).bind(cutoff)]);
+      for (let round = 0; old.length && round < PRUNE_ROUNDS; round++) {
         // By primary key, not rowid: the activity tables are WITHOUT ROWID (see schema.sql).
         const done = await db.prepare(`DELETE FROM ${table} WHERE (installation,day,version) IN
           (SELECT installation,day,version FROM ${table} WHERE day < ? LIMIT ${PRUNE_ROWS})`).bind(cutoff).run();
@@ -704,8 +776,8 @@ export async function housekeeping(db, now = new Date()) {
       db.prepare('DELETE FROM active_weeks WHERE week < ?').bind(cutoff),
       db.prepare('DELETE FROM active_months WHERE month < ?').bind(cutoff.slice(0, 7)),
     ]);
-  } catch { /* tomorrow night */ }
-  try { await refreshDashboard(db, now); } catch { /* counted at the first dashboard load instead */ }
+  } catch (error) { logFailure('nightly clean-up', error); /* tomorrow night */ }
+  try { await refreshDashboard(db, now); } catch (error) { logFailure('nightly dashboard', error); /* counted at the first dashboard load instead */ }
   return { removed, cutoff, recounted };
 }
 
@@ -723,6 +795,9 @@ export function tooSoon(db, installation, now = Date.now()) {
   seen.set(installation, now);
   return false;
 }
+
+/** A page kept from before, answered because the new count failed: the dashboard says so. */
+const stale = page => ({ ...page, stale: true });
 
 export default {
   async scheduled(event, env, ctx) {
@@ -782,16 +857,18 @@ export default {
         // ?probe=1: signed in, the route and its parameters are fine; nothing is counted (the deploy check).
         if (url.searchParams.get('probe')==='1') return json({probe:true,range,timeZone:zone});
         const now=new Date();
-        return json(await reuse(env.DB,`analytics:${zone}:${range.from}:${range.to}`,entry=>now-entry.at<REPORT_TTL_MS,
-          ()=>analytics(env.DB,range,now,zone,{shared:true}),{now:now.getTime()}));
+        // A range ending today is kept under its length, so tomorrow a failed count still has today's to show.
+        const name=range.to===calendarDay(now,zone) ? `last${(Date.parse(range.to)-Date.parse(range.from))/DAY+1}` : `${range.from}:${range.to}`;
+        return json(await reuse(env.DB,`analytics:${zone}:${name}`,entry=>now-entry.at<REPORT_TTL_MS && entry.value.range.from===range.from && entry.value.range.to===range.to,
+          ()=>analytics(env.DB,range,now,zone,{shared:true}),{now:now.getTime(),stale}));
       }
       if (request.method==='GET' && path==='/v1/summary') {
         let zone;try { zone=reportZone(url.searchParams.get('timeZone') || 'UTC'); } catch(e) {return json({error:e.message},400);}
         if (url.searchParams.get('probe')==='1') return json({probe:true,timeZone:zone});
         // Kept for REPORT_TTL_MS, and only for this calendar day: opening the dashboard again reads one row.
         const now=new Date();
-        return json(await reuse(env.DB,`summary:${zone}:${calendarDay(now,zone)}`,entry=>now-entry.at<REPORT_TTL_MS,
-          ()=>summary(env.DB,now,zone,{shared:true}),{now:now.getTime()}));
+        return json(await reuse(env.DB,`summary:${zone}`,entry=>now-entry.at<REPORT_TTL_MS && calendarDay(new Date(entry.at),zone)===calendarDay(now,zone),
+          ()=>summary(env.DB,now,zone,{shared:true}),{now:now.getTime(),stale}));
       }
       if (request.method==='GET' && path==='/v1/public') {
         let zone;try { zone=reportZone(url.searchParams.get('timeZone') || 'Asia/Kolkata'); } catch(e) {return json({error:e.message},400);}
@@ -831,7 +908,12 @@ export default {
       if(!UUID.test(body?.browserId) || !VERSION.test(body?.release)) return json({error:'Invalid browser or release'},400);
       await env.DB.prepare(downloadSql).bind(body.browserId.toLowerCase(),body.release,new Date().toISOString()).run();
       return json({accepted:true});
-    } catch { return json({error:'Temporarily unavailable; retry the same payload'},503); }
+    } catch (error) {
+      logFailure(path, error);
+      // The dashboard is the owner's own: it says why. Anyone else gets the plain line.
+      const reason = ['/v1/summary','/v1/analytics'].includes(path) ? { reason: String(error?.message || error).slice(0, 200) } : {};
+      return json({error:'Temporarily unavailable; retry the same payload',...reason},503);
+    }
   }
 };
 
