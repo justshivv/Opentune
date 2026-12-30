@@ -509,6 +509,7 @@ internal fun withoutShown(shown: List<SearchResult>, page: List<SearchResult>): 
         is SearchResult.TopTrack -> "v:${r.song.videoId}"
         is SearchResult.Track -> "v:${r.song.videoId}"
         is SearchResult.Browse -> "b:${r.item.browseId}"
+        is SearchResult.Episode -> "e:${r.song.videoId}"
     }
     val seen = shown.mapTo(HashSet(), ::key)
     return page.filter { seen.add(key(it)) }

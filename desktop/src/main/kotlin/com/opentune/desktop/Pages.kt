@@ -250,7 +250,7 @@ object Pages {
         when (it) {
             is SearchResult.TopTrack -> it.song
             is SearchResult.Track -> it.song
-            is SearchResult.Browse -> null
+            is SearchResult.Browse, is SearchResult.Episode -> null
         }
     }.distinctBy { it.videoId }
 }

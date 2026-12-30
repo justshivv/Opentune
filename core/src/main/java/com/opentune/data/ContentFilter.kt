@@ -45,6 +45,7 @@ object ContentFilter {
                 is SearchResult.Track -> it.song.isExplicit == true
                 is SearchResult.TopTrack -> it.song.isExplicit == true
                 is SearchResult.Browse -> it.item.explicit
+                is SearchResult.Episode -> it.song.isExplicit == true
             }
         }
 

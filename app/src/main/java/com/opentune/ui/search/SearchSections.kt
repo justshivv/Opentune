@@ -36,12 +36,13 @@ internal data class ShownPage(
 )
 
 internal const val TOP_RESULT = "Top result"
+internal const val EPISODES = "Episodes"
 internal const val FROM_LIBRARY = "From your library"
 
 internal fun SearchResult.song(): Song? = when (this) {
     is SearchResult.TopTrack -> song
     is SearchResult.Track -> song
-    is SearchResult.Browse -> null
+    is SearchResult.Browse, is SearchResult.Episode -> null
 }
 
 /** [page] cut into its sections, with the songs [shows] turns down left out. */
@@ -62,13 +63,15 @@ internal fun searchSections(rows: List<SearchResult>, query: String, filter: Sea
     val left = withoutCopies(rows.filter { r -> r.song()?.let(shows) ?: true })
     val mixed = filter == SearchFilter.ALL
     val top = left.firstOrNull()?.takeIf { it is SearchResult.TopTrack || mixed && it is SearchResult.Browse && named(it.item.title, query) }
-    val sections = (if (top == null) left else left.drop(1)).groupBy(::kindOf)
+    val (episodes, others) = (if (top == null) left else left.drop(1)).partition { it is SearchResult.Episode }
+    val sections = others.groupBy(::kindOf)
         .map { (kind, found) -> SearchSection(kind?.label ?: "More", found, kind.takeIf { mixed }) }.toMutableList()
     if (library != null) {
         // A song YouTube Music already lists here isn't listed twice.
         librarySection(library, left.mapNotNullTo(HashSet()) { it.song()?.videoId })
             ?.let { sections.add(sections.indexOfFirst { s -> s.all == SearchFilter.SONGS } + 1, it) }
     }
+    if (episodes.isNotEmpty()) sections += SearchSection(EPISODES, episodes)
     if (top != null) sections.add(0, SearchSection(TOP_RESULT, listOf(top)))
     return sections
 }
@@ -88,6 +91,7 @@ private fun kindOf(r: SearchResult): SearchFilter? = when (r) {
         BrowseType.PLAYLIST -> SearchFilter.PLAYLISTS
         else -> null
     }
+    is SearchResult.Episode -> null
 }
 
 /**
