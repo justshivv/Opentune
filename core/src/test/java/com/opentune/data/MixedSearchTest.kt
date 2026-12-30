@@ -92,14 +92,42 @@ class MixedSearchTest {
         assertEquals(page.topVideo, (MixedSearch.merged("rahe na rahe", page, emptyList(), emptyList()).first() as SearchResult.Track).song)
     }
 
-    @Test fun anEpisodeAtTheTopIsOneToPlayNotAPageToOpen() {
+    @Test fun anArtistsOwnSongFiledAsAnEpisodeIsTheTopSong() {
         val page = InnertubeParser.parseSearchPage(fixture("search-mixed-episode-first.json"))
-        assertEquals(0, page.cards)
+        assertEquals(1, page.cards)
         assertTrue(page.rows.none { it is SearchResult.Browse && it.item.browseId.startsWith("MPED") })
-        val maand = page.rows.filterIsInstance<SearchResult.Episode>().first()
-        assertEquals("HTeP7ja9UFY", maand.song.videoId)
-        assertEquals("Bayaan", maand.song.artist)
-        assertEquals("Episode • Jan 24, 2025 • Bayaan", maand.subtitle)
+        val maand = (page.rows.first() as SearchResult.TopTrack).song
+        assertEquals("HTeP7ja9UFY", maand.videoId)
+        assertEquals("Bayaan", maand.artist)
+        assertEquals("UCuFDzYEZaWlCzxz1B6mKduQ", maand.artistId)
+        assertEquals(null, maand.albumName)
+        assertEquals(setOf("HTeP7ja9UFY"), page.uploads)
+        // A podcast's episodes are still episodes, after everything else.
+        assertTrue(page.rows.filterIsInstance<SearchResult.Episode>().let { it.isNotEmpty() && it.all { e -> e.showId != null } })
+        assertEquals("HTeP7ja9UFY", ids(MixedSearch.merged("maand", page, emptyList(), emptyList())).first())
+    }
+
+    /** The card as "rahe na rahe" had it on a phone: "Episode • Jul 24 • Lata Mangeshkar", which opened "0 songs". */
+    private fun rahenCard(link: String = "MUSIC_PAGE_TYPE_ARTIST") = InnertubeParser.parseSearchPage(Json.parseToJsonElement("""{"contents":[{"musicCardShelfRenderer":{
+        "title":{"runs":[{"text":"Rahen Na Rahen"}]},
+        "subtitle":{"runs":[{"text":"Episode"},{"text":" • "},{"text":"Jul 24"},{"text":" • "},{"text":"Lata Mangeshkar","navigationEndpoint":{"browseEndpoint":{"browseId":"UClata","browseEndpointContextSupportedConfigs":{"browseEndpointContextMusicConfig":{"pageType":"$link"}}}}}]},
+        "onTap":{"browseEndpoint":{"browseId":"MPEDrahenVideo1","browseEndpointContextSupportedConfigs":{"browseEndpointContextMusicConfig":{"pageType":"MUSIC_PAGE_TYPE_NON_MUSIC_AUDIO_TRACK_PAGE"}}}}}}]}""").jsonObject)
+
+    @Test fun rahenNaRahenPlaysFromTheTop() {
+        val page = rahenCard()
+        val alone = MixedSearch.merged("rahe na rahe", page, emptyList(), listOf(cover, salamat))
+        val top = (alone.first() as SearchResult.TopTrack).song
+        assertEquals(listOf("rahenVideo1", "Rahen Na Rahen", "Lata Mangeshkar"), listOf(top.videoId, top.title, top.artist))
+        assertEquals(listOf("rahenVideo1", "cover", "salamat"), ids(alone))
+        // The song proper takes its place, once, whether the suggestions or the Songs page have it.
+        val full = lata.copy(videoId = "lata2", durationText = "3:15")
+        assertEquals(listOf("lata", "cover"), ids(MixedSearch.merged("rahe na rahe", page, listOf(lata), listOf(cover))))
+        assertEquals(listOf("lata2", "cover"), ids(MixedSearch.merged("rahe na rahe", page, listOf(lata), listOf(cover, full))))
+        // The same title by someone else doesn't.
+        val suman = song("suman", "Rahen Na Rahen", "Suman Kalyanpur")
+        assertEquals(listOf("rahenVideo1", "suman"), ids(MixedSearch.merged("rahe na rahe", page, listOf(suman), emptyList())))
+        // Someone's channel isn't an artist: that one stays an episode, and plays as one.
+        assertTrue(rahenCard("MUSIC_PAGE_TYPE_USER_CHANNEL").rows.single() is SearchResult.Episode)
     }
 
     @Test fun suggestedSongsAreReadAndArtistsAndVideosAreNot() {

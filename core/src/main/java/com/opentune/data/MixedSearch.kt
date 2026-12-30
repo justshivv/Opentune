@@ -21,8 +21,17 @@ internal object MixedSearch {
      * what was asked for, and its top result, a video, whenever no song found is the same one.
      */
     fun merged(query: String, page: InnertubeParser.SearchPage, suggested: List<Song>, songs: List<Song>): List<SearchResult> {
-        val top = page.rows.take(page.cards)
-        val rest = page.rows.drop(page.cards)
+        // A song an artist put up as an "episode" gives its place to the song proper, where there is one.
+        fun proper(upload: Song): Song? = (suggested + page.rows.mapNotNull { (it as? SearchResult.Track)?.song } + songs)
+            .firstOrNull { it.videoId !in page.uploads && !it.isVideo && covers(it, upload) }
+            ?.let { s -> songs.firstOrNull { it.videoId == s.videoId || same(it, s) } ?: s }
+        val top = page.rows.take(page.cards).map { row ->
+            if (row is SearchResult.TopTrack && row.song.videoId in page.uploads) SearchResult.TopTrack(proper(row.song) ?: row.song) else row
+        }
+        val topIds = top.mapNotNullTo(HashSet()) { (it as? SearchResult.TopTrack)?.song?.videoId }
+        val rest = page.rows.drop(page.cards).filterNot { row ->
+            row is SearchResult.Track && (row.song.videoId in topIds || row.song.videoId in page.uploads && proper(row.song) != null)
+        }
         val own = rest.mapNotNull { (it as? SearchResult.Track)?.song }
         val listed = (top.mapNotNull { (it as? SearchResult.TopTrack)?.song } + own).toMutableList()
         val known = listed + songs
@@ -30,7 +39,7 @@ internal object MixedSearch {
         val first = suggested.filter { answers(it, query) }
             .map { s -> known.firstOrNull { it.videoId == s.videoId } ?: known.firstOrNull { same(it, s) } ?: s }
             .distinctBy { it.videoId }
-            .filter { s -> top.none { it is SearchResult.TopTrack && it.song.videoId == s.videoId } }
+            .filter { it.videoId !in topIds }
         val firstIds = first.mapTo(HashSet()) { it.videoId }
         listed += first.filter { s -> listed.none { it.videoId == s.videoId } }
         val more = songs.filter { s -> listed.none { it.videoId == s.videoId } }.distinctBy { it.videoId }

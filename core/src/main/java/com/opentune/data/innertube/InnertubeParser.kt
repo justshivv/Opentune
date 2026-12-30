@@ -42,12 +42,14 @@ object InnertubeParser {
     /**
      * One page of search rows, plus the token for the next page if YouTube offers one. Of the mixed
      * page: [cards], how many of the first rows are its top result; [videos], the music videos it
-     * has, which [rows] leaves out; and [topVideo], its top result when that is one of them.
+     * has, which [rows] leaves out; [topVideo], its top result when that is one of them; and
+     * [uploads], the ids of songs an artist put up that YouTube Music files as episodes.
      * What becomes of those is for [com.opentune.data.MixedSearch] to say.
      */
     data class SearchPage(
         val rows: List<SearchResult>, val continuation: String?,
         val cards: Int = 0, val videos: List<Song> = emptyList(), val topVideo: Song? = null,
+        val uploads: Set<String> = emptySet(),
     )
 
     /**
@@ -62,10 +64,11 @@ object InnertubeParser {
         // for the top result, then one shelf per category). Its promoted top
         // result lives on the card itself, not in a responsive row, so read it
         // first before walking the ordinary result rows.
+        val uploads = HashSet<String>()
         val topResults: List<SearchResult> = if (includeVideos) emptyList() else {
             collectRenderers(response, "musicCardShelfRenderer")
                 .mapNotNull { card ->
-                    parseEpisodeCard(card)
+                    parseEpisodeCard(card)?.let { e -> uploadedSong(e, card.o("subtitle"))?.let { uploads += it.videoId; SearchResult.TopTrack(it) } ?: e }
                         ?: parseCardShelfSong(card)?.let(SearchResult::TopTrack)
                         ?: parseCardShelfBrowse(card)?.let(SearchResult::Browse)
                 }
@@ -109,7 +112,10 @@ object InnertubeParser {
             rows.forEach { renderer ->
                 val episode = parseEpisodeRow(renderer)
                 if (episode != null) {
-                    if (!includeVideos && seen.add("v:${episode.song.videoId}")) episodes += episode
+                    if (!includeVideos && seen.add("v:${episode.song.videoId}")) {
+                        val song = uploadedSong(episode, renderer.a("flexColumns")?.getOrNull(1).o("musicResponsiveListItemFlexColumnRenderer").o("text"))
+                        if (song != null) { uploads += song.videoId; add(SearchResult.Track(song)) } else episodes += episode
+                    }
                     return@forEach
                 }
                 // Browse rows are tested first: an album row also carries a
@@ -132,7 +138,7 @@ object InnertubeParser {
             // After everything else: an episode named like a song isn't the song.
             addAll(episodes)
         }
-        return SearchPage(parsed, continuationToken(response), cards, videos, topVideo)
+        return SearchPage(parsed, continuationToken(response), cards, videos, topVideo, uploads)
     }
 
     /**
@@ -152,7 +158,28 @@ object InnertubeParser {
 
     private fun parseEpisodeCard(card: JsonObject): SearchResult.Episode? {
         val page = card.o("onTap").o("browseEndpoint").s("browseId") ?: titlePage(card.o("title"))
-        return episode(page?.let(::episodeId) ?: return null, card.o("title"), card.o("subtitle"), card, card["subtitleBadges"].hasExplicitBadge())
+        val watch = card.o("thumbnailOverlay").o("musicItemThumbnailOverlayRenderer").o("content")
+            .o("musicPlayButtonRenderer").o("playNavigationEndpoint").o("watchEndpoint")
+        val marked = watch.o("watchEndpointMusicSupportedConfigs").o("watchEndpointMusicConfig").s("musicVideoType") == EPISODE_TYPE
+        val videoId = page?.let(::episodeId) ?: watch.s("videoId").takeIf { marked } ?: return null
+        return episode(videoId, card.o("title"), card.o("subtitle"), card, card["subtitleBadges"].hasExplicitBadge())
+    }
+
+    /**
+     * [episode] as the song it is, when it's an artist's own upload: "Episode • Jul 24 • Lata
+     * Mangeshkar", where the name leads to the artist's page and no podcast is named. An old film
+     * song put up that way (Rahen Na Rahen) is a search's best answer, and goes where a song goes.
+     */
+    private fun uploadedSong(episode: SearchResult.Episode, subtitle: JsonObject?): Song? {
+        if (episode.showId != null) return null
+        val artist = subtitle.a("runs").orEmpty().firstOrNull { run ->
+            "ARTIST" in run.o("navigationEndpoint").o("browseEndpoint").o("browseEndpointContextSupportedConfigs")
+                .o("browseEndpointContextMusicConfig").s("pageType").orEmpty()
+        } ?: return null
+        return episode.song.copy(
+            artist = artist.s("text")?.trim().orEmpty().ifEmpty { return null },
+            artistId = artist.o("navigationEndpoint").o("browseEndpoint").s("browseId"), albumName = null,
+        )
     }
 
     private fun titlePage(title: JsonObject?): String? =
