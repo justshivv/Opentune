@@ -210,8 +210,8 @@ class PlaybackService : MediaLibraryService() {
     private var restyleLead: Song? = null
     private var lastRestyleAt = 0L
 
-    /** The item a failed load was last retried for. See [recover]. */
-    private var retriedMediaId: String? = null
+    /** The item a failed load was last retried for, and how many times. See [recover]. */
+    private var retried: Pair<String, Int> = "" to 0
 
     private var soundEffects: SoundEffects? = null
     private val dsp = DspAudioProcessor().apply { reportsPlan = true }
@@ -2352,12 +2352,26 @@ class PlaybackService : MediaLibraryService() {
             watchVideoStall(playbackState)
             watchSavedCopy()
             if (playbackState == Player.STATE_READY) {
+                leavePreview()
                 updateExternalStats()
                 healVideoMode()
                 // The figure arrives with the stream; on a first play it's
                 // only known once the track has resolved.
                 applyLoudness()
                 if (mediaSession?.player?.currentMediaItem?.localConfiguration?.uri?.let(::startupToken) != null && upgradeJob?.isActive != true) scheduleUpgrade()
+            }
+        }
+
+        /** The playing song's better stream turned out to be a preview of it: on to its next stream, as if it had broken. */
+        private fun leavePreview() {
+            val uri = mediaSession?.player?.currentMediaItem?.localConfiguration?.uri ?: return
+            scope.launch {
+                val player = mediaSession?.player as? ExoPlayer ?: return@launch
+                val item = player.currentMediaItem ?: return@launch
+                // Not one just changed, or being changed, for another.
+                if (item.localConfiguration?.uri != uri || swapRamping || swappingTo == item.mediaId || crossfade?.blending == true) return@launch
+                if (player.playbackState != Player.STATE_READY || !previewOnly(player, item)) return@launch
+                recover(PlaybackException("The stream is only a preview of the song", null, PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED))
             }
         }
 
@@ -3768,6 +3782,11 @@ class PlaybackService : MediaLibraryService() {
     /** Why each verified source a switch tried didn't take, by provider, for the pipeline report. */
     private val swapNotes = java.util.concurrent.ConcurrentHashMap<String, String>()
 
+    /** Whether what [p] has opened for [item], from an add-on or JioSaavn, is a preview rather than the song (see [CutShort]). */
+    private fun previewOnly(p: Player, item: MediaItem): Boolean =
+        item.localConfiguration?.uri?.let(::selectedUri)?.let(::externalStreamKeyOf) != null &&
+            CutShort.isPreview(item.toSong().durationMillis(), p.duration)
+
     /** Why the last stream [prebuffer] or the bridge tried didn't load. */
     private var loadFailure: String? = null
 
@@ -3782,6 +3801,7 @@ class PlaybackService : MediaLibraryService() {
             }
             return com.opentune.i18n.Tr.f("playback error ({0})", error.errorCodeName.removePrefix("ERROR_CODE_").lowercase().replace('_', ' '))
         }
+        if (p.currentMediaItem?.let { previewOnly(p, it) } == true) return "it has only a preview of this song"
         if (p.playbackState == Player.STATE_ENDED) return "its stream ended as soon as it started"
         val got = (p.bufferedPosition - from).coerceAtLeast(0L) / 1000
         return com.opentune.i18n.Tr.f("only {0}s of audio arrived in {1}s", got, AUDITION_TIMEOUT_MS / 1000)
@@ -3808,7 +3828,7 @@ class PlaybackService : MediaLibraryService() {
             val result = kotlinx.coroutines.withTimeoutOrNull(AUDITION_TIMEOUT_MS) {
                 awaitUpgradeBuffer(
                     superseded = superseded,
-                    invalid = { audition.playerError != null || audition.playbackState == Player.STATE_ENDED || main.currentMediaItem?.mediaId != item.mediaId },
+                    invalid = { audition.playerError != null || audition.playbackState == Player.STATE_ENDED || previewOnly(audition, item) || main.currentMediaItem?.mediaId != item.mediaId },
                     ready = {
                         val covered = audition.bufferedPosition >= main.currentPosition + AUDITION_AHEAD_MS ||
                                 (audition.duration > 0 && audition.bufferedPosition >= audition.duration - 500)
@@ -4024,7 +4044,7 @@ class PlaybackService : MediaLibraryService() {
             val prepared = kotlinx.coroutines.withTimeoutOrNull(AUDITION_TIMEOUT_MS) {
                 awaitUpgradeBuffer(
                     superseded = superseded,
-                    invalid = { bridge.playerError != null || bridge.playbackState == Player.STATE_ENDED || player.currentMediaItem?.mediaId != id },
+                    invalid = { bridge.playerError != null || bridge.playbackState == Player.STATE_ENDED || previewOnly(bridge, next) || player.currentMediaItem?.mediaId != id },
                     ready = {
                         val covered = bridge.bufferedPosition >= player.currentPosition + AUDITION_AHEAD_MS ||
                                 (bridge.duration > 0 && bridge.bufferedPosition >= bridge.duration - 500)
@@ -5115,7 +5135,8 @@ class PlaybackService : MediaLibraryService() {
      * What to do when the current track fails:
      *  - an upgraded stream goes back to the stream the track started on, at
      *    the same place, rather than costing the track;
-     *  - anything that may pass is retried once;
+     *  - anything that may pass is retried once, a stream YouTube refused a few
+     *    times (see [RetryRule]);
      *  - then the track is skipped, but only up to [MAX_FAILED_IN_ROW] tracks
      *    in a row. Past that, every stream is failing for the same reason
      *    (network, a YouTube change), and skipping on would only run through
@@ -5578,9 +5599,10 @@ class PlaybackService : MediaLibraryService() {
         val permanent = generateSequence<Throwable>(error) { it.cause }
             .any { it is StreamResolver.PermanentlyUnplayableException }
 
-        if (!permanent && retriedMediaId != mediaId) {
+        val tries = if (retried.first == mediaId) retried.second else 0
+        if (!permanent && tries < RetryRule.tries(error)) {
             Log.w(TAG, "Retrying $logId after ${error.errorCodeName}")
-            retriedMediaId = mediaId
+            retried = mediaId to tries + 1
             player.prepare()
             return
         }
@@ -5615,7 +5637,7 @@ class PlaybackService : MediaLibraryService() {
             delay(PLAYED_OK_MS)
             if (player.isPlaying && player.currentMediaItem?.mediaId == id) {
                 failedInRow = 0
-                retriedMediaId = null
+                retried = "" to 0
                 networkTries = "" to 0
             }
         }

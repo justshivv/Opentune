@@ -21,6 +21,7 @@ import com.opentune.data.Http
 import com.opentune.data.innertube.StreamResolver
 import com.opentune.data.lyrics.LyricsRepository
 import com.opentune.data.library.SongRef
+import com.opentune.data.model.durationMillis
 import com.opentune.data.model.PLAYER_ART_PX
 import com.opentune.data.model.Song
 import com.opentune.data.model.artworkAt
@@ -288,7 +289,20 @@ object Downloads {
     internal fun fileDuration(song: SongRef, file: File): Long? {
         if (DownloadCopies.duration(song.durationText) != null) return null
         if (!file.isFile) return null
-        return runCatching {
+        return lengthOf(file) ?: 0L
+    }
+
+    /** Throws when [file], from another source than YouTube, holds only a preview of [song]. */
+    internal fun checkWhole(song: SongRef, file: File) {
+        val length = lengthOf(file) ?: return
+        if (com.opentune.playback.CutShort.isPreview(song.durationText.durationMillis(), length)) {
+            file.delete()
+            throw IOException("only a preview, ${length / 1000} s long")
+        }
+    }
+
+    private fun lengthOf(file: File): Long? =
+        runCatching {
             val reader = android.media.MediaMetadataRetriever()
             try {
                 reader.setDataSource(file.path)
@@ -297,8 +311,7 @@ object Downloads {
             } finally {
                 reader.release()
             }
-        }.getOrNull() ?: 0L
-    }
+        }.getOrNull()
 
     internal suspend fun fillMissingDurations(rows: Collection<DownloadEntry>) {
         // Probe outside the atomic update. A concurrent removal, retry or upgrade owns its own file.
@@ -1301,6 +1314,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                         val file = File(dir, "$id.${candidate.extension}")
                         try {
                             fetch(candidate.url, File(dir, "$id.part"), file, entry.song.title, candidate) { p -> publish { it.copy(progress = p) } }
+                            Downloads.checkWhole(entry.song, file)
                             addon = candidate
                             return file
                         } catch (e: CancellationException) {
@@ -1344,6 +1358,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                         val file = File(dir, "$id.m4a")
                         try {
                             fetch(url, File(dir, "$id.part"), file, entry.song.title) { p -> publish { it.copy(progress = p) } }
+                            Downloads.checkWhole(entry.song, file)
                             fromSaavn = true
                             return@withPermit file
                         } catch (e: CancellationException) {
