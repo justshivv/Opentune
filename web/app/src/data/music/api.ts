@@ -10,6 +10,7 @@ import {
   mapBrowse,
   mapCategories,
   mapHome,
+  mapItem,
   mapPlaylist,
   mapPlaylistTracks,
   mapSearch,
@@ -95,15 +96,25 @@ export async function fetchCategories(): Promise<CategoryGroup[]> {
 
 export async function fetchSearch(query: string): Promise<SearchResults> {
   const yt = await getMusicClient();
-  return mapSearch(await yt.music.search(query));
+  // The mixed page alone often misses the song. The other two only add: one that fails loses nothing.
+  const [search, songs, suggested] = await Promise.all([
+    yt.music.search(query),
+    songsShelf(query).then((rows) => rows.map(mapItem).filter((i): i is MusicItem => !!i), () => []),
+    fetchSuggestions(query).then((s) => s.items, () => []),
+  ]);
+  return mapSearch(search, { query, songs, suggested });
+}
+
+async function songsShelf(query: string): Promise<readonly unknown[]> {
+  const yt = await getMusicClient();
+  const search = await yt.music.search(query, { type: 'song' });
+  const shelf = search.songs ?? search.contents?.find((c) => c.type === 'MusicShelf');
+  return (shelf as { contents?: readonly unknown[] } | undefined)?.contents ?? [];
 }
 
 /** YouTube Music's Songs shelf for [query]: what an import or a match is chosen from. */
 export async function searchSongs(query: string): Promise<Track[]> {
-  const yt = await getMusicClient();
-  const search = await yt.music.search(query, { type: 'song' });
-  const shelf = search.songs ?? search.contents?.find((c) => c.type === 'MusicShelf');
-  return mapPlaylistTracks((shelf as { contents?: readonly unknown[] } | undefined)?.contents ?? []);
+  return mapPlaylistTracks(await songsShelf(query));
 }
 
 export async function fetchSuggestions(input: string): Promise<Suggestions> {
