@@ -124,6 +124,19 @@ jobs:
           cp wear/build/outputs/apk/release/wear-release.apk "dist/NepTune-Wear-${TAG}.apk"
           (cd dist && sha256sum *.apk > SHA256SUMS.txt)
 
+      # Insert in .github/workflows/release.yml after the
+      # "Name the APKs" step, before "GitHub release".
+      # dist/* is already attached to the release, so the
+      # catalog ships with every tag and version bump.
+      - name: Settings catalog
+        if: steps.version.outputs.skip != 'true'
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          python3 tools/export_catalog.py . "${TAG#v}" > dist/catalog.json
+          python3 -c "import json; c=json.load(open('dist/catalog.json')); assert c['records'], 'empty catalog'; print(len(c['records']), 'records')"
+
+
       - name: GitHub release
         if: steps.version.outputs.skip != 'true'
         env:
