@@ -100,6 +100,38 @@ jobs:
               count sum { rowsRead queryDurationMs } dimensions { datetimeHour error query } } } } }`, { since: ago(6.9) });
           for (const r of failed?.d1QueriesAdaptiveGroups || []) console.log(ist(r.dimensions.datetimeHour), "IST", r.count, "x", JSON.stringify(r.dimensions.error), "read", r.sum.rowsRead, "ms", Math.round(r.sum.queryDurationMs), "|", r.dimensions.query.replace(/\\s+/g, " ").slice(0, 90));
           '
+      - name: Last night's run, query by query, and the Worker's own log lines
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          # The nightly run starts at 00:35 UTC (06:05 IST). Everything but the apps' own reports,
+          # in the order it ran, with what failed; then the lines the Worker logged since.
+          node --input-type=module -e '
+          const headers = { Authorization: "Bearer " + process.env.CLOUDFLARE_API_TOKEN, "Content-Type": "application/json" };
+          const account = process.env.CLOUDFLARE_ACCOUNT_ID, now = Date.now();
+          const start = new Date(now); start.setUTCHours(0, 34, 0, 0); if (start.getTime() > now) start.setUTCDate(start.getUTCDate() - 1);
+          const ist = at => new Date(Date.parse(at) + 330 * 6e4).toISOString().slice(11, 19);
+          const query = `query($acc: String!, $since: Time!, $until: Time!) { viewer { accounts(filter: {accountTag: $acc}) {
+            d1QueriesAdaptiveGroups(limit: 300, filter: {databaseId: "0f977bd8-a4ec-46f9-985f-c1bc8bccac78", datetime_geq: $since, datetime_leq: $until}, orderBy: [datetime_ASC]) {
+              count sum { rowsRead rowsWritten queryDurationMs } dimensions { datetime error query } } } } }`;
+          const until = new Date(Math.min(now, start.getTime() + 6 * 6e4)).toISOString();
+          const body = await (await fetch("https://api.cloudflare.com/client/v4/graphql", { method: "POST", headers,
+            body: JSON.stringify({ query, variables: { acc: account, since: start.toISOString(), until } }) })).json();
+          if (body.errors?.length) console.log(JSON.stringify(body.errors));
+          for (const r of body.data?.viewer?.accounts[0]?.d1QueriesAdaptiveGroups || []) {
+            const text = r.dimensions.query.replace(/\s+/g, " ");
+            if (/^(INSERT INTO (activity|installation_versions)|SELECT plays FROM|INSERT OR IGNORE INTO downloads|SELECT payload FROM addon)/.test(text) && !r.dimensions.error) continue;
+            console.log(ist(r.dimensions.datetime), r.count, "x read", r.sum.rowsRead, "written", r.sum.rowsWritten, "ms", Math.round(r.sum.queryDurationMs), r.dimensions.error ? "ERROR " + r.dimensions.error.slice(0, 160) : "", "|", text.slice(0, 80));
+          }
+          console.log("=== log lines");
+          const logs = await fetch(`https://api.cloudflare.com/client/v4/accounts/${account}/workers/observability/telemetry/query`, { method: "POST", headers,
+            body: JSON.stringify({ queryId: "nightly", timeframe: { from: start.getTime(), to: now }, view: "events", limit: 50, dry: true,
+              parameters: { datasets: ["cloudflare-workers"], filters: [{ key: "$metadata.service", operation: "eq", type: "string", value: "opentune-usage" }] } }) });
+          const found = await logs.json();
+          if (!found.success) console.log(logs.status, JSON.stringify(found.errors));
+          for (const e of found.result?.events?.events || []) console.log(ist(new Date(e.timestamp).toISOString()), JSON.stringify(e.source).slice(0, 500), e["$workers"]?.outcome || "", e["$metadata"]?.error || "");
+          '
       - name: Saved dashboard counts (a few dozen rows read)
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
