@@ -118,7 +118,9 @@ object SpotifySync {
 
     @Serializable
     private data class Saved(val lastSynced: Long = 0, val found: Map<String, SongRef> = emptyMap(), val mixes: List<Mix> = emptyList(), val creditsReset: Boolean = false, val lastAttempt: Long = 0,
-        val missed: Map<String, Long> = emptyMap())
+        val missed: Map<String, Long> = emptyMap(),
+        /** The [MATCHER] the songs in [missed] were looked for with. */
+        val matcher: Int = 0)
 
     /** The fewest songs found for a mix to be worth showing. */
     private const val MIX_MIN = 6
@@ -164,6 +166,9 @@ object SpotifySync {
     private val found = ConcurrentHashMap<String, SongRef>()
     /** When each Spotify song id was last searched for with nothing close enough found (see [spotifyMissStands]). */
     private val missed = ConcurrentHashMap<String, Long>()
+
+    /** Whether the playlists kept were read with this [MATCHER]; until then each is read once more, for the songs it lacks. */
+    @Volatile private var matcherReset = false
     /** Matches saved before credits were kept whole: used only when a song's new search fails. */
     private val earlier = ConcurrentHashMap<String, SongRef>()
     /** Reading the saved state; a sync waits for it. */
@@ -187,7 +192,9 @@ object SpotifySync {
                 // for a song whose new search fails, which keeps its old match.
                 if (saved.creditsReset) found.putAll(saved.found) else earlier.putAll(saved.found)
                 val now = System.currentTimeMillis()
-                missed.putAll(saved.missed.filterValues { spotifyMissStands(it, now) })
+                // Not found by an earlier, narrower search says nothing of what this one finds.
+                if (saved.matcher == MATCHER) missed.putAll(saved.missed.filterValues { spotifyMissStands(it, now) })
+                matcherReset = saved.matcher == MATCHER
                 _mixes.value = saved.mixes
                 _status.update { it.copy(lastSynced = saved.lastSynced, lastAttempt = saved.lastAttempt) }
             }
@@ -454,8 +461,10 @@ object SpotifySync {
         // re-read once, so their songs are matched again and stored with
         // every performer named. Forgetting the kept revisions is what
         // makes the sync re-read them; the flag is saved with the sync.
-        if (!creditsReset && isCurrent(gen)) {
+        // The same once for a better search, so songs an earlier one left out come in.
+        if ((!creditsReset || !matcherReset) && isCurrent(gen)) {
             creditsReset = true
+            matcherReset = true
             LibraryStore.playlists.value.filter { it.spotifyId != null && it.spotifyRevision != null }.forEach { p ->
                 LibraryStore.putSpotifyPlaylistRefs(p.spotifyId!!, p.name, p.songs, null, p.coverUrl)
             }
@@ -492,7 +501,10 @@ object SpotifySync {
         stale.forEachIndexed { i, list ->
             updateStatus(gen) { it.copy(current = list.name, index = i + 1, count = stale.size) }
             val (items, revision) = SpotifyLibrary.tracks(cookie, list.id)
-            val songs = matchAll(items)
+            // A song whose search failed is still to be looked for: the version isn't kept, so
+            // the next sync reads the playlist again rather than leaving it out until it changes.
+            val unasked = java.util.concurrent.atomic.AtomicInteger()
+            val songs = matchAll(items) { unasked.incrementAndGet() }
             // Superseded mid-read (disconnect, another account): this
             // account's playlists no longer belong in Library.
             if (!isCurrent(gen)) return
@@ -503,7 +515,7 @@ object SpotifySync {
                 com.opentune.data.DebugLog.i(TAG, "${list.name}: no songs this time (${items.size} read); reading it again next sync")
                 LibraryStore.putSpotifyPlaylistRefs(list.id, list.name, have[list.id]?.songs.orEmpty(), null, list.imageUrl)
             } else {
-                LibraryStore.putSpotifyPlaylistRefs(list.id, list.name, songs, revision, list.imageUrl)
+                LibraryStore.putSpotifyPlaylistRefs(list.id, list.name, songs, revision.takeIf { unasked.get() == 0 }, list.imageUrl)
             }
             save(gen, _status.value.lastSynced)
         }
@@ -551,13 +563,13 @@ object SpotifySync {
     }
 
     /** A song's search, replaced in tests. */
-    internal var search: suspend (Spotify.Track, answered: (Int) -> Unit) -> Song? = { track, answered -> PlaylistImport.match(track, answered = answered) }
+    internal var search: suspend (Spotify.Track, answered: (Int) -> Unit) -> Song? = { track, answered -> PlaylistImport.find(track, answered) }
 
     /**
      * Each song found on YouTube Music, in order; ones not found are left out, and not searched
      * for again for a while.
      */
-    internal suspend fun matchAll(items: List<SpotifyLibrary.Item>): List<SongRef> = coroutineScope {
+    internal suspend fun matchAll(items: List<SpotifyLibrary.Item>, onFailed: () -> Unit = {}): List<SongRef> = coroutineScope {
         val gate = Semaphore(PARALLEL)
         val now = System.currentTimeMillis()
         // Explicit songs are kept out of the answers then: not finding one says nothing of YouTube Music.
@@ -573,6 +585,7 @@ object SpotifySync {
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
+                        if (earlier[item.uri] == null) onFailed()
                         null
                     }
                     // A search that fails (rate limit, timeout) or now scores too low keeps the
@@ -589,10 +602,13 @@ object SpotifySync {
     private fun save(gen: Long, lastSynced: Long) {
         if (!isCurrent(gen)) return
         val f = file ?: return
-        runCatching { f.writeText(json.encodeToString(Saved.serializer(), Saved(lastSynced, HashMap(found), _mixes.value, creditsReset, _status.value.lastAttempt, HashMap(missed)))) }
+        runCatching { f.writeText(json.encodeToString(Saved.serializer(), Saved(lastSynced, HashMap(found), _mixes.value, creditsReset, _status.value.lastAttempt, HashMap(missed), if (matcherReset) MATCHER else 0))) }
             .onFailure { Log.w(TAG, "couldn't save", it) }
     }
 }
+
+/** Raised when songs are looked for in more ways, so the ones not found before are looked for again. */
+private const val MATCHER = 1
 
 private const val MISS_MS = 7 * 24 * 60 * 60_000L
 

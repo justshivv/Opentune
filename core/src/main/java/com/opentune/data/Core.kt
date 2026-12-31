@@ -105,7 +105,8 @@ object Core {
         OpeningGate.afterOpening { LastFm.init(app) }
         OpeningGate.afterOpening { ListenBrainz.init(app) }
         OpeningGate.afterOpening { com.opentune.data.discord.DiscordRpc.init(app) }
-        OpeningGate.afterOpening { com.opentune.cast.MaServer.init(app) }
+        // On a thread of its own: it opens its token with the phone's keystore, which can take long to answer.
+        OpeningGate.afterOpening { Thread({ step { com.opentune.cast.MaServer.init(app) } }, "startup-ma").apply { isDaemon = true }.start() }
         OpeningGate.afterOpening { com.opentune.cast.RecentCasts.init(app) }
         OpeningGate.afterOpening { com.opentune.data.reco.TasteModel.init(app) }
         OpeningGate.afterOpening { com.opentune.data.reco.ListeningHabits.init(app) }
@@ -126,6 +127,8 @@ object Core {
         if (phone) OpeningGate.afterOpening { com.opentune.data.Usage.init(app) }
         if (phone) OpeningGate.afterOpening { com.opentune.data.download.SmartDownloads.init(app) }
         if (phone) OpeningGate.afterOpening { com.opentune.data.releases.ArtistSync.init(app) }
+        // How the app was closed the last times, for "Copy log".
+        if (phone) OpeningGate.afterOpening { AppExits.note(app) }
         // One-off cleanups of what earlier versions kept; nothing reads either.
         // Spotify sign-in is gone; drop any tokens an earlier version kept.
         OpeningGate.afterOpening { app.deleteSharedPreferences("spotify") }

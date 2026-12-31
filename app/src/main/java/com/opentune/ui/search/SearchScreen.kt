@@ -107,8 +107,11 @@ const val SEARCH_TAB_ROUTE = "search"
 
 /** A list on the Search page, scrolled back to its top when the Search button is tapped again there. */
 @Composable
-private fun rememberSearchListState(): androidx.compose.foundation.lazy.LazyListState {
-    val state = androidx.compose.foundation.lazy.rememberLazyListState()
+private fun rememberSearchListState(vararg of: Any?): androidx.compose.foundation.lazy.LazyListState {
+    // A list for each of [of]: another search or filter starts at the top, not where the last was left.
+    val state = androidx.compose.runtime.saveable.rememberSaveable(*of, saver = androidx.compose.foundation.lazy.LazyListState.Saver) {
+        androidx.compose.foundation.lazy.LazyListState()
+    }
     androidx.compose.runtime.LaunchedEffect(state) {
         com.opentune.ui.TabEvents.reselected.collect { if (it == SEARCH_TAB_ROUTE) state.animateScrollToItem(0) }
     }
@@ -140,7 +143,7 @@ fun SearchScreen(
     val filter by vm.filter.collectAsState()
     val suggestions by vm.suggestions.collectAsState()
     val live by vm.live.collectAsState()
-    val results by vm.results.collectAsState()
+    val shown by vm.shown.collectAsState()
     val moreResults by vm.more.collectAsState()
     val recent by AppSettings.recentSearches.collectAsState()
     val recentAddon by AppSettings.recentAddonSearches.collectAsState()
@@ -291,8 +294,11 @@ fun SearchScreen(
                         FilterChip(selected = f == filter, onClick = { vm.setFilter(f) }, label = { Text(f.label) })
                     }
                 }
-                Results(results, contentPadding, currentVideoId, isPlaying, { releaseFocus(); onPlay(it) }, onPlayNext, onAddToQueue, { releaseFocus(); onBrowse(it) }, vm::retry,
-                    more = moreResults, onLoadMore = vm::loadMore)
+                // Between a tap and its page being put together, nothing rather than the last page.
+                shown?.takeIf { it.query == submitted && it.filter == filter }?.let { page ->
+                    Results(page, contentPadding, currentVideoId, isPlaying, { releaseFocus(); onPlay(it) }, onPlayNext, onAddToQueue, { releaseFocus(); onBrowse(it) }, vm::retry,
+                        more = moreResults, onLoadMore = vm::loadMore, onShowAll = vm::setFilter, onOpenList = { releaseFocus(); onOpenList(it) })
+                }
             }
         }
     }
@@ -363,6 +369,8 @@ private fun Typing(
     onAddToQueue: (Song) -> Unit = {},
     onBrowse: (BrowseItem) -> Unit = {},
 ) {
+    // One of your own searches with the same words comes before YouTube Music's guesses.
+    val again = remember(query, recent) { recentFor(query, recent) }
     LazyColumn(state = rememberSearchListState(), contentPadding = contentPadding, modifier = Modifier.fillMaxSize()) {
         if (query.isBlank()) {
             if (recent.isEmpty()) {
@@ -389,7 +397,15 @@ private fun Typing(
             }
         } else {
             // A few ways to finish the words, then what they already find.
-            val shownSuggestions = if (live.isEmpty()) suggestions else suggestions.take(LIVE_SUGGESTIONS)
+            items(again, key = { "r:$it" }) { q ->
+                QueryRow(q, ImageVector.vectorResource(AppIcons.History), onClick = { onPick(q) }) {
+                    IconButton(onClick = { onFill(q) }) {
+                        Icon(ImageVector.vectorResource(AppIcons.NorthWest), "Use this", modifier = Modifier.size(20.dp))
+                    }
+                }
+            }
+            val others = suggestions.filter { s -> again.none { it.equals(s, ignoreCase = true) } }
+            val shownSuggestions = if (live.isEmpty()) others else others.take(LIVE_SUGGESTIONS - again.size)
             items(shownSuggestions, key = { "s:$it" }) { s ->
                 QueryRow(s, ImageVector.vectorResource(AppIcons.Search), onClick = { onPick(s) }) {
                     IconButton(onClick = { onFill(s) }) {
@@ -410,6 +426,7 @@ private fun Typing(
                         is SearchResult.TopTrack -> "lt:${r.song.videoId}"
                         is SearchResult.Track -> "lv:${r.song.videoId}"
                         is SearchResult.Browse -> "lb:${r.item.browseId}"
+                        is SearchResult.Episode -> "le:${r.song.videoId}"
                     }
                 }) { r ->
                     Box(Modifier.animateItem()) {
@@ -432,6 +449,7 @@ private fun Typing(
                                 onAddToQueue = { onAddToQueue(r.song) },
                             )
                             is SearchResult.Browse -> BrowseRow(r.item, onClick = { onBrowse(r.item) })
+                            is SearchResult.Episode -> EpisodeResult(r, onPlay)
                         }
                     }
                 }
@@ -453,8 +471,8 @@ private fun QueryRow(text: String, icon: androidx.compose.ui.graphics.vector.Ima
 }
 
 @Composable
-private fun Results(
-    state: UiState<List<SearchResult>>,
+internal fun Results(
+    page: ShownPage,
     contentPadding: PaddingValues,
     currentVideoId: String?,
     isPlaying: Boolean,
@@ -465,92 +483,87 @@ private fun Results(
     onRetry: () -> Unit,
     more: MoreResults = MoreResults.NONE,
     onLoadMore: () -> Unit = {},
+    onShowAll: (SearchFilter) -> Unit = {},
+    onOpenList: (LibraryList) -> Unit = {},
 ) {
-    when (state) {
-        is UiState.Loading -> Column(Modifier.padding(top = 8.dp)) { repeat(8) { SongRowPlaceholder() } }
-        is UiState.Error -> Box(Modifier.fillMaxSize().padding(contentPadding), Alignment.Center) {
-            ErrorState(state.message, onRetry)
+    val state = page.state
+    if (state is UiState.Loading) {
+        Column(Modifier.padding(top = 8.dp)) { repeat(8) { SongRowPlaceholder() } }
+        return
+    }
+    if (state is UiState.Error && page.library == null) {
+        Box(Modifier.fillMaxSize().padding(contentPadding), Alignment.Center) { ErrorState(state.message, onRetry) }
+        return
+    }
+    val sections = (state as? UiState.Success)?.data ?: listOfNotNull(page.library)
+    if (sections.isEmpty()) {
+        MessageState(ImageVector.vectorResource(AppIcons.SearchOff), "No results", Modifier.padding(top = 48.dp), message = "Try different words or another filter.")
+        return
+    }
+    val topSongs = remember(sections) { sections.flatMap { it.rows }.mapNotNull { it.song() }.take(3) }
+    com.opentune.ui.components.PreloadCandidates("search", topSongs, immediate = true)
+    LazyColumn(state = rememberSearchListState(page.query, page.filter), contentPadding = contentPadding, modifier = Modifier.fillMaxSize().padding(top = 8.dp)) {
+        sections.forEach { section ->
+            val mine = section.title == FROM_LIBRARY
+            // The top result's card says what it is; a page of one kind says so on its filter.
+            if (section.title != TOP_RESULT && (sections.size > 1 || mine)) {
+                item(key = "h:${section.title}") {
+                    SectionHeading(section.title, Modifier.animateItem(), onShowAll = section.all?.let { f -> { onShowAll(f) } })
+                }
+            }
+            items(section.lists, key = { "l:${it.key}" }) { list ->
+                Box(Modifier.animateItem()) { LibraryListRow(list) { onOpenList(list) } }
+            }
+            items(section.rows, key = { r ->
+                when (r) {
+                    is SearchResult.TopTrack -> "t:${r.song.videoId}"
+                    is SearchResult.Track -> "${if (mine) "m" else "v"}:${r.song.videoId}"
+                    is SearchResult.Browse -> "b:${r.item.browseId}"
+                    is SearchResult.Episode -> "e:${r.song.videoId}"
+                }
+            }) { r ->
+                Box(Modifier.animateItem()) {
+                    when (r) {
+                        is SearchResult.TopTrack -> TopResult(r.song, onPlay = { onPlay(r.song) }, isCurrent = r.song.videoId == currentVideoId)
+                        is SearchResult.Track -> SongListItem(
+                            song = r.song,
+                            onClick = { onPlay(r.song) },
+                            isCurrent = r.song.videoId == currentVideoId,
+                            isPlaying = isPlaying,
+                            onPlayNext = { onPlayNext(r.song) },
+                            onAddToQueue = { onAddToQueue(r.song) },
+                        )
+                        is SearchResult.Browse -> BrowseRow(r.item, onClick = { onBrowse(r.item) }, top = section.title == TOP_RESULT)
+                        is SearchResult.Episode -> EpisodeResult(r, onPlay)
+                    }
+                }
+            }
         }
-        is UiState.Success -> if (state.data.isEmpty()) {
-            MessageState(ImageVector.vectorResource(AppIcons.SearchOff), "No results", Modifier.padding(top = 48.dp), message = "Try different words or another filter.")
-        } else {
-            // The mixed page comes back as one list; show it in sections the way
-            // YouTube Music does: songs, then artists, albums, playlists.
-            val shieldMode = com.opentune.data.settings.AppSettings.playback.collectAsState().value.aiShield
-            val sections = remember(state.data, shieldMode) {
-                state.data.filter { r ->
-                    val song = when (r) { is SearchResult.TopTrack -> r.song; is SearchResult.Track -> r.song; else -> null }
-                    song == null || com.opentune.data.library.AiShield.shows(
-                        com.opentune.data.library.AiShield.judge(song.title, song.artist, markedByYouTube = song.videoId in com.opentune.data.library.AiShieldStore.marked.value, hiddenChannels = com.opentune.data.library.AiShieldStore.hidden.value, allowed = com.opentune.data.library.AiShieldStore.allowed.value, videoId = song.videoId), shieldMode)
-                }.groupBy(::sectionOf).toList()
+        // Offline, say, with only the library's matches to show: why there's nothing else.
+        if (state is UiState.Error) item(key = "error") { Box(Modifier.fillMaxWidth().padding(top = 24.dp), Alignment.Center) { ErrorState(state.message, onRetry) } }
+        // The next page, asked for as the end of the list comes into view.
+        when (more) {
+            MoreResults.MORE -> item(key = "more") {
+                androidx.compose.runtime.LaunchedEffect(page.read) { onLoadMore() }
+                SongRowPlaceholder()
             }
-            val topSongs = remember(state.data) {
-                state.data.mapNotNull { r -> when (r) { is SearchResult.TopTrack -> r.song; is SearchResult.Track -> r.song; else -> null } }.take(3)
-            }
-            com.opentune.ui.components.PreloadCandidates("search", topSongs, immediate = true)
-            LazyColumn(state = rememberSearchListState(), contentPadding = contentPadding, modifier = Modifier.fillMaxSize().padding(top = 8.dp)) {
-                sections.forEach { (title, rows) ->
-                    if (sections.size > 1) {
-                        item(key = "h:$title") {
-                            Text(
-                                title,
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.animateItem().padding(start = 20.dp, top = 16.dp, bottom = 4.dp),
-                            )
-                        }
-                    }
-                    items(rows, key = { r ->
-                        when (r) {
-                            is SearchResult.TopTrack -> "t:${r.song.videoId}"
-                            is SearchResult.Track -> "v:${r.song.videoId}"
-                            is SearchResult.Browse -> "b:${r.item.browseId}"
-                        }
-                    }) { r ->
-                        Box(Modifier.animateItem()) {
-                            when (r) {
-                                is SearchResult.TopTrack -> TopResult(r.song, onPlay = { onPlay(r.song) }, isCurrent = r.song.videoId == currentVideoId)
-                                is SearchResult.Track -> SongListItem(
-                                    song = r.song,
-                                    onClick = { onPlay(r.song) },
-                                    isCurrent = r.song.videoId == currentVideoId,
-                                    isPlaying = isPlaying,
-                                    onPlayNext = { onPlayNext(r.song) },
-                                    onAddToQueue = { onAddToQueue(r.song) },
-                                )
-                                is SearchResult.Browse -> BrowseRow(r.item, onClick = { onBrowse(r.item) })
-                            }
-                        }
-                    }
-                }
-                // The next page, asked for as the end of the list comes into view.
-                when (more) {
-                    MoreResults.MORE -> item(key = "more") {
-                        androidx.compose.runtime.LaunchedEffect(state.data.size) { onLoadMore() }
-                        SongRowPlaceholder()
-                    }
-                    MoreResults.LOADING -> item(key = "more") { SongRowPlaceholder() }
-                    MoreResults.FAILED -> item(key = "more-failed") {
-                        TextButton(onClick = onLoadMore, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-                            Text("Couldn't load more results. Retry")
-                        }
-                    }
-                    MoreResults.NONE -> Unit
+            MoreResults.LOADING -> item(key = "more") { SongRowPlaceholder() }
+            MoreResults.FAILED -> item(key = "more-failed") {
+                TextButton(onClick = onLoadMore, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                    Text("Couldn't load more results. Retry")
                 }
             }
+            MoreResults.NONE -> Unit
         }
     }
 }
 
-private fun sectionOf(r: SearchResult): String = when (r) {
-    is SearchResult.TopTrack -> "Top result"
-    is SearchResult.Track -> if (r.song.isVideo) "Videos" else "Songs"
-    is SearchResult.Browse -> when (r.item.type) {
-        BrowseType.ARTIST -> "Artists"
-        BrowseType.ALBUM -> "Albums"
-        BrowseType.PLAYLIST -> "Playlists"
-        else -> "More"
+/** A section's name, with "Show all" where there is a page of just its kind. */
+@Composable
+private fun SectionHeading(title: String, modifier: Modifier = Modifier, onShowAll: (() -> Unit)? = null) {
+    Row(modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 8.dp).height(48.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+        if (onShowAll != null) TextButton(onClick = onShowAll) { Text("Show all", style = MaterialTheme.typography.labelLarge) }
     }
 }
 
@@ -565,7 +578,7 @@ private fun TopResult(song: Song, onPlay: () -> Unit, isCurrent: Boolean = false
         Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
             Artwork(song.thumbnailUrl.artworkAt(CARD_ART_PX), Modifier.size(84.dp), MaterialTheme.shapes.medium)
             Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
-                Text("Top result", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.7f))
+                Text(TOP_RESULT, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.7f))
                 Text(
                     song.title,
                     style = MaterialTheme.typography.titleLarge,
@@ -581,9 +594,25 @@ private fun TopResult(song: Song, onPlay: () -> Unit, isCurrent: Boolean = false
     }
 }
 
+/** An episode plays from here, and is kept as one: its place is remembered, as from the podcast pages. */
+@Composable
+private fun EpisodeResult(episode: SearchResult.Episode, onPlay: (Song) -> Unit) {
+    val song = episode.song
+    BrowseRow(
+        BrowseItem("MPED${song.videoId}", song.title, episode.subtitle, song.thumbnailUrl, BrowseType.OTHER, explicit = song.isExplicit == true),
+        onClick = {
+            com.opentune.data.podcasts.Podcasts.starting(com.opentune.data.podcasts.PodcastEpisode(
+                song.videoId, song.title, song.artist, showBrowseId = episode.showId, thumbnailUrl = song.thumbnailUrl, published = episode.published,
+            ))
+            onPlay(song)
+        },
+        kind = "Podcast",
+    )
+}
+
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun BrowseRow(item: BrowseItem, onClick: () -> Unit) {
+private fun BrowseRow(item: BrowseItem, onClick: () -> Unit, top: Boolean = false, kind: String? = null) {
     // Albums and playlists open their long-press menu, lifted out where the row is.
     val list = if (item.type == BrowseType.ALBUM || item.type == BrowseType.PLAYLIST)
         com.opentune.ui.components.MenuList(item.browseId, item.title, item.subtitle, item.thumbnailUrl, item.type) else null
@@ -607,28 +636,35 @@ private fun BrowseRow(item: BrowseItem, onClick: () -> Unit) {
             }
         }
     }
+    // The page's best answer, on the card a top song has.
+    val ink = if (top) MaterialTheme.colorScheme.onSecondaryContainer else Color.Unspecified
     Row(
         Modifier.fillMaxWidth()
+            .then(if (top) Modifier.padding(horizontal = 16.dp, vertical = 8.dp).clip(MaterialTheme.shapes.large).background(MaterialTheme.colorScheme.secondaryContainer) else Modifier)
             .then(if (list != null) Modifier.menuAnchor(anchor, view) else Modifier)
             .then(Modifier.menuClickable(onClick = { morph?.tap(); onClick() }, onLongClick = list?.let { { haptics.press(); menuOpen = true } }))
-            .padding(horizontal = 16.dp, vertical = 6.dp),
+            .then(if (top) Modifier.padding(14.dp) else Modifier.padding(horizontal = 16.dp, vertical = 6.dp)),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Artwork(
-            item.thumbnailUrl.artworkAt(ROW_ART_PX),
-            Modifier.size(52.dp).coverMorphCard(morph),
+            item.thumbnailUrl.artworkAt(if (top) CARD_ART_PX else ROW_ART_PX),
+            Modifier.size(if (top) 84.dp else 52.dp).coverMorphCard(morph),
             shape = if (round) CircleShape else MaterialTheme.shapes.small,
         )
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
-            Text(item.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
-            com.opentune.ui.components.SubtitleLine(item.subtitle, explicit = item.explicit)
+            if (top) Text(TOP_RESULT, style = MaterialTheme.typography.labelMedium, color = ink.copy(alpha = 0.7f))
+            Text(item.title, maxLines = if (top) 2 else 1, overflow = TextOverflow.Ellipsis, color = ink,
+                style = if (top) MaterialTheme.typography.titleLarge else MaterialTheme.typography.bodyLarge)
+            if (top) com.opentune.ui.components.SubtitleLine(item.subtitle, explicit = item.explicit, color = ink)
+            else com.opentune.ui.components.SubtitleLine(item.subtitle, explicit = item.explicit)
         }
-        Box(
+        if (top) Icon(ImageVector.vectorResource(AppIcons.ChevronRight), null, tint = ink)
+        else Box(
             Modifier.clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(horizontal = 10.dp, vertical = 4.dp),
         ) {
             Text(
-                when (item.type) {
+                kind ?: when (item.type) {
                     BrowseType.ALBUM -> "Album"
                     BrowseType.ARTIST -> "Artist"
                     BrowseType.PLAYLIST -> "Playlist"
@@ -737,9 +773,9 @@ private fun LibraryListRow(list: LibraryList, onClick: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (list.coverUrl != null || list.songCovers.isEmpty()) {
-            com.opentune.ui.components.Artwork(list.coverUrl, Modifier.size(56.dp), AppShapes.small)
+            com.opentune.ui.components.Artwork(list.coverUrl, Modifier.size(52.dp), AppShapes.small)
         } else {
-            com.opentune.ui.components.PlaylistCover(list.title, list.songCovers, Modifier.size(56.dp))
+            com.opentune.ui.components.PlaylistCover(list.title, list.songCovers, Modifier.size(52.dp))
         }
         Column(Modifier.weight(1f).padding(start = 14.dp)) {
             Text(list.title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)

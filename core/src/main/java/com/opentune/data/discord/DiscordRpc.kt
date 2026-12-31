@@ -133,15 +133,25 @@ object DiscordRpc {
             }
         }
         val sealed = p.getString("account", null) ?: return
-        runCatching {
-            val json = JSONObject(sealer.open(sealed))
-            _account.value = Account(
-                json.getString("token"), json.getString("id"), json.getString("name"),
-                json.getString("username"), json.optString("avatar").takeIf { it.isNotBlank() },
-            )
-        }.onFailure {
-            Log.w(TAG, "Couldn't read the saved Discord account", it)
-            p.edit().remove("account").apply()
+        // Off the main thread: the phone's keystore can take long to answer.
+        scope.launch(Dispatchers.IO) {
+            val saved = runCatching {
+                val json = JSONObject(sealer.open(sealed))
+                Account(
+                    json.getString("token"), json.getString("id"), json.getString("name"),
+                    json.getString("username"), json.optString("avatar").takeIf { it.isNotBlank() },
+                )
+            }.onFailure { Log.w(TAG, "Couldn't read the saved Discord account", it) }.getOrNull()
+            withContext(Dispatchers.Main) {
+                // Signed in again, or out, meanwhile: that stands.
+                if (p.getString("account", null) != sealed || _account.value != null) return@withContext
+                if (saved == null) p.edit().remove("account").apply()
+                else {
+                    _account.value = saved
+                    // The song that started before the account was read.
+                    last?.let { update(it) }
+                }
+            }
         }
     }
 

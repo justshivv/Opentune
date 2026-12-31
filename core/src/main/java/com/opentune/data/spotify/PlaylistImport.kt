@@ -4,6 +4,8 @@ import com.opentune.data.DebugLog as Log
 import com.opentune.data.MusicRepository
 import com.opentune.data.library.LibraryStore
 import com.opentune.data.library.sameArtist
+import com.opentune.data.library.unaccented
+import com.opentune.data.lossless.TrackMatcher
 import com.opentune.data.model.SearchFilter
 import com.opentune.data.model.SearchResult
 import com.opentune.data.model.Song
@@ -72,7 +74,7 @@ object PlaylistImport {
      * names the one being worked on.
      */
     fun startAll(playlists: List<Pair<String, suspend () -> List<Spotify.Track>>>) {
-        startAll(playlists) { track -> retrying { match(track) } }
+        startAll(playlists) { track -> find(track) }
     }
 
     internal fun startAll(
@@ -177,6 +179,115 @@ object PlaylistImport {
         return block()
     }
 
+    /**
+     * The YouTube Music song for a playlist's [track], looked for in every way there is before it
+     * counts as not found: the title as Spotify writes it, then without what Spotify hangs on it
+     * ("- From …", "(feat. …)"), under each singer, and on its own; last, among the videos, where
+     * a song with no catalogue entry is often its label's upload. One search that didn't bring the
+     * song up used to settle it.
+     */
+    suspend fun find(track: Spotify.Track, answered: (Int) -> Unit = {}): Song? = findWith(track, answered) { query, filter ->
+        retrying { MusicRepository.search(query, filter) }.mapNotNull { (it as? SearchResult.Track)?.song ?: (it as? SearchResult.TopTrack)?.song }
+    }
+
+    /** [find] over [search], replaced in tests. */
+    internal suspend fun findWith(track: Spotify.Track, answered: (Int) -> Unit = {}, search: suspend (String, SearchFilter) -> List<Song>): Song? {
+        var given = 0
+        // A title that only holds the one wanted, at quite another length, may be another song of
+        // theirs ("Stay" and "Stay With Me"): kept for if nothing better turns up.
+        var doubtful: Song? = null
+        for (query in queries(track)) {
+            val candidates = search(query, SearchFilter.SONGS)
+            given += candidates.count { !it.isVideo }
+            val pick = best(track, candidates) ?: closest(track, candidates) ?: continue
+            if (sure(track, pick)) { answered(given); return pick }
+            if (doubtful == null) doubtful = pick
+        }
+        answered(given)
+        val plain = TrackMatcher.searchableTitle(track.title, track.artists.joinToString(", ")).ifBlank { track.title }
+        val videos = search("$plain ${track.artists.firstOrNull().orEmpty()}".trim(), SearchFilter.VIDEOS)
+        return bestVideo(track, videos) ?: doubtful.also {
+            // The page's list says which songs missed, so the log keeps to a count.
+            if (it == null) Log.d(TAG, "no match out of $given songs and ${videos.size} videos")
+        }
+    }
+
+    /** What to search for [track] by, the likeliest first. */
+    internal fun queries(track: Spotify.Track): List<String> {
+        val artist = track.artists.firstOrNull().orEmpty()
+        val credit = track.artists.joinToString(", ")
+        val plain = TrackMatcher.searchableTitle(track.title, credit).ifBlank { track.title }
+        val all = listOf("${track.title.replace(PACKAGING, "")} $artist", "$plain $artist") +
+            track.artists.drop(1).take(1).map { "$plain $it" } +
+            // The title alone, and in the other script when it has one.
+            TrackMatcher.queries(TrackMatcher.Target(track.title, credit)).drop(1)
+        return all.map { it.trim() }.filter { it.isNotEmpty() }.distinctBy { fold(it) }.take(MAX_QUERIES)
+    }
+
+    /** Whether [pick] is taken at once: the very title, or one that holds it at about the same length. */
+    private fun sure(track: Spotify.Track, pick: Song): Boolean {
+        if (titleKey(pick.title) == titleKey(track.title)) return true
+        val seconds = durationSeconds(pick.durationText) ?: return true
+        return track.durationMs <= 0 || kotlin.math.abs(seconds * 1000 - track.durationMs) <= 15_000
+    }
+
+    /**
+     * The candidate that is [track] under a title the two catalogues write too differently for
+     * [best]: "&" for "and", the film's name on one, or another script altogether. The artist
+     * always has to be one the track names.
+     */
+    internal fun closest(track: Spotify.Track, candidates: List<Song>): Song? {
+        if (track.artists.isEmpty()) return null
+        val credit = track.artists.joinToString(", ")
+        val target = TrackMatcher.Target(track.title, credit, durationSec = seconds(track), album = track.album)
+        val theirs = candidates.filter { s -> TrackMatcher.sharesArtist(credit, s.artist) || track.artists.any { sameArtist(it, s.artist) } }
+        theirs.mapNotNull { s -> TrackMatcher.score(TrackMatcher.Candidate(s.title, s.artist, s.albumName, s.durationText), target)?.let { s to it } }
+            .maxByOrNull { it.second }?.let { return it.first }
+        // "残酷な天使のテーゼ" here and "A Cruel Angel's Thesis" there: nothing in the names can agree,
+        // so the same singer and the same length say it, when only one song has both.
+        val latin = TrackMatcher.hasFilingLatin(track.title.lowercase(Locale.ROOT))
+        return theirs.take(5).filter { s ->
+            val off = durationSeconds(s.durationText)?.let { kotlin.math.abs(it * 1000 - track.durationMs) }
+            track.durationMs > 0 && off != null && off <= 2_000 && TrackMatcher.hasFilingLatin(s.title.lowercase(Locale.ROOT)) != latin
+        }.singleOrNull()
+    }
+
+    /**
+     * The video that is [track]: its title holds the song's, the singer is named by the video or
+     * its channel, it is no other take (live, cover, karaoke) and runs about as long. Shown under
+     * the song's own name rather than the upload's.
+     */
+    internal fun bestVideo(track: Spotify.Track, videos: List<Song>): Song? {
+        if (track.artists.isEmpty()) return null
+        val credit = track.artists.joinToString(", ")
+        val want = TrackMatcher.parseTitle(track.title, credit)
+        val wantWords = want.words.joinToString(" ")
+        if (wantWords.isBlank()) return null
+        return videos.mapNotNull { v ->
+            val named = " ${words(v.title)} "
+            if (" ${words(wantWords)} " !in named) return@mapNotNull null
+            val sings = track.artists.any { a -> words(a).let { it.isNotEmpty() && " $it " in named } || sameArtist(a, v.artist) } ||
+                TrackMatcher.sharesArtist(credit, v.artist)
+            if (!sings) return@mapNotNull null
+            if (TrackMatcher.parseTitle(v.title, credit).versions != want.versions) return@mapNotNull null
+            val asked = " ${words(track.title)} "
+            if (NOT_THE_SONG.any { " $it " in named && " $it " !in asked }) return@mapNotNull null
+            val seconds = durationSeconds(v.durationText)
+            val off = if (seconds != null && track.durationMs > 0) kotlin.math.abs(seconds * 1000 - track.durationMs) else return@mapNotNull null
+            if (off > VIDEO_OFF_MS) null else v to off
+        }.minByOrNull { it.second }?.first?.copy(title = track.title, artist = credit, artistId = null)
+    }
+
+    private fun words(s: String) = unaccented(s).lowercase(Locale.ROOT).map { if (it.isLetterOrDigit()) it else ' ' }.joinToString("").trim().replace(Regex("\\s+"), " ")
+
+    private fun seconds(track: Spotify.Track): Int? = track.durationMs.takeIf { it > 0 }?.let { ((it + 500) / 1000).toInt() }
+
+    private const val MAX_QUERIES = 5
+    /** A label's video may carry a few seconds of its own before and after the song. */
+    private const val VIDEO_OFF_MS = 15_000L
+    /** What an upload that isn't the song itself says it is. */
+    private val NOT_THE_SONG = listOf("reaction", "tutorial", "teaser", "trailer", "promo", "status", "piano", "guitar", "lesson", "dance", "choreography", "performance", "behind the scenes", "8d", "tribute", "loop")
+
     /** The YouTube Music song for [track], or null when nothing is close enough; [answered] hears how many of the catalogue's songs the search gave. */
     suspend fun match(track: Spotify.Track, exactLength: Boolean = false, titleOnly: Boolean = false, answered: (Int) -> Unit = {}): Song? {
         val artist = track.artists.firstOrNull().orEmpty()
@@ -205,13 +316,13 @@ object PlaylistImport {
         // Neither artist nor length to go on: the first result of exactly that name is the song.
         if (titleOnly) return candidates.firstOrNull { key(it.title) == key(track.title) }
         val strict = exactLength && track.durationMs > 0
-        val wantTitle = key(track.title)
-        val wantArtists = track.artists.map(::key).filter { it.isNotEmpty() }
+        val wantTitle = titleKey(track.title)
+        val wantArtists = track.artists.map { fold(key(it)) }.filter { it.isNotEmpty() }
         val namesArtist = wantArtists.isNotEmpty()
         val pick = candidates
             .map { song ->
-                val title = key(song.title)
-                val artist = key(song.artist)
+                val title = titleKey(song.title)
+                val artist = fold(key(song.artist))
                 var score = 0
                 if (title == wantTitle) score += 4 else if (title.contains(wantTitle) || wantTitle.contains(title)) score += 2 else return@map song to -1
                 // The find has to be credited to an act the track names, however differently the
@@ -269,6 +380,12 @@ object PlaylistImport {
             .replace(Regex("""\s*[(\[](?:feat|ft|with|from|remaster|live|radio edit|mono|stereo)[^)\]]*[)\]]"""), "")
             .replace(Regex("""\s+-\s+.*(?:remaster|version|edit|mix|live|mono|stereo).*$"""), "")
             .filter { it.isLetterOrDigit() }
+
+    /** [key] for telling two catalogues' titles alike: accents off ("Déjà Vu", "Deja Vu"), and "Pt. 2" as "Part 2". */
+    private fun titleKey(s: String): String = fold(key(s.replace(PART, "part ")))
+    private val PART = Regex("""\bpt\b\.?\s*(?=\d|[ivx]+\b)""", RegexOption.IGNORE_CASE)
+
+    private fun fold(s: String) = unaccented(s).lowercase(Locale.ROOT)
 
     private fun durationSeconds(text: String?): Long? =
         text?.split(':')?.map { it.trim().toLongOrNull() ?: return null }?.fold(0L) { acc, n -> acc * 60 + n }

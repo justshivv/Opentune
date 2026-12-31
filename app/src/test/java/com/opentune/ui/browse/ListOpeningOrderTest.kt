@@ -16,9 +16,16 @@ class ListOpeningOrderTest {
         assertEquals(ListOrder.DEFAULT, openingOrder("MPREb_album", null))
     }
 
-    @Test fun aPlaylistStillOpensNewestFirst() {
+    @Test fun aPlaylistOpensInYouTubeMusicsOrderUntilAnotherIsPicked() {
         assertFalse(hasFixedOrder("VLPL123"))
-        assertEquals(ListOrder.RECENT, openingOrder("VLPL123", null))
+        assertEquals(ListOrder.DEFAULT, openingOrder("VLPL123", null))
         assertEquals(ListOrder.DEFAULT, openingOrder("VLPL123", ListOrder.DEFAULT))
+        assertEquals(ListOrder.RECENT, openingOrder("VLPL123", ListOrder.RECENT))
+    }
+
+    @Test fun aPlaylistHasOneSavedOrderHoweverItIsOpened() {
+        assertEquals("collection:VLPL123", collectionOrderKey("VLPL123"))
+        assertEquals("collection:VLPL123", collectionOrderKey("PL123"))
+        assertEquals("collection:MPREb_album", collectionOrderKey("MPREb_album"))
     }
 }

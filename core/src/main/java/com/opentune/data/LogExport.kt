@@ -24,7 +24,9 @@ object LogExport {
             appendLine("Signed in: ${AccountStore.signedIn.value}")
             appendLine("Settings: ${AppSettings.playback.value}")
         }
-        val (earlier, own) = split(AppLog.all().map(AppLog::clean))
+        val lines = AppLog.all().map(AppLog::clean)
+        val (earlier, own) = split(lines)
+        val held = hangs(lines).ifEmpty { "None noted" }
         val system = runCatching {
             val process = ProcessBuilder(
                 "logcat", "-d", "-t", "400", "--pid", Process.myPid().toString(), "*:W",
@@ -32,13 +34,24 @@ object LogExport {
             process.inputStream.bufferedReader().use { it.readText() }.takeLast(SYSTEM_CHARS)
         }.getOrElse { "Couldn't read logcat: ${it.message}" }
         val crash = CrashLog.last()?.let { "\n\n== Last crash ==\n$it" }.orEmpty()
-        val text = "$header\n== Earlier, playback only ==\n$earlier\n\n== App log ==\n$own\n\n== System warnings and errors ==\n$system$crash"
+        val text = "$header\n== Hangs and closings ==\n$held\n\n== Earlier, playback only ==\n$earlier\n\n== App log ==\n$own\n\n== System warnings and errors ==\n$system$crash"
         AppLog.clean(text)
     }
 
     // Clipboard and share intents travel through a 1 MB binder buffer, two bytes a character.
     private const val OWN_CHARS = 40_000
     private const val EARLIER_CHARS = 50_000
+
+    private const val HANG_CHARS = 16_000
+
+    /** What [HangWatch] and [AppExits] noted, wherever in the log: it says why the app hung, however much was logged since. */
+    internal fun hangs(lines: List<String>): String {
+        var inside = false
+        return lines.filter { line ->
+            if (!line.startsWith("    ")) inside = line.take(40).let { " ${HangWatch.TAG}: " in it || " ${AppExits.TAG}: " in it }
+            inside
+        }.joinToString("\n").takeLast(HANG_CHARS)
+    }
 
     /** Tags that say a lot, and little of what was heard. */
     private val CHATTY = listOf("OpenTune", "InnerTubeX", "Connect", "RelayPool", "Opening", "Home", "PoTokenGenerator", "PoTokenWebView", "PlaylistImport")

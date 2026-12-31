@@ -59,4 +59,13 @@ class ArtistSyncTest {
         assertTrue(p.subscribeThere.isEmpty())
         assertTrue(p.unfollowHere.isEmpty())
     }
+
+    @Test
+    fun aRefusedUnsubscribeIsLeftForAWeek() {
+        val day = 24 * 60 * 60 * 1000L
+        assertTrue(ArtistSync.stands(at = 0, now = 6 * day))
+        assertEquals(false, ArtistSync.stands(at = 0, now = 7 * day))
+        // The phone's clock was moved back: asked again rather than held for years.
+        assertEquals(false, ArtistSync.stands(at = 10 * day, now = day))
+    }
 }

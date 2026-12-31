@@ -302,7 +302,18 @@ data class SoundSettings(
     /** The sound travelling all round the listener, above and below too; takes over from [eightD]. */
     val space: Space3DSpeed = Space3DSpeed.OFF,
 ) {
-    val isDefault: Boolean get() = this == SoundSettings()
+    /**
+     * What of this can be heard: a reverb that is off sounds the same however its amount and
+     * pre-delay were left, and 3D takes over from 8D. The page keeps those for the next time;
+     * they make no remix.
+     */
+    val heard: SoundSettings
+        get() {
+            val plain = if (reverb == ReverbLevel.OFF) copy(reverbAmount = 1f, reverbPreDelayMs = 20f) else this
+            return if (space != Space3DSpeed.OFF) plain.copy(eightD = EightD.OFF) else plain
+        }
+
+    val isDefault: Boolean get() = heard == SoundSettings()
 }
 
 /** How fast 8D audio circles: once around in this many seconds. */
@@ -337,7 +348,7 @@ enum class RemixPreset(val label: String, val sound: SoundSettings) {
     ;
 
     companion object {
-        fun matching(sound: SoundSettings): RemixPreset? = entries.firstOrNull { it.sound == sound }
+        fun matching(sound: SoundSettings): RemixPreset? = sound.heard.let { heard -> entries.firstOrNull { it.sound == heard } }
     }
 }
 
@@ -1643,6 +1654,16 @@ object AppSettings {
         val cm = connectivity ?: return true
         cm.getNetworkCapabilities(cm.activeNetwork) ?: return null
         return com.opentune.data.UnmeteredNetwork.available(cm)
+    }
+
+    /**
+     * On mobile data, for the settings that say "on Wi-Fi only": Wi-Fi counts whatever Android makes
+     * of it, a hotspot or one marked metered too, as for downloads. No with no connection at all.
+     */
+    fun offWifi(): Boolean {
+        val cm = connectivity ?: return false
+        cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
+        return !com.opentune.data.UnmeteredNetwork.onWifi(cm)
     }
 
     private fun askMetered(): Boolean {

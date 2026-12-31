@@ -83,6 +83,7 @@ class PlayerConnection(private val context: Context) {
 
     /** The song a video-availability walk is currently running for, if any. */
     private var videoCheckId: String? = null
+    private var videoCheck: kotlinx.coroutines.Job? = null
 
     /** The song and chosen size last prefetched for video mode, so a failed prefetch is not retried on every event. */
     private var videoPrefetchKey: String? = null
@@ -357,8 +358,10 @@ class PlayerConnection(private val context: Context) {
         _connected.value = false
     }
 
+    private val queueView = QueueView()
+
     private fun refresh(player: Player) {
-        _queue.value = (0 until player.mediaItemCount).map { player.getMediaItemAt(it).toSong() }
+        _queue.value = queueView.songs(player)
         // A mix under way shows the song coming in, from the moment it starts, at its place in the
         // queue as it is now: the place it had when the mix began may hold another song since.
         val mixingAt = mixingIndex(player)
@@ -369,7 +372,7 @@ class PlayerConnection(private val context: Context) {
         // made after the app was reopened learns it again. An entry carrying none
         // (queued by hand, an autoplay continuation) leaves it as it was.
         (mixing?.item ?: player.currentMediaItem)?.queueSource?.let { _source.value = it }
-        _upNext.value = player.upcomingPlayOrder().drop(1).let { up -> if (mixingAt != null) up.dropWhile { it != mixingAt }.drop(1) else up }
+        _upNext.value = queueView.upNext(player).let { up -> if (mixingAt != null) up.dropWhile { it != mixingAt }.drop(1) else up }
         _hasNext.value = player.hasNextMediaItem()
         _hasPrevious.value = player.hasPreviousMediaItem()
         _shuffleEnabled.value = player.shuffleModeEnabled
@@ -400,6 +403,7 @@ class PlayerConnection(private val context: Context) {
             if (videoPrefetchKey != key) {
                 videoPrefetchKey = key
                 scope.launch {
+                    AppOnScreen.awaitShown()
                     if (_currentSong.value?.videoId == id && AppSettings.playback.value.videoModeEnabled &&
                         !AppSettings.onMeteredNetwork() && !com.opentune.data.DataPolicy.saving()) {
                         StreamResolver.prefetchVideo(id)
@@ -411,7 +415,10 @@ class PlayerConnection(private val context: Context) {
         // a download) has no answer yet: ask, and light the toggle if it has one.
         if (id != null && !_videoAvailable.value && videoCheckId != id && AppSettings.playback.value.videoModeEnabled) {
             videoCheckId = id
-            scope.launch {
+            videoCheck?.cancel()
+            videoCheck = scope.launch {
+                // Only the player on screen has the switch.
+                AppOnScreen.awaitShown()
                 // A song restored paused after a relaunch can be asked about
                 // before the probe's engine has warmed up: that ask comes
                 // back unanswered, which is not a no. Keep asking, a few
@@ -424,7 +431,11 @@ class PlayerConnection(private val context: Context) {
                         break
                     }
                     tries++
-                    if (!StreamResolver.videoKnown(id)) kotlinx.coroutines.delay(5_000)
+                    if (!StreamResolver.videoKnown(id)) {
+                        // Further apart each time: a song without a video often never gets an answer.
+                        kotlinx.coroutines.delay(5_000L shl (tries - 1))
+                        AppOnScreen.awaitShown()
+                    }
                 }
                 if (videoCheckId == id) videoCheckId = null
             }
@@ -487,6 +498,9 @@ class PlayerConnection(private val context: Context) {
         queueStamp++
     }
 
+    /** Whether the music plays on a speaker of its own (Music Assistant, Cast) rather than from this phone. */
+    private fun onSpeaker(player: Player) = player.deviceInfo.playbackType == androidx.media3.common.DeviceInfo.PLAYBACK_TYPE_REMOTE
+
     private fun tiers(controller: MediaController) = (0 until controller.mediaItemCount).map { controller.getMediaItemAt(it).queueTier }
 
     /**
@@ -544,8 +558,9 @@ class PlayerConnection(private val context: Context) {
         val list = songs.map { it.copy(queueTier = QueueTier.CONTEXT, queueSource = source) }
         val ordered = when {
             keepShuffle -> listOf(list[picked]) + QueueEngine.shuffle(list.filterIndexed { i, _ -> i != picked }, Random(seed), listenerProfile()) { it }
-            // Artists spread out and songs heard in the last few hours further back (see QueueEngine.shuffle).
-            shuffled -> QueueEngine.shuffle(list, Random(seed), listenerProfile()) { it }
+            // Artists spread out and songs heard in the last few hours further back. Only smart
+            // shuffle also leans towards the songs played most (see QueueEngine.shuffle).
+            shuffled -> QueueEngine.shuffle(list, Random(seed), listenerProfile(), smart = mixing) { it }
             else -> list
         }.let { o ->
             // Songs queued by hand come right after the first song. Smart shuffle
@@ -587,7 +602,8 @@ class PlayerConnection(private val context: Context) {
      * Hands [ordered] to the player in chunks: the head — with the start
      * song in it — goes up at once, so playback begins without waiting for
      * a long list to cross to the playback service, and the rest follows
-     * behind it. However long the list, the first song starts the same.
+     * behind it, then in front of it (see [QueueLanding]). However long the
+     * list, and wherever in it, the first song starts the same.
      */
     private fun setQueue(controller: MediaController, ordered: List<Song>, startIndex: Int, startPositionMs: Long, places: Map<String, Int> = emptyMap()): Job? {
         fun item(song: Song) = song.toMediaItem().let { m -> places[song.videoId]?.let(m::atListPosition) ?: m }
@@ -595,23 +611,24 @@ class PlayerConnection(private val context: Context) {
         // A new queue: a shuffle turned on for the last one has nothing to put back.
         beforeShuffle = null
         beforeSmart = null
-        val headSize = maxOf(QUEUE_CHUNK, startIndex + 1)
-        val head = ordered.take(headSize)
-        controller.setMediaItems(head.map(::item), startIndex.coerceIn(head.indices), startPositionMs)
-        if (ordered.size <= head.size) return null
+        val start = startIndex.coerceIn(ordered.indices)
+        val landing = QueueLanding.of(ordered.size, start, QUEUE_CHUNK, frontWaits = !onSpeaker(controller))
+        controller.setMediaItems(ordered.slice(landing.head).map(::item), start - landing.head.first, startPositionMs)
+        if (landing.rest.isEmpty()) return null
         return scope.launch {
-            var at = head.size
-            while (at < ordered.size) {
+            var landed = landing.head.count()
+            for ((part, at) in landing.rest) {
                 if (stamp != queueStamp) return@launch
                 // The queue was cleared or replaced meanwhile (a dismiss, a
                 // radio): stop landing instead of refilling it.
-                if (controller.mediaItemCount < at) return@launch
-                val chunk = ordered.subList(at, minOf(at + QUEUE_CHUNK, ordered.size))
+                if (controller.mediaItemCount < landed) return@launch
+                // Moved to a speaker meanwhile: what goes in front of the song playing would come next there.
+                if (at == 0 && onSpeaker(controller)) return@launch
                 // Built off the main thread: a downloaded song's item looks at its file.
-                val items = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { chunk.map(::item) }
-                if (stamp != queueStamp || controller.mediaItemCount < at) return@launch
+                val items = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { ordered.slice(part).map(::item) }
+                if (stamp != queueStamp || controller.mediaItemCount < landed || at == 0 && onSpeaker(controller)) return@launch
                 controller.addMediaItems(at, items)
-                at += chunk.size
+                landed += items.size
                 kotlinx.coroutines.delay(QUEUE_CHUNK_MS)
             }
         }
@@ -839,7 +856,7 @@ class PlayerConnection(private val context: Context) {
         // The queue's own items go back in the new order, rather than items
         // rebuilt from songs, so nothing the item carries is lost.
         val byId = items.groupByTo(HashMap()) { it.mediaId }.mapValues { ArrayDeque(it.value) }
-        val mixed = QueueEngine.shuffle(list, Random(seed), listenerProfile()) { it }.mapNotNull { byId[it.videoId]?.removeFirstOrNull() }
+        val mixed = QueueEngine.shuffle(list, Random(seed), listenerProfile(), smart = true) { it }.mapNotNull { byId[it.videoId]?.removeFirstOrNull() }
         if (controller.shuffleModeEnabled) {
             // The songs played so far stay behind the current one.
             val current = controller.currentMediaItemIndex
@@ -933,7 +950,7 @@ class PlayerConnection(private val context: Context) {
     }
 
     /** The listener's long view, for the shuffles (see [QueueEngine.shuffle]). */
-    private fun listenerProfile() = com.opentune.data.reco.ListenerProfile.current(com.opentune.data.history.History.records.value, LibraryStore.liked.value)
+    private fun listenerProfile() = com.opentune.data.reco.ListenerProfile.gathered() ?: com.opentune.data.reco.ListenerProfile.current(com.opentune.data.history.History.records.value, LibraryStore.liked.value)
 
     /** Takes out added songs, not played yet, that the user has just hidden. */
     fun dropHiddenSmartShuffleSongs() {

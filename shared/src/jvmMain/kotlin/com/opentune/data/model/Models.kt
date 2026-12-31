@@ -307,6 +307,12 @@ sealed interface SearchResult {
     data class TopTrack(val song: Song) : SearchResult
     data class Track(val song: Song) : SearchResult
     data class Browse(val item: BrowseItem) : SearchResult
+
+    /**
+     * A podcast episode, which plays but isn't a song: a kind of its own, so nothing looking for a
+     * song takes one. [subtitle] is YouTube Music's own line ("Episode • Jul 24 • the show").
+     */
+    data class Episode(val song: Song, val subtitle: String, val published: String? = null, val showId: String? = null) : SearchResult
 }
 
 enum class SearchFilter(val label: String, val params: String?) {

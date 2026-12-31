@@ -153,13 +153,17 @@ import com.opentune.ui.components.posterGlass
  * is on screen (MediaController extrapolates between updates, so this is
  * smooth), and a few times a second while paused, to catch seeks. With the
  * app off screen neither runs: no frames come, and the paused check waits.
+ *
+ * With [everyMs], only that often while playing too: for a line that creeps along with the
+ * song, which has no use for a reading, and the main thread woken for it, on every frame.
  */
 @Composable
-fun rememberPlaybackPosition(vm: PlayerViewModel): () -> Long {
+fun rememberPlaybackPosition(vm: PlayerViewModel, everyMs: () -> Long = { 0L }): () -> Long {
     val position = remember { mutableLongStateOf(vm.positionMs()) }
     LaunchedEffect(vm) {
         while (true) {
-            if (vm.isPlaying.value) withFrameMillis { } else { com.opentune.playback.AppOnScreen.awaitShown(); delay(250) }
+            val every = if (vm.isPlaying.value) everyMs() else 250L
+            if (every <= 0L) withFrameMillis { } else { com.opentune.playback.AppOnScreen.awaitShown(); delay(every) }
             // Through a quality switch, where the song is heard rather than the main player's stalled reading.
             position.longValue =
                 if (com.opentune.data.connect.Connect.controlling.value != null) vm.positionMs()
@@ -236,10 +240,11 @@ fun PlayerScreen(
     onCollapse: () -> Unit,
     /** True while the player sits fully open, not being dragged down. */
     onCovering: (Boolean) -> Unit = {},
-    onTogether: () -> Unit = {},
-    onEqualizer: () -> Unit = {},
-    onAudioEffects: () -> Unit = {},
-    onDevices: () -> Unit = {},
+    // Where its buttons lead: no defaults, so one left unconnected is not a button that does nothing.
+    onTogether: () -> Unit,
+    onEqualizer: () -> Unit,
+    onAudioEffects: () -> Unit,
+    onDevices: () -> Unit,
     /** Docked beside the page on a large screen; see [PlayerLayout]. */
     docked: Boolean = false,
 ) {
@@ -1920,8 +1925,10 @@ fun PlayerLayout(
                                                     // drawing every frame; they stay on their line, so coming in needs no scroll.
                                                     // One clock that asks whether they're parked: handing over a different one
                                                     // as they came out rebuilt the whole lyrics on the opening's first frame.
+                                                    // Under the queue they are as far out of sight.
+                                                    val underQueue by remember { androidx.compose.runtime.derivedStateOf { toQueue.value == 1f } }
                                                     val parkedNow by androidx.compose.runtime.rememberUpdatedState(
-                                                        hidden
+                                                        hidden || (list == Pane.QUEUE && underQueue)
                                                     )
                                                     val lyricsClock = remember(lyricsPosition) {
                                                         { if (parkedNow) lyricsPosition() / HIDDEN_LYRICS_STEP_MS * HIDDEN_LYRICS_STEP_MS else lyricsPosition() }
@@ -1947,6 +1954,7 @@ fun PlayerLayout(
                                                         shareMotion = state.coverVideo,
                                                         shareOffsetMs = offsetMs,
                                                         onSyncLine = syncLine,
+                                                        parked = { parkedNow },
                                                         playing = lyricsPlaying,
                                                         seeks = lyricsSeeks,
                                                         controlsVisible = !controlsHidden,
@@ -3327,7 +3335,8 @@ fun MiniPlayerBar(
     val hasNext by vm.hasNext.collectAsState()
     val hasPrevious by vm.hasPrevious.collectAsState()
     val duration by vm.durationMs.collectAsState()
-    val position = rememberPlaybackPosition(vm)
+    // As often as the ring round the button has a step to take; soon enough after a seek, too.
+    val position = rememberPlaybackPosition(vm) { (vm.durationMs.value / RING_STEPS).coerceIn(100L, 250L) }
     val haptics = com.opentune.ui.components.rememberHaptics()
     val remote by com.opentune.data.connect.Connect.controlling.collectAsState()
     remote?.let { device -> RemoteMiniPlayer(device, onExpand, modifier, inline, replica); return }

@@ -199,7 +199,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 if (song == null || !com.opentune.data.covers.AlbumCovers.wants(song)) return@collectLatest
                 val ui = AppSettings.ui.value
                 // Clips are only fetched where they may play: motion allowed, and off mobile data when asked.
-                val moving = !ui.reduceAnimation && !(ui.animatedCoversWifiOnly && AppSettings.onMeteredNetwork())
+                val moving = !ui.reduceAnimation && !(ui.animatedCoversWifiOnly && AppSettings.offWifi())
                 val motion = moving && ui.animatedCovers
                 if (!ui.albumCovers && !motion && !(moving && ui.spotifyCanvas)) return@collectLatest
                 // A sharper cover found for this song before: straight away once it's shown to load,
@@ -222,8 +222,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                             if (warmArtwork(it)) betterCover.value = song.videoId to it
                         }
                     }
-                    if (motion && duration > 0) launch {
-                        com.opentune.data.covers.AppleMotionArt.forSong(song, duration)?.let { motionFound.value = song.videoId to it }
+                    if (motion) launch {
+                        // Waits as the Canvas below does: a song slow to start still gets its clip.
+                        val ms = if (duration > 0) duration else player.durationOf.first { (id, ms) -> id == song.videoId && ms > 0 }.second
+                        com.opentune.data.covers.AppleMotionArt.forSong(song, ms)?.let { motionFound.value = song.videoId to it }
                     }
                     if (moving && ui.spotifyCanvas) launch {
                         // Canvas waits for the length without the cap above: on a

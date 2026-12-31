@@ -966,7 +966,7 @@ object Connect {
                 val podcastMail = if (podcasts) PodcastMail(group.secret) else null
                 val addons = if (addonSharing) AddonMail(group.secret) else null
                 addonMail = addons
-                val pool = RelayPool(Together.RELAYS, listOfNotNull(filter, mail.filter(), plays?.filter(), podcastMail?.filter(), addons?.filter(), accountDoor?.let { ConnectDoor.filter(listOf(it.tag)) }), spread = group.tag,
+                val pool = RelayPool(Together.CONNECT_RELAYS, listOfNotNull(filter, mail.filter(), plays?.filter(), podcastMail?.filter(), addons?.filter(), accountDoor?.let { ConnectDoor.filter(listOf(it.tag)) }), spread = group.tag,
                     // Open all day, screen off too, on every relay: checked every 8 seconds, as in a listening
                     // room, they kept the phone's radio awake. Back on screen they're checked at once (wake).
                     pingS = 30)

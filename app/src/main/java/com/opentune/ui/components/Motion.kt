@@ -62,7 +62,8 @@ fun rememberArtworkMotion(playing: Boolean): ArtworkMotion {
     androidx.compose.runtime.LaunchedEffect(playing) {
         if (!playing) return@LaunchedEffect
         var last = androidx.compose.runtime.withFrameNanos { it }
-        while (true) androidx.compose.runtime.withFrameNanos { now ->
+        while (true) {
+            val now = driftFrame(DRIFT_MS)
             t += (now - last) / 1e9f
             last = now
         }

@@ -38,9 +38,31 @@ object AppleMotionArt {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Entry>?) = size > 300
     }
 
+    /**
+     * [song] with its album's name. Many arrive without one (a search result, a shelf on Home), and
+     * a well-known song is on several of Apple's albums (the single, the deluxe edition), which left
+     * no certain match and so no clip. YouTube Music's own page for the song says which it's from.
+     */
+    internal suspend fun withAlbum(
+        song: Song,
+        ask: suspend (String) -> List<Song> = { com.opentune.data.MusicRepository.watchQueue(it) },
+    ): Song {
+        if (!song.albumName.isNullOrBlank() || !com.opentune.data.isYouTubeId(song.videoId)) return song
+        val album = try {
+            ask(song.videoId).firstOrNull { it.videoId == song.videoId }?.albumName
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "album lookup failed", e)
+            null
+        }
+        return if (album.isNullOrBlank()) song else song.copy(albumName = album)
+    }
+
     /** The animated cover of the album [song] is on, or null when Apple has none or the match isn't certain. */
     suspend fun forSong(song: Song, durationMs: Long): Motion? {
-        val release = runCatching { AppleTrackMetadataRepository.release(song, durationMs) }
+        val named = withAlbum(song)
+        val release = runCatching { AppleTrackMetadataRepository.release(named, durationMs) }
             .onFailure { Log.w(TAG, "catalogue match failed", it) }.getOrNull() ?: return null
         val key = "${release.storefront}/${release.albumId}"
         synchronized(cache) { cache[key] }?.let { e ->

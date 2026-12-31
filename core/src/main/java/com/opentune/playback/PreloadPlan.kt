@@ -37,6 +37,13 @@ internal class PreloadHistory(records: List<PlayRecord>, private val liked: Set<
             last?.let { (r, l, h) -> if (r === records && l === likedSource) return h }
             return PreloadHistory(records, liked()).also { last = Triple(records, likedSource, it) }
         }
+
+        /**
+         * The history as last gathered, which may miss the latest play or like: for the main thread,
+         * where going through ten thousand plays as a song changes held up the screen. The player
+         * service gathers it anew in the background at each change. Null before the first time.
+         */
+        fun gathered(): PreloadHistory? = last?.third
     }
 
     private val plays = HashMap<String, Int>()

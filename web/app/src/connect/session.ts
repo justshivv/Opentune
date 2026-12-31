@@ -1,6 +1,6 @@
 import { newPrivateKey, publicKeyOf, toHex } from '@/together/crypto';
 import { RelayPool, signedEvent, type NostrEvent } from '@/together/nostr';
-import { RELAYS, type Transport, type TransportFactory } from '@/together/session';
+import { CONNECT_RELAYS, type Transport, type TransportFactory } from '@/together/session';
 import type { ConnectGroup } from './group';
 import { decode, fitted, MAX_QUEUE, queueId, type Ack, type Command, type ConnectMsg, type CTrack, type SettingsMsg, type StateMsg } from './messages';
 
@@ -183,7 +183,7 @@ const has = (s: Snapshot | null | undefined): boolean => !!s && (!!s.track || s.
 
 /** The group's tag comes first in the filter (see start); the relays are ordered by it, so each group uses its own few. */
 const relays: TransportFactory = (filter, onEvent, onConnected) =>
-  new RelayPool(RELAYS, filter, onEvent, onConnected, undefined, (filter['#t'] as string[] | undefined)?.[0] ?? null);
+  new RelayPool(CONNECT_RELAYS, filter, onEvent, onConnected, undefined, (filter['#t'] as string[] | undefined)?.[0] ?? null);
 const METERED_STATE_MS = 30_000;
 /** How many relays each device should hear a state on, where there are that many. */
 export const ROUTE_COPIES = 2;

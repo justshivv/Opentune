@@ -123,6 +123,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
@@ -209,8 +210,8 @@ class PlaybackService : MediaLibraryService() {
     private var restyleLead: Song? = null
     private var lastRestyleAt = 0L
 
-    /** The item a failed load was last retried for. See [recover]. */
-    private var retriedMediaId: String? = null
+    /** The item a failed load was last retried for, and how many times. See [recover]. */
+    private var retried: Pair<String, Int> = "" to 0
 
     private var soundEffects: SoundEffects? = null
     private val dsp = DspAudioProcessor().apply { reportsPlan = true }
@@ -378,13 +379,15 @@ class PlaybackService : MediaLibraryService() {
      * Resolves the playing song's picture ahead of time, quietly, so switching
      * to video finds its address ready instead of asking then, and caches its
      * opening so the switch starts from the phone instead of the network.
-     * Skipped on metered or saving links, and only [VIDEO_WARM_BYTES] of the
+     * Waits until the app is on screen, where the switch is: a song played with it hidden costs
+     * no lookup. Skipped on metered or saving links, and only [VIDEO_WARM_BYTES] of the
      * picture are cached rather than the whole file. Nothing about playback
      * changes.
      */
-    private fun warmVideoPicture(id: String) {
-        if (!AppSettings.playback.value.videoModeEnabled || !isYouTubeId(id) || !unmeteredAndFree()) return
-        scope.launch(Dispatchers.IO) {
+    private fun warmVideoPicture(id: String): Job? {
+        if (!AppSettings.playback.value.videoModeEnabled || !isYouTubeId(id) || !unmeteredAndFree()) return null
+        return scope.launch(Dispatchers.IO) {
+            AppOnScreen.awaitShown()
             runCatching {
                 if (!unmeteredAndFree()) return@runCatching
                 val start = com.opentune.data.innertube.VideoQuality.START
@@ -399,6 +402,9 @@ class PlaybackService : MediaLibraryService() {
             }
         }
     }
+
+    /** The pictures being readied, or waiting for the app to be on screen: this song's and the next one's. */
+    private var videoWarmth: List<Job> = emptyList()
 
     private fun healVideoMode() {
         val id = videoModeSongId ?: return
@@ -1070,6 +1076,11 @@ class PlaybackService : MediaLibraryService() {
             combine(AppSettings.sound, AppSettings.playback, com.opentune.data.together.Together.room) { _, _, _ -> stretching() }
                 .distinctUntilChanged().drop(1).collect { rebuildOutput() }
         }
+        scope.launch {
+            // SponsorBlock turned on, or what it skips changed: for what's playing too, not only the next one.
+            AppSettings.playback.map { it.sponsorBlock to it.sponsorBlockCategories }
+                .distinctUntilChanged().drop(1).collect { watchSegments(mediaSession?.player?.currentMediaItem) }
+        }
         registerReceiver(volumeReceiver, IntentFilter("android.media.VOLUME_CHANGED_ACTION"), VOLUME_RECEIVER_FLAGS)
 
         val sessionActivity = PendingIntent.getActivity(
@@ -1135,6 +1146,15 @@ class PlaybackService : MediaLibraryService() {
                 }
             }
         }
+        // Kept ready off the main thread for planning the queue (see planQueue) and for a tap on Shuffle.
+        scope.launch(Dispatchers.Default) {
+            combine(History.records, LibraryStore.liked, AppSettings.playback.map { it.preloadUpcoming }.distinctUntilChanged()) { records, liked, wanted ->
+                Triple(records, liked, wanted)
+            }.conflate().collect { (records, liked, wanted) ->
+                if (wanted) PreloadHistory.of(records, liked) { liked.mapTo(HashSet()) { it.videoId } }
+                com.opentune.data.reco.ListenerProfile.current(records, liked)
+            }
+        }
         scope.launch { skipDisliked(player) }
         scope.launch { dropExplicit(player) }
 
@@ -1146,7 +1166,7 @@ class PlaybackService : MediaLibraryService() {
     /**
      * Paused for a while, the player is stopped: it stops buffering ahead, lets go of its
      * decoders and connections, and the checks in this service have nothing to do. The queue
-     * and the position stay, and Play prepares it again. Left prepared, a paused player kept
+     * and the position stay, the session still shows it paused, and Play prepares it again. Left prepared, a paused player kept
      * fetching audio and the app stayed busy in the background for hours after listening.
      */
     private suspend fun releaseWhenIdle(player: ExoPlayer) {
@@ -1157,7 +1177,8 @@ class PlaybackService : MediaLibraryService() {
             if (!player.playWhenReady && (state == Player.STATE_READY || state == Player.STATE_BUFFERING)) {
                 Log.i(TAG, "Paused for ${IDLE_RELEASE_MS / 60_000} minutes; stopping the player until Play")
                 upgradeJob?.cancel()
-                player.stop()
+                // While a speaker has the queue, the session shows the speaker and the phone's own waits in phoneShown.
+                ((phoneShown ?: mediaSession?.player) as? FadingSessionPlayer)?.rest() ?: player.stop()
             }
         }
     }
@@ -1582,6 +1603,7 @@ class PlaybackService : MediaLibraryService() {
      */
     private fun publishSongPlaying() {
         val p = mediaSession?.player
+        SongFirst.playing = p is ExoPlayer && p.playWhenReady && (p.playbackState == Player.STATE_BUFFERING || p.playbackState == Player.STATE_READY)
         SongFirst.waiting(p is ExoPlayer && p.playWhenReady && p.playbackState == Player.STATE_BUFFERING &&
             p.currentMediaItem?.localConfiguration?.uri?.scheme != "file")
         PlaybackRequests.publishSongPlaying(
@@ -1641,6 +1663,7 @@ class PlaybackService : MediaLibraryService() {
             com.opentune.playback.nativeout.NativeOutputProvider.onBitPerfectDsp = null
         }
         SongFirst.waiting(false)
+        SongFirst.playing = false
         handBack(resume = false)
         // The card comes down with the service, and the session closes with it,
         // now: a socket left to die on its own keeps the card up until Discord's
@@ -2266,10 +2289,9 @@ class PlaybackService : MediaLibraryService() {
                 warmJob?.cancel()
                 scheduleUpgrade()
                 prefetchAhead()
-                mediaItem?.mediaId?.let { warmVideoPicture(it) }
-                (mediaSession?.player as? ExoPlayer)?.let { p ->
-                    p.upcomingPlayOrder().getOrNull(1)?.let { warmVideoPicture(p.getMediaItemAt(it).mediaId) }
-                }
+                videoWarmth.forEach { it.cancel() }
+                val next = (mediaSession?.player as? ExoPlayer)?.let { p -> p.upcomingPlayOrder().getOrNull(1)?.let { p.getMediaItemAt(it).mediaId } }
+                videoWarmth = listOfNotNull(mediaItem?.mediaId, next).distinct().mapNotNull(::warmVideoPicture)
             }
             // After this callback, not inside it: the queue changes under it otherwise.
             if (!swap) scope.launch(Dispatchers.Main) { dropPlayedHandQueued() }
@@ -2357,12 +2379,26 @@ class PlaybackService : MediaLibraryService() {
             watchVideoStall(playbackState)
             watchSavedCopy()
             if (playbackState == Player.STATE_READY) {
+                leavePreview()
                 updateExternalStats()
                 healVideoMode()
                 // The figure arrives with the stream; on a first play it's
                 // only known once the track has resolved.
                 applyLoudness()
                 if (mediaSession?.player?.currentMediaItem?.localConfiguration?.uri?.let(::startupToken) != null && upgradeJob?.isActive != true) scheduleUpgrade()
+            }
+        }
+
+        /** The playing song's better stream turned out to be a preview of it: on to its next stream, as if it had broken. */
+        private fun leavePreview() {
+            val uri = mediaSession?.player?.currentMediaItem?.localConfiguration?.uri ?: return
+            scope.launch {
+                val player = mediaSession?.player as? ExoPlayer ?: return@launch
+                val item = player.currentMediaItem ?: return@launch
+                // Not one just changed, or being changed, for another.
+                if (item.localConfiguration?.uri != uri || swapRamping || swappingTo == item.mediaId || crossfade?.blending == true) return@launch
+                if (player.playbackState != Player.STATE_READY || !previewOnly(player, item)) return@launch
+                recover(PlaybackException("The stream is only a preview of the song", null, PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED))
             }
         }
 
@@ -3009,7 +3045,7 @@ class PlaybackService : MediaLibraryService() {
                     (playing as? PlayingRendition.External)?.let { streamKeyFor(item, it) }?.let(StreamLoudness::fromMost) == false))) {
             loudnessRetry = scope.launch {
                 delay(LOUDNESS_RETRY_MS)
-                withContext(Dispatchers.IO) { runCatching { StreamResolver.resolve(id) } }
+                withContext(Dispatchers.IO) { runCatching { StreamResolver.resolveAhead(id) } }
                 if (StreamResolver.loudnessDbFor(id) != null) whenStill()()
             }
         }
@@ -3591,7 +3627,7 @@ class PlaybackService : MediaLibraryService() {
         val pb = AppSettings.playback.value
         if (!pb.preloadUpcoming) return emptyList()
         val reach = maxOf(PreloadSteps.reach(pb.preloadMore, pb.preloadMoreCount), PREFETCH_LOSSLESS_AHEAD)
-        return player.upcomingPlayOrder().drop(1).take(reach).map { player.getMediaItemAt(it) }
+        return player.upcomingPlayOrder(reach + 1).drop(1).map { player.getMediaItemAt(it) }
     }
 
     /** What's readied for the songs ahead now (see [planQueue]). */
@@ -3606,7 +3642,7 @@ class PlaybackService : MediaLibraryService() {
         val pb = AppSettings.playback.value
         val plan = if (!pb.preloadUpcoming) QueuePlan.NONE else {
             val liked = LibraryStore.liked.value
-            val history = PreloadHistory.of(History.records.value, liked) { liked.mapTo(HashSet()) { it.videoId } }
+            val history = PreloadHistory.gathered() ?: PreloadHistory.of(History.records.value, liked) { liked.mapTo(HashSet()) { it.videoId } }
             val chances = upcoming.mapIndexed { i, item ->
                 val song = item.toSong()
                 PlayChance.inQueue(i, item.queueTier, history.of(song.videoId, song.artist))
@@ -3881,6 +3917,11 @@ class PlaybackService : MediaLibraryService() {
     /** Why each verified source a switch tried didn't take, by provider, for the pipeline report. */
     private val swapNotes = java.util.concurrent.ConcurrentHashMap<String, String>()
 
+    /** Whether what [p] has opened for [item], from an add-on or JioSaavn, is a preview rather than the song (see [CutShort]). */
+    private fun previewOnly(p: Player, item: MediaItem): Boolean =
+        item.localConfiguration?.uri?.let(::selectedUri)?.let(::externalStreamKeyOf) != null &&
+            CutShort.isPreview(item.toSong().durationMillis(), p.duration)
+
     /** Why the last stream [prebuffer] or the bridge tried didn't load. */
     private var loadFailure: String? = null
 
@@ -3895,6 +3936,7 @@ class PlaybackService : MediaLibraryService() {
             }
             return com.opentune.i18n.Tr.f("playback error ({0})", error.errorCodeName.removePrefix("ERROR_CODE_").lowercase().replace('_', ' '))
         }
+        if (p.currentMediaItem?.let { previewOnly(p, it) } == true) return "it has only a preview of this song"
         if (p.playbackState == Player.STATE_ENDED) return "its stream ended as soon as it started"
         val got = (p.bufferedPosition - from).coerceAtLeast(0L) / 1000
         return com.opentune.i18n.Tr.f("only {0}s of audio arrived in {1}s", got, AUDITION_TIMEOUT_MS / 1000)
@@ -3921,7 +3963,7 @@ class PlaybackService : MediaLibraryService() {
             val result = kotlinx.coroutines.withTimeoutOrNull(AUDITION_TIMEOUT_MS) {
                 awaitUpgradeBuffer(
                     superseded = superseded,
-                    invalid = { audition.playerError != null || audition.playbackState == Player.STATE_ENDED || main.currentMediaItem?.mediaId != item.mediaId },
+                    invalid = { audition.playerError != null || audition.playbackState == Player.STATE_ENDED || previewOnly(audition, item) || main.currentMediaItem?.mediaId != item.mediaId },
                     ready = {
                         val covered = audition.bufferedPosition >= main.currentPosition + AUDITION_AHEAD_MS ||
                                 (audition.duration > 0 && audition.bufferedPosition >= audition.duration - 500)
@@ -4070,7 +4112,7 @@ class PlaybackService : MediaLibraryService() {
                 if (player.currentMediaItem?.mediaId != next.mediaId ||
                     player.currentMediaItem?.localConfiguration?.uri != uri || player.playerError != null ||
                     player.playbackState == Player.STATE_ENDED) return@withTimeoutOrNull false
-                if (player.playbackState == Player.STATE_READY) {
+                if (player.playbackState == Player.STATE_READY && !player.atRest()) {
                     val codec = player.audioFormat?.sampleMimeType
                     if (upgradeFormatReady(lossless, codec)) return@withTimeoutOrNull true
                 }
@@ -4137,7 +4179,7 @@ class PlaybackService : MediaLibraryService() {
             val prepared = kotlinx.coroutines.withTimeoutOrNull(AUDITION_TIMEOUT_MS) {
                 awaitUpgradeBuffer(
                     superseded = superseded,
-                    invalid = { bridge.playerError != null || bridge.playbackState == Player.STATE_ENDED || player.currentMediaItem?.mediaId != id },
+                    invalid = { bridge.playerError != null || bridge.playbackState == Player.STATE_ENDED || previewOnly(bridge, next) || player.currentMediaItem?.mediaId != id },
                     ready = {
                         val covered = bridge.bufferedPosition >= player.currentPosition + AUDITION_AHEAD_MS ||
                                 (bridge.duration > 0 && bridge.bufferedPosition >= bridge.duration - 500)
@@ -4253,7 +4295,7 @@ class PlaybackService : MediaLibraryService() {
     private suspend fun awaitSongReady(player: ExoPlayer, id: String): Boolean =
         kotlinx.coroutines.withTimeoutOrNull(BRIDGE_CATCH_UP_MS) {
             while (player.currentMediaItem?.mediaId == id && player.playbackState != Player.STATE_ENDED) {
-                if (player.playbackState == Player.STATE_READY) return@withTimeoutOrNull true
+                if (player.playbackState == Player.STATE_READY && !player.atRest()) return@withTimeoutOrNull true
                 delay(30)
             }
             false
@@ -4292,16 +4334,41 @@ class PlaybackService : MediaLibraryService() {
         val ms = player?.duration?.takeIf { it > 0 && player.currentMediaItem?.mediaId == item.mediaId }
             ?: item.toSong().durationMillis().takeIf { it > 0 } ?: return@runCatching null
         val bytes: Long? = when {
-            uri?.scheme == "file" -> uri.path?.let { java.io.File(it).length() }?.takeIf { it > 0 }
-            LocalMusic.isLocal(item.mediaId) -> contentResolver.query(LocalMusic.contentUri(item.mediaId), arrayOf(android.provider.OpenableColumns.SIZE), null, null, null)
-                ?.use { c -> if (c.moveToFirst()) c.getLong(0) else null }?.takeIf { it > 0 }
+            uri?.scheme == "file" -> uri.path?.let { path -> sizeOf(path) { java.io.File(path).length() } }
+            LocalMusic.isLocal(item.mediaId) -> sizeOf(item.mediaId) {
+                contentResolver.query(LocalMusic.contentUri(item.mediaId), arrayOf(android.provider.OpenableColumns.SIZE), null, null, null)
+                    ?.use { c -> if (c.moveToFirst()) c.getLong(0) else null }
+            }
             com.opentune.data.telegram.Telegram.isTelegram(item.mediaId) -> com.opentune.data.telegram.Telegram.track(item.mediaId)?.size?.takeIf { it > 0 }
             else -> uri?.let { u -> cacheKeyOf(withoutStartup(selectedUri(u))) }?.let { key ->
-                androidx.media3.datasource.cache.ContentMetadata.getContentLength(AudioCache.get(this).getContentMetadata(key))
-            }?.takeIf { it > 0 }
+                sizeOf(key) { androidx.media3.datasource.cache.ContentMetadata.getContentLength(AudioCache.get(this).getContentMetadata(key)) }
+            }
         }
         bytes?.let { (it * 8 / ms).toInt() }?.takeIf { it in 8..20_000 }
     }.getOrNull()
+
+    /** The sizes read so far, and those being read, by path, id or cache key; only touched on the main thread. */
+    private val sizes = HashMap<String, Long>()
+    private val sizesAsked = HashSet<String>()
+
+    /**
+     * The size kept for [key], or null while [read] fetches it on another thread; the stats are
+     * told again once it's in. Never read on the main thread: the song cache answers nobody
+     * until it has gone through all its files, which after a start held up the whole app.
+     */
+    private fun sizeOf(key: String, read: () -> Long?): Long? {
+        sizes[key]?.let { return it }
+        if (!sizesAsked.add(key)) return null
+        scope.launch {
+            val size = withContext(Dispatchers.IO) { runCatching(read).getOrNull() } ?: 0L
+            sizesAsked.remove(key)
+            if (size <= 0) return@launch
+            if (sizes.size > 256) sizes.clear()
+            sizes[key] = size
+            updateExternalStats()
+        }
+        return null
+    }
 
     private fun updateExternalStats() {
         val item = mediaSession?.player?.currentMediaItem
@@ -4402,7 +4469,7 @@ class PlaybackService : MediaLibraryService() {
         val player = mediaSession?.player ?: return
         val ids = (0 until player.mediaItemCount).map { player.getMediaItemAt(it).mediaId }
         if (ids.none(com.opentune.data.telegram.Telegram::isTelegram) && com.opentune.data.telegram.Telegram.inUse.all().isEmpty()) return
-        val next = if (AppSettings.playback.value.preloadUpcoming) player.upcomingPlayOrder().getOrNull(1)?.let { player.getMediaItemAt(it).mediaId } else null
+        val next = if (AppSettings.playback.value.preloadUpcoming) player.upcomingPlayOrder(2).getOrNull(1)?.let { player.getMediaItemAt(it).mediaId } else null
         com.opentune.data.telegram.Telegram.onQueue(ids, player.currentMediaItem?.mediaId, next)
     }
 
@@ -4417,7 +4484,7 @@ class PlaybackService : MediaLibraryService() {
         val previous = timeline.getPreviousWindowIndex(current, Player.REPEAT_MODE_OFF, player.shuffleModeEnabled)
         // The songs ahead whose chance earns it (see planQueue), or as many as before until that's worked out.
         val plan = queuePlan
-        val ahead = player.upcomingPlayOrder().drop(1)
+        val ahead = player.upcomingPlayOrder(maxOf(warmAheadCount(), (plan.warm.maxOrNull() ?: 0) + 1) + 1).drop(1)
         val indices = (if (plan.warm.isEmpty()) ahead.take(warmAheadCount()) else ahead.filterIndexed { i, _ -> i in plan.warm }) +
                 listOfNotNull(previous.takeIf { it != C.INDEX_UNSET })
         val now = SystemClock.elapsedRealtime()
@@ -4428,10 +4495,8 @@ class PlaybackService : MediaLibraryService() {
         if (warmedAt.size > 64) warmedAt.entries.removeAll { now - it.value > WARM_TTL_MS }
         // A song the cache holds whole (the one just played, a song coming round again on
         // repeat) plays from the phone and never asks for its address: looking it up anyway
-        // was a request to YouTube for nothing.
-        val cache = runCatching { AudioCache.get(this) }.getOrNull()
-        val addresses = ids.filterNot { id -> cache != null && cacheKeyOf(streamUri(id, false))?.let { AudioCache.holdsWhole(cache, it) } == true }
-
+        // was a request to YouTube for nothing. Asked further down, off the main thread: the
+        // cache answers nobody until it has gone through all its files.
         val songs = indices.map { player.getMediaItemAt(it).toSong() }.filter { it.videoId in ids }.distinctBy { it.videoId }
         warmJob?.cancel()
         warmJob = scope.launch(Dispatchers.IO) {
@@ -4446,15 +4511,17 @@ class PlaybackService : MediaLibraryService() {
                     }
                 }
             }
+            val cache = runCatching { AudioCache.get(this@PlaybackService) }.getOrNull()
             // One at a time: these compete with the playing track for bandwidth.
-            for (id in addresses) {
+            for (id in ids) {
+                if (cache != null && cacheKeyOf(streamUri(id, false))?.let { AudioCache.holdsWhole(cache, it) } == true) continue
                 ensureActive()
                 runCatching {
-                    StreamResolver.resolve(id)
+                    StreamResolver.resolveAhead(id)
                     warmedAt[id] = SystemClock.elapsedRealtime()
                 }.onFailure { e ->
                     if (e is CancellationException) throw e
-                    Log.w(TAG, "Warm-up for $id failed: ${e.message}")
+                    if (e !is com.opentune.data.NotNowException) Log.w(TAG, "Warm-up for $id failed: ${e.message}")
                     warmedAt.remove(id)
                 }
             }
@@ -4693,7 +4760,7 @@ class PlaybackService : MediaLibraryService() {
     private fun rebuildOutputAfterUsbHandoff() {
         val player = mediaSession?.player as? ExoPlayer ?: return
         if (player.currentMediaItem == null) return
-        if (player.playbackState != Player.STATE_READY && player.playbackState != Player.STATE_BUFFERING) return
+        if (player.atRest() || (player.playbackState != Player.STATE_READY && player.playbackState != Player.STATE_BUFFERING)) return
         val id = player.currentMediaItem?.mediaId
         val at = player.currentPosition
         usbHandoffJob?.cancel()
@@ -4968,7 +5035,7 @@ class PlaybackService : MediaLibraryService() {
         val pb = AppSettings.playback.value
         if (!force && !pb.floatOutput && !pb.bitPerfectUsb && pb.bitPerfectOutput == com.opentune.data.settings.BitPerfectOutput.OFF) return
         if (player.currentMediaItem == null) return
-        if (player.playbackState != Player.STATE_READY && player.playbackState != Player.STATE_BUFFERING) return
+        if (player.atRest() || (player.playbackState != Player.STATE_READY && player.playbackState != Player.STATE_BUFFERING)) return
         Log.i(TAG, "Rebuilding output at ${player.currentPosition} ms (force=$force, state=${player.playbackState})")
         val at = player.currentPosition
         player.stop()
@@ -5078,7 +5145,7 @@ class PlaybackService : MediaLibraryService() {
     private fun extendQueueIfNeeded() {
         val player = mediaSession?.player ?: return
         if (!radioWanted(player) || player.repeatMode != Player.REPEAT_MODE_OFF) return
-        val remaining = player.upcomingPlayOrder().size - 1
+        val remaining = player.upcomingPlayOrder(Autoplay.TRACKS_BEFORE_END + 2).size - 1
         if (!Autoplay.shouldExtend(remaining, player.mediaItemCount)) return
         val seedItem = player.getMediaItemAt(player.mediaItemCount - 1)
         val seed = seedItem.mediaId
@@ -5228,7 +5295,8 @@ class PlaybackService : MediaLibraryService() {
      * What to do when the current track fails:
      *  - an upgraded stream goes back to the stream the track started on, at
      *    the same place, rather than costing the track;
-     *  - anything that may pass is retried once;
+     *  - anything that may pass is retried once, a stream YouTube refused a few
+     *    times (see [RetryRule]);
      *  - then the track is skipped, but only up to [MAX_FAILED_IN_ROW] tracks
      *    in a row. Past that, every stream is failing for the same reason
      *    (network, a YouTube change), and skipping on would only run through
@@ -5280,14 +5348,17 @@ class PlaybackService : MediaLibraryService() {
     }
 
     /** The next songs, where they were readied on a FLAC, start in normal quality. */
-    private fun aheadToNormalQuality() {
+    private suspend fun aheadToNormalQuality() {
         val player = mediaSession?.player as? ExoPlayer ?: return
         for (index in player.upcomingPlayOrder().drop(1).take(PREFETCH_LOSSLESS_AHEAD)) {
+            if (index >= player.mediaItemCount) return
             val item = player.getMediaItemAt(index)
             val uri = item.localConfiguration?.uri?.let(::selectedUri) ?: continue
             val ahead = externalStreamKeyOf(uri)?.let { ExternalStreams.get(item.mediaId, it) }?.takeIf { it.lossless && !it.picked } ?: continue
             // All of it is on the phone: it plays whatever the connection does.
-            if (keptWhole(uri)) continue
+            if (withContext(Dispatchers.IO) { keptWhole(uri) }) continue
+            // The queue changed, or this song started, while the cache was asked.
+            if (mediaSession?.player !== player || index == player.currentMediaItemIndex || index >= player.mediaItemCount || player.getMediaItemAt(index) != item) continue
             Log.d(TAG, "Song ahead ${item.mediaId} was readied on ${ahead.label}; it starts in normal quality instead")
             // Opened afresh where JioSaavn's isn't known yet, so it's still asked for.
             val address = ExternalStreams.saavnFor(item.mediaId)?.let { externalStreamUri(item.mediaId, it.key) } ?: trackUri(item.mediaId)
@@ -5691,9 +5762,10 @@ class PlaybackService : MediaLibraryService() {
         val permanent = generateSequence<Throwable>(error) { it.cause }
             .any { it is StreamResolver.PermanentlyUnplayableException }
 
-        if (!permanent && retriedMediaId != mediaId) {
+        val tries = if (retried.first == mediaId) retried.second else 0
+        if (!permanent && tries < RetryRule.tries(error)) {
             Log.w(TAG, "Retrying $logId after ${error.errorCodeName}")
-            retriedMediaId = mediaId
+            retried = mediaId to tries + 1
             player.prepare()
             return
         }
@@ -5728,7 +5800,7 @@ class PlaybackService : MediaLibraryService() {
             delay(PLAYED_OK_MS)
             if (player.isPlaying && player.currentMediaItem?.mediaId == id) {
                 failedInRow = 0
-                retriedMediaId = null
+                retried = "" to 0
                 networkTries = "" to 0
             }
         }

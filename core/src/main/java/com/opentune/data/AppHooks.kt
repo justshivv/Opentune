@@ -10,6 +10,9 @@ import androidx.media3.common.Player
  * shows the playing song.
  */
 object AppHooks {
+    /** With [openApp]: at the Downloads page, where the app has one. */
+    const val ACTION_OPEN_DOWNLOADS = "com.opentune.action.OPEN_DOWNLOADS"
+
     /** Opens the app at its main screen, as its launcher icon does. */
     fun openApp(context: Context): Intent =
         context.packageManager.getLaunchIntentForPackage(context.packageName)

@@ -15,11 +15,15 @@ class VectorPathDataTest {
     private val relativeAfterClose = Regex("[zZ][\\s,]*[a-z]")
 
     @Test fun noVectorPathMovesRelativelyAfterClose() {
-        val drawables = File("src/main/res").listFiles()
-            ?.filter { it.isDirectory && it.name.startsWith("drawable") }
-            ?.flatMap { dir -> dir.walkTopDown().filter { it.isFile && it.extension == "xml" } }
-            .orEmpty()
-        assertTrue("No drawable XML files found", drawables.isNotEmpty())
+        // Most icons are in core, which the phone, watch and TV apps share.
+        val drawables = listOf("app", "core", "tv", "wear").flatMap { module ->
+            val found = File("../$module/src/main/res").listFiles()
+                ?.filter { it.isDirectory && it.name.startsWith("drawable") }
+                ?.flatMap { dir -> dir.walkTopDown().filter { it.isFile && it.extension == "xml" } }
+                .orEmpty()
+            assertTrue("No drawable XML files found in $module", found.isNotEmpty())
+            found
+        }
 
         val offenders = drawables.flatMap { file ->
             pathData.findAll(file.readText()).mapNotNull { match ->

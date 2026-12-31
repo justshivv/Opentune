@@ -463,7 +463,14 @@ public enum MusicRepository {
     }
 
     public static func search(_ query: String) async throws -> [SearchResult] {
-        InnertubeParser.parseSearch(try await Innertube.shared.search(query))
+        // The mixed page alone often misses the song. The other two only add: one that fails loses nothing.
+        async let page = Innertube.shared.search(query)
+        async let songs = try? Innertube.shared.search(query, params: "EgWKAQIIAWoKEAkQChAFEAMQBA==")
+        async let suggested = try? Innertube.shared.searchSuggestions(query)
+        let mixed = try await page
+        let more = await songs.map { InnertubeParser.parseSearch($0).compactMap(InnertubeParser.songOf) } ?? []
+        let guesses = await suggested.map { InnertubeParser.parseSuggestedSongs($0) } ?? []
+        return InnertubeParser.mixedSearch(query, page: mixed, suggested: guesses, songs: more)
     }
 
     /**

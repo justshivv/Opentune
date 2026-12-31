@@ -82,6 +82,7 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.drawscope.clipRect
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -217,7 +218,7 @@ internal object LibraryPins {
 private const val YT_PLAYLISTS = "library:ytPlaylists"
 
 /** Wide enough that two and a bit show across a phone, as in the other music apps. */
-private val TILE_WIDTH = 168.dp
+internal val TILE_WIDTH = 168.dp
 private val ARTIST_TILE_WIDTH = 104.dp
 
 /**
@@ -441,7 +442,8 @@ fun LibraryScreen(contentPadding: PaddingValues, actions: SongActions, nav: Libr
     // own listens and the ones synced in from the account together, each
     // track once, latest first.
     val hideExplicit = AppSettings.library.collectAsState().value.hideExplicit
-    val recentSongs = remember(records, hideExplicit) { History.recents(com.opentune.data.ContentFilter.records(records, hideExplicit), 12) }
+    // Over the whole history, so off the main thread, as the play counts are.
+    val recentSongs = com.opentune.ui.home.rememberHomeDerived("library:recents", records, hideExplicit, initial = emptyList()) { History.recents(com.opentune.data.ContentFilter.records(records, hideExplicit), 12) }
     LaunchedEffect(tab) { if (tab == 1) YtmSync.check(); if (tab == 2) com.opentune.data.releases.ArtistSync.sync() }
     // In the list, which sources show all their playlists rather than the first few.
     val openGroups = remember { androidx.compose.runtime.mutableStateMapOf<String, Boolean>() }
@@ -561,6 +563,7 @@ fun LibraryScreen(contentPadding: PaddingValues, actions: SongActions, nav: Libr
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
             )
         }
+        item(key = "offline-downloads") { OfflineDownloads(actions, nav.downloads) }
         if (recentSongs.isNotEmpty()) {
             item(key = "recent-head") {
                 SectionHeader("Recently played", action = {
@@ -967,7 +970,21 @@ internal const val LIBRARY_FACES_TAG = "library-faces"
 @Composable
 private fun LibrarySwitch(tab: Int, rowState: androidx.compose.foundation.lazy.LazyListState, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
     // The selected pill is always kept in sight: the row scrolls it into view on its own.
-    LaunchedEffect(tab) { rowState.animateScrollToItem(tab) }
+    LaunchedEffect(tab) {
+        while (true) {
+            try {
+                rowState.animateScrollToItem(tab)
+                break
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                if (!kotlinx.coroutines.currentCoroutineContext().isActive) throw e
+                // A finger on the row stopped it part way. Once the row is let go and at rest,
+                // it goes on unless the pill can be seen from there.
+                androidx.compose.runtime.withFrameNanos { }
+                androidx.compose.runtime.snapshotFlow { rowState.isScrollInProgress }.first { !it }
+                if (rowState.layoutInfo.visibleItemsInfo.any { it.index == tab }) break
+            }
+        }
+    }
     androidx.compose.foundation.lazy.LazyRow(
         state = rowState,
         modifier = modifier.fillMaxHeight().clip(androidx.compose.foundation.shape.RoundedCornerShape(50)),
@@ -1255,7 +1272,7 @@ private fun ArtistTile(artist: com.opentune.data.releases.NewReleases.Followed, 
 
 /** A recently played song on Library's shelf: its cover, its name and artist under it. A tap plays the shelf from that song. The song the player has now wears a small badge of level bars over its corner: dancing while it plays, resting low while it is paused. */
 @Composable
-private fun RecentTile(song: Song, modifier: Modifier = Modifier, current: Boolean = false, playing: Boolean = false, onPlay: () -> Unit) {
+internal fun RecentTile(song: Song, modifier: Modifier = Modifier, current: Boolean = false, playing: Boolean = false, onPlay: () -> Unit) {
     Column(modifier.clip(MaterialTheme.shapes.medium).then(Modifier.menuClickable(onClick = onPlay, onLongClick = {})).padding(6.dp)) {
         Box {
             Artwork(song.thumbnailUrl.artworkAt(CARD_ART_PX), Modifier.fillMaxWidth().aspectRatio(1f), MaterialTheme.shapes.medium)
@@ -2402,9 +2419,14 @@ fun LocalPlaylistScreen(id: String, contentPadding: PaddingValues, actions: Song
     val search = remember(id) { com.opentune.ui.browse.PlaylistSearch() }
     val query = search.query
     val searching = search.open
-    // Each list keeps the order it was left in; a local playlist opens newest first until then.
-    val orderKey = "playlist:$id"
-    var order by com.opentune.ui.browse.rememberListOrder(orderKey, com.opentune.ui.browse.ListOrder.RECENT)
+    // Each list keeps the order it was left in. Until then one linked to YouTube Music opens in
+    // the order it has there, and one of the phone's own newest first.
+    val orderKey = remoteId?.let { com.opentune.ui.browse.collectionOrderKey(it) } ?: "playlist:$id"
+    var order by com.opentune.ui.browse.rememberListOrder(
+        orderKey,
+        if (remoteId != null) com.opentune.ui.browse.ListOrder.DEFAULT else com.opentune.ui.browse.ListOrder.RECENT,
+        olderKey = "playlist:$id",
+    )
     var sortOpen by remember { mutableStateOf(false) }
     var moreOpen by remember { mutableStateOf(false) }
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()

@@ -18,6 +18,14 @@ internal object SongFirst {
     @Volatile private var since = 0L
     internal var now: () -> Long = SystemClock::elapsedRealtime
 
+    /**
+     * Whether the player here has a song on, playing or loading, told on every change of it. The
+     * system's own answer is about sound: with the volume at nothing and the screen off, some
+     * phones hold the app's output back after a minute and say that nothing plays.
+     */
+    @Volatile var playing = false
+        internal set
+
     /** Told on every change of the player: whether it is stopped waiting for a song from the network. */
     fun waiting(on: Boolean) {
         if (!on) since = 0L else if (since == 0L) since = now().coerceAtLeast(1L)

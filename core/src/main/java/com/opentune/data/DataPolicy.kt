@@ -65,6 +65,11 @@ object DataPolicy {
         recompute()
         runCatching {
             cm.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+                private var last: Network? = null
+                override fun onAvailable(network: Network) {
+                    if (network != last) com.opentune.data.innertube.StreamResolver.onNetworkChanged()
+                    last = network
+                }
                 override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) =
                     onNetwork(meteredFrom(networkCapabilities, cm))
                 override fun onLost(network: Network) = onNetwork(AppSettings.onMeteredNetwork())

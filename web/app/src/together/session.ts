@@ -25,6 +25,9 @@ export const RELAYS = [
   'wss://nostr-pub.wellorder.net',
 ];
 
+/** For Connect and pairing, which offchain.pub no longer passes on for free: as Together.CONNECT_RELAYS in the app. */
+export const CONNECT_RELAYS = RELAYS.filter((url) => url !== 'wss://offchain.pub');
+
 /** A song as a room passes it around: enough for another device to play it. */
 export interface RoomTrack {
   id: string;
