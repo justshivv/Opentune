@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { accepted, connectAfter, GIVE_UP_AFTER, delivered, isDeadRelay, mayPublish, missed, noteRefusal, passedOn, ranked, RelayPool, refusalOf, resetRelayHealth, retryAfter, spot } from './nostr';
+import { accepted, connectAfter, DEAD_PAUSE_MS, GIVE_UP_AFTER, delivered, isDeadRelay, mayPublish, missed, networkBack, noteRefusal, passedOn, ranked, RelayPool, refusalOf, resetRelayHealth, retryAfter, spot } from './nostr';
 
 const GROUP = '00112233445566778899aabbccddeeff';
 it('orders the relays by group, as the app does', () => {
@@ -42,16 +42,48 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it('backs off from a dead relay and stops trying it for the session', async () => {
+it('backs off from a dead relay, then leaves it alone for a long while', async () => {
   const pool = new RelayPool(['wss://dead.example'], {}, () => {}, () => {});
   pool.start();
-  await vi.advanceTimersByTimeAsync(30 * 60_000);
+  await vi.advanceTimersByTimeAsync(5 * 60_000);
   expect(DeadSocket.made.length).toBe(GIVE_UP_AFTER);
   expect(isDeadRelay('wss://dead.example')).toBe(true);
   // A pool started later (Listen Together after Connect) doesn't try it either.
-  new RelayPool(['wss://dead.example'], {}, () => {}, () => {}).start();
+  const later = new RelayPool(['wss://dead.example'], {}, () => {}, () => {});
+  later.start();
   await vi.advanceTimersByTimeAsync(60_000);
   expect(DeadSocket.made.length).toBe(GIVE_UP_AFTER);
+  later.close();
+  // One more try after the pause, and then it's left alone again.
+  await vi.advanceTimersByTimeAsync(DEAD_PAUSE_MS);
+  expect(DeadSocket.made.length).toBe(GIVE_UP_AFTER + 1);
+  pool.close();
+  await vi.advanceTimersByTimeAsync(2 * DEAD_PAUSE_MS);
+  expect(DeadSocket.made.length).toBe(GIVE_UP_AFTER + 1);
+});
+
+it('gives up on no relay while the browser is offline, and connects at once when it is back', async () => {
+  const net = { onLine: false };
+  vi.stubGlobal('navigator', net);
+  const pool = new RelayPool(['wss://dead.example'], {}, () => {}, () => {});
+  pool.start();
+  await vi.advanceTimersByTimeAsync(10 * 60_000);
+  expect(isDeadRelay('wss://dead.example')).toBe(false);
+  await vi.advanceTimersByTimeAsync(5_000);
+  const before = DeadSocket.made.length;
+  net.onLine = true;
+  networkBack();
+  expect(DeadSocket.made.length).toBe(before + 1);
+  pool.close();
+});
+
+it('tries a relay it had given up on once the network is back', async () => {
+  const pool = new RelayPool(['wss://dead.example'], {}, () => {}, () => {});
+  pool.start();
+  await vi.advanceTimersByTimeAsync(5 * 60_000);
+  expect(DeadSocket.made.length).toBe(GIVE_UP_AFTER);
+  networkBack();
+  expect(DeadSocket.made.length).toBe(GIVE_UP_AFTER + 1);
   pool.close();
 });
 

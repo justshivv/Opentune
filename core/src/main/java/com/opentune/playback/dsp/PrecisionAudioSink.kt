@@ -64,6 +64,8 @@ class PrecisionAudioSink(
         val mime: String?,
         val codecs: String?,
     )
+    /** The format [dsp] was last set up for; null when it has to be set up again. */
+    private var dspFormat: AudioProcessor.AudioFormat? = null
     /** The format last handed to the sink; cleared whenever the output is released. */
     private var configuredSink: SinkFormatKey? = null
 
@@ -111,6 +113,7 @@ class PrecisionAudioSink(
         forwarded = null
         precise = readable(format)
         if (!precise) {
+            dspFormat = null
             configureMainDsp(SinkFormatKey(format.sampleRate, format.channelCount, format.pcmEncoding, format.sampleMimeType, format.codecs))
             super.configure(audioSinkConfig)
             return
@@ -136,8 +139,14 @@ class PrecisionAudioSink(
         }
         configureMainDsp(SinkFormatKey(sampleRate, channels, outputEncoding, null, null))
         dither = Dither16(channels)
-        dsp.configure(AudioProcessor.AudioFormat(sampleRate, channels, C.ENCODING_PCM_FLOAT))
-        dsp.flush()
+        // Songs that follow each other in one format keep the chain as it runs: built anew at each,
+        // it dropped the last few milliseconds of one song and began the next with as much silence.
+        val wanted = AudioProcessor.AudioFormat(sampleRate, channels, C.ENCODING_PCM_FLOAT)
+        if (wanted == dspFormat) dsp.nextSong() else {
+            dsp.configure(wanted)
+            dsp.flush()
+            dspFormat = wanted
+        }
         super.configure(withFormat(audioSinkConfig, format.buildUpon().setPcmEncoding(outputEncoding).build()))
     }
 
@@ -196,6 +205,7 @@ class PrecisionAudioSink(
         // silence is known as it's heard, not only as it's decoded.
         if (dsp.meter) dsp.measure(buffer, inputEncoding, channels, presentationTimeUs, runCatching { super.getCurrentPositionUs(false) }.getOrDefault(C.TIME_UNSET))
         if (untouched()) {
+            dsp.passedUntouched()
             if (super.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount)) return true
             forwarded = buffer
             return false
@@ -345,6 +355,7 @@ class PrecisionAudioSink(
             com.opentune.playback.AudioLevels.flush()
         }
         dsp.reset()
+        dspFormat = null
         super.reset()
     }
 

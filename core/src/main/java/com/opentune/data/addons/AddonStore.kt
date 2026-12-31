@@ -128,7 +128,8 @@ object AddonStore {
             }) }
             if ("quality" !in e.manifest.defaults && e.manifest.qualities.isNotEmpty()) settings.put(JSONObject().put("key", "quality").put("options", JSONArray(e.manifest.qualities.map { JSONObject().put("value", it) })))
             val manifest = JSONObject().put("id", e.manifest.id).put("name", e.manifest.name).put("version", e.manifest.version)
-                .put("allowDownloads", e.manifest.downloads).put("checkValidLossless", e.manifest.outputRequired).put("settings", settings)
+                .put("allowDownloads", e.manifest.downloads).put("checkValidLossless", e.manifest.outputRequired)
+                .put("identifyClient", e.manifest.identifyClient).put("settings", settings)
             array.put(JSONObject().put("key", e.key).put("base", e.base).put("enabled", e.enabled).put("admin", e.admin).put("ownerOff", e.ownerOff).put("manifest", manifest)
                 .apply { if (e.from != null) put("from", e.from) })
         }

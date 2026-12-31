@@ -17,12 +17,20 @@ const baseUrl = () => new URL(`${import.meta.env.BASE_URL}${TDLIB_DIR}`, window.
 
 let manifestPromise: Promise<TdwebManifest | null> | null = null;
 
-/** The TDLib build's manifest beside the player; null when this copy has none (a dev server, or a deploy without it). */
+/**
+ * The TDLib build's manifest beside the player; null when this copy has none (a dev server, or a
+ * deploy without it). A request that didn't get through says nothing about that: it throws, and
+ * the next one asks again.
+ */
 export function tdlibManifest(): Promise<TdwebManifest | null> {
-  manifestPromise ??= fetch(new URL('manifest.json', baseUrl()), { cache: 'no-cache' })
-    .then(async (response) => (response.ok ? parseManifest(await response.json()) : null))
-    .catch(() => null);
-  return manifestPromise;
+  if (manifestPromise) return manifestPromise;
+  const asked = fetch(new URL('manifest.json', baseUrl()), { cache: 'no-cache' }).then(async (response) => {
+    if (response.status >= 500) throw new Error('Telegram’s library can’t be reached. Check your connection.');
+    return response.ok ? parseManifest(await response.json().catch(() => null)) : null;
+  });
+  manifestPromise = asked;
+  asked.catch(() => { if (manifestPromise === asked) manifestPromise = null; });
+  return asked;
 }
 
 let runtime: Promise<BrowserTelegramRuntime> | null = null;
@@ -36,8 +44,15 @@ export function startBrowserTelegram(): Promise<BrowserTelegramRuntime> {
     started.subscribe(publishBrowserTelegram);
     return started;
   })();
-  runtime.catch(() => (runtime = null));
-  return runtime;
+  const starting = runtime;
+  starting.catch((error: unknown) => {
+    if (runtime !== starting) return;
+    runtime = null;
+    // Said on the page, which would show it starting for good; opened again, it's tried again.
+    const reason = error instanceof Error && error.message ? error.message : 'Telegram’s library didn’t load. Check your connection.';
+    publishBrowserTelegram({ ...notLoadedInfo(null, true), state: { step: 'unavailable', reason } });
+  });
+  return starting;
 }
 
 /**

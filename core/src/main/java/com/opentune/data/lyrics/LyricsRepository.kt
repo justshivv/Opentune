@@ -58,7 +58,8 @@ import okhttp3.Request
  * through [Lyrics.Synced.autoOffsetMs]. What's found is kept (see
  * [LyricsDisk]); kept lyrics short of word sync are asked again in the
  * background as their song plays, now and then (see [lyricsUpdates]). Within
- * LRCLIB: an exact match on title, artist and duration; then a search on
+ * LRCLIB: an exact match on title, artist and duration, or where word sync is
+ * wanted another copy of the same recording that has it; then a search on
  * title and artist, preferring synced results whose duration is closest;
  * then a free-text search on the cleaned title. YouTube Music's lyrics are
  * unsynced and never used for local files.
@@ -258,7 +259,7 @@ object LyricsRepository {
         suspend fun inHand(): List<LyricsQuality.Candidate> = pending.indices.mapNotNull { i ->
             val (source, answer) = pending[i]
             if (!answer.isCompleted) return@mapNotNull null
-            if (i !in vetted) vetted[i] = answer.await().getOrNull()?.let { vet(i, source, clocked(source, it), durationMs, videoId) }
+            if (i !in vetted) vetted[i] = answer.await().getOrNull()?.let { vet(i, source, clocked(source, it), durationMs, videoId, target) }
             vetted[i]
         }
         fun referencesIn(all: List<LyricsQuality.Candidate>, of: LyricsQuality.Candidate) =
@@ -317,7 +318,8 @@ object LyricsRepository {
         // Only remember answers matched on the song's length (without it any
         // version's lyrics can match, timed for another cut), and only ones
         // asking again couldn't better.
-        val settled = !failed || rank(result) >= target
+        // LRCLIB's words while a better source was down aren't the last word either.
+        val settled = !failed || (rank(result) >= target && !(best != null && best.order >= LyricsSource.entries.size))
         if (result != null && durationMs > 0 && settled && !fresh && remember) keep(videoId, key, result)
         return Found(result, settled, key = key)
     }
@@ -365,14 +367,26 @@ object LyricsRepository {
         return Found(found, answer.isSuccess)
     }
 
+    /**
+     * Where a source's answer stands between equals: its place in Settings, but LRCLIB's word
+     * timing after everyone else's. Listeners and tools make it, and it's often a third of a
+     * second out where the other sources pass on the labels' own. First in the order, it's what
+     * the listener asked for.
+     */
+    internal fun placeOf(order: Int, source: LyricsSource, lyrics: Lyrics, target: Int): Int =
+        if (communityWords(source, lyrics) && order > 0 && target == WORD_SYNCED) order + LyricsSource.entries.size else order
+
+    private fun communityWords(source: LyricsSource, lyrics: Lyrics?) = source == LyricsSource.LRCLIB && rank(lyrics) == WORD_SYNCED
+
     /** [lyrics] tidied, or null (with the reason logged) when it doesn't fit this track. */
-    private fun vet(order: Int, source: LyricsSource, lyrics: Lyrics, durationMs: Long, videoId: String): LyricsQuality.Candidate? {
+    private fun vet(order: Int, source: LyricsSource, lyrics: Lyrics, durationMs: Long, videoId: String, target: Int): LyricsQuality.Candidate? {
         val problem = problemWith(lyrics, durationMs)
         if (problem != null) {
             Log.d(TAG, "${source.label} lyrics for $videoId left out: $problem")
             return null
         }
-        return LyricsQuality.Candidate(order, source, LyricsQuality.tidy(lyrics, durationMs))
+        val tidied = LyricsQuality.tidy(lyrics, durationMs)
+        return LyricsQuality.Candidate(placeOf(order, source, tidied, target), source, tidied)
     }
 
     /** Why the automatic choice passes over [lyrics] for a track [durationMs] long; null when it doesn't. */
@@ -429,7 +443,7 @@ object LyricsRepository {
         when (source) {
             LyricsSource.LRC_RED -> LrcRed.lookup(title, artist, durationMs)
             LyricsSource.PAXSENIX -> Paxsenix.lookup(title, artist, durationMs)
-            LyricsSource.LRCLIB -> lookup(title, artist, durationMs)
+            LyricsSource.LRCLIB -> lookup(title, artist, durationMs, AppSettings.lyrics.value.preferWordSynced)
             LyricsSource.LYRICSPLUS -> LyricsPlus.lookup(title, artist, durationMs)
             LyricsSource.BETTERLYRICS -> BetterLyrics.lookup(title, artist, durationMs)
             LyricsSource.BETTERLYRICS_PORTATO -> BetterLyrics.portato(title, artist, durationMs)
@@ -442,7 +456,7 @@ object LyricsRepository {
         }?.let(LyricsQuality::unescaped)
     }
 
-    private suspend fun lookup(title: String, artist: String, durationMs: Long): Lyrics? = coroutineScope {
+    private suspend fun lookup(title: String, artist: String, durationMs: Long, wantWords: Boolean): Lyrics? = coroutineScope {
         val cleaned = TrackNameCleaner.clean(title, artist)
         val durationS = durationMs / 1000.0
 
@@ -469,8 +483,14 @@ object LyricsRepository {
         } else null
         val byFields = async(Dispatchers.IO) { runCatching { request("search", "track_name" to cleaned.title, "artist_name" to cleaned.artist) } }
         val e = exact?.await()
-        take(e?.getOrNull()?.let { toLyrics(it, durationMs) })?.let { return@coroutineScope it }
+        val matched = take(e?.getOrNull()?.let { toLyrics(it, durationMs) })
+        if (matched != null && (!wantWords || rank(matched) == WORD_SYNCED)) return@coroutineScope matched
         val f = byFields.await()
+        // The same recording is often there many times over, only some of them word by word.
+        if (wantWords) worded(f.getOrNull(), durationS, cleaned.title, cleaned.artist).firstNotNullOfOrNull { hit ->
+            take(toLyrics(hit, durationMs))?.takeIf { rank(it) == WORD_SYNCED }
+        }?.let { return@coroutineScope it }
+        if (matched != null) return@coroutineScope matched
         take(pick(f.getOrNull(), durationS, cleaned.title)?.let { toLyrics(it, durationMs) })?.let { return@coroutineScope it }
         // Both turned away rather than empty: LRCLIB is down, which the caller counts.
         if ((e == null || e.isFailure) && f.isFailure) throw f.exceptionOrNull()!!
@@ -554,11 +574,24 @@ object LyricsRepository {
             ?: near.firstOrNull { !it.str("plainLyrics").isNullOrBlank() }
     }
 
-    private fun toLyrics(obj: JsonObject, durationMs: Long): Lyrics? {
+    /** The hits with a time for each word that are this very recording ([CLOSE_S]), closest in length first; a few at most. */
+    internal fun worded(results: JsonElement?, durationS: Double, title: String, artist: String): List<JsonObject> {
+        if (durationS <= 0) return emptyList()
+        fun gap(o: JsonObject) = o.num("duration")?.let { abs(it - durationS) } ?: Double.MAX_VALUE
+        return (results as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
+            .filter { (it["hasWordSync"] as? JsonPrimitive)?.booleanOrNull == true && gap(it) <= CLOSE_S }
+            .filter { LyricsQuality.sameTitle(title, it.str("trackName")) && LyricsQuality.sameArtist(artist, it.str("artistName")) }
+            .sortedBy(::gap).take(3)
+    }
+
+    internal fun toLyrics(obj: JsonObject, durationMs: Long): Lyrics? {
         if ((obj["instrumental"] as? JsonPrimitive)?.booleanOrNull == true) return null
+        val recordingMs = obj.num("duration")?.takeIf { it > 0 }?.let { (it * 1000).toLong() } ?: 0
+        if ((obj["hasWordSync"] as? JsonPrimitive)?.booleanOrNull == true) {
+            obj.str("lyricsfile")?.let(LyricsFile::parse)?.let { return Lyrics.Synced(it, "LRCLIB", recordingMs = recordingMs) }
+        }
         obj.str("syncedLyrics")?.takeIf { it.isNotBlank() }?.let { lrc ->
             val lines = LrcParser.parse(lrc, durationMs)
-            val recordingMs = obj.num("duration")?.takeIf { it > 0 }?.let { (it * 1000).toLong() } ?: 0
             if (lines.isNotEmpty()) return Lyrics.Synced(lines, "LRCLIB", recordingMs = recordingMs)
         }
         return obj.str("plainLyrics")?.takeIf { it.isNotBlank() }?.let { Lyrics.Plain(it.trim(), "LRCLIB") }

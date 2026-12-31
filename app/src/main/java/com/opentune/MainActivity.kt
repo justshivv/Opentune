@@ -145,6 +145,7 @@ class MainActivity : ComponentActivity(), PipHost {
         super.onStop()
         com.opentune.playback.AppOnScreen.shown.value = false
         com.opentune.ui.components.GlassPerformance.unwatch(this)
+        com.opentune.ui.FrameWatch.unwatch(this)
         // Off the screen, the app can be closed at any moment: a like or a playlist change made
         // just before was still waiting for its save, and was lost.
         Thread { com.opentune.data.Core.flush() }.start()
@@ -459,6 +460,7 @@ class MainActivity : ComponentActivity(), PipHost {
         com.opentune.data.HangWatch.start()
         com.opentune.data.AppInUse.started.value = true
         com.opentune.ui.components.GlassPerformance.watch(this)
+        com.opentune.ui.FrameWatch.watch(this)
         // Behind the store lane, like the welcome and Connect in OpenTuneApp:
         // on a cold start onStart beats the lane, and each of these read a
         // store that had not landed — the history sync saw a signed-out

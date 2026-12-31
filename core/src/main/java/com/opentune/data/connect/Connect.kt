@@ -49,7 +49,7 @@ object Connect {
     private var form = "phone"
 
     private val main by lazy { CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate) }
-    private var prefs: SharedPreferences? = null
+    @Volatile private var prefs: SharedPreferences? = null
     private var connection: PlayerConnection? = null
     private var session: ConnectSession? = null
     private var watching: Job? = null
@@ -163,6 +163,13 @@ object Connect {
         _syncPlays.value = p.getBoolean("sync_plays", true)
         _syncAddons.value = p.getBoolean("sync_addons", false)
         rememberWatches()
+        // A player attached before this was read (see restart): Connect starts now, with its group and invites.
+        main.launch {
+            if (connection != null) {
+                restart()
+                syncAccount()
+            }
+        }
     }
 
     /**
@@ -922,6 +929,8 @@ object Connect {
     // ---- Running ---------------------------------------------------------------------------
 
     private fun restart() {
+        // Nothing read yet: the invites would be taken as none, and saved over. [init] starts it.
+        if (prefs == null) return
         stopSession()
         invites.reopen()
         resumePodcastCleanup()
@@ -991,7 +1000,7 @@ object Connect {
             mailbox = box
             box.start()
             playMail?.let { plays ->
-                playsSync = PlaysSync(plays, myId, pool, PrefsPlaysStore(prefs ?: error("Connect not initialised")), jobs).also { it.start() }
+                playsSync = PlaysSync(plays, myId, pool, PrefsPlaysStore(prefs ?: error("Connect not initialised"), group.tag), jobs).also { it.start() }
             }
             podcastMail?.let {
                 podcastSync = PodcastSync(it, myId, pool, cleanup = cleanup, metered = { com.opentune.data.settings.AppSettings.onMeteredNetwork() }, ready = {

@@ -35,6 +35,9 @@ object HangWatch {
         }, "hang-watch").apply { isDaemon = true }.start()
     }
 
+    /** A stretch of late frames, which no single stop of the main thread explains: kept with the hangs. */
+    fun slow(text: String) = DebugLog.w(TAG, text)
+
     private fun watch(looper: Looper) {
         val main = Handler(looper)
         while (true) {

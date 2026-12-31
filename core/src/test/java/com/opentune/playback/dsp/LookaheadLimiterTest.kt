@@ -198,4 +198,30 @@ class LookaheadLimiterTest {
         assertTrue(headroomDb(treble) < headroomDb(one))
         assertEquals(6f * 0.7f - 3f, headroomDb(treble), 0.01f)
     }
+
+    @Test
+    fun engagingBeforeAnythingWasRecordedLeavesNoSilence() {
+        val lim = LookaheadLimiter(2, fs)
+        val frame = FloatArray(2)
+        repeat(lim.lookaheadFrames * 4) { i ->
+            frame[0] = 0.5f
+            frame[1] = 0.5f
+            lim.process(frame, enabled = true)
+            assertEquals("frame $i", 0.5f, frame[0], 1e-3f)
+        }
+    }
+
+    @Test
+    fun oldSoundIsNotPlayedAgainAfterTheChainWasPassedBy() {
+        val lim = LookaheadLimiter(2, fs)
+        val frame = FloatArray(2)
+        repeat(fs / 10) { frame[0] = -0.8f; frame[1] = -0.8f; lim.process(frame, enabled = false) }
+        lim.stale()
+        repeat(lim.lookaheadFrames * 4) {
+            frame[0] = 0.5f
+            frame[1] = 0.5f
+            lim.process(frame, enabled = true)
+            assertTrue("old sound: ${frame[0]}", frame[0] > 0.49f)
+        }
+    }
 }
