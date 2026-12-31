@@ -1030,11 +1030,11 @@ private fun SwitchPill(label: String, selected: Boolean, glyph: @Composable (Col
     }
 }
 
-/** The orders "Show all" can put playlists in. Pinned ones stay first in each. */
 /** The order one of Library's faces was left in, kept with the lists' own orders. */
 private inline fun <reified T : Enum<T>> savedFaceOrder(key: String, initial: T): T =
     AppSettings.listOrder(key)?.let { name -> enumValues<T>().firstOrNull { it.name == name } } ?: initial
 
+/** The orders "Show all" can put playlists in. Pinned ones stay first in each. */
 private enum class PlaylistOrder(val label: String) {
     LIBRARY("Where they're from"), PLAYED("Most played"), NEWEST("Newest first"), NAME("A to Z"), SONGS("Most songs");
 
