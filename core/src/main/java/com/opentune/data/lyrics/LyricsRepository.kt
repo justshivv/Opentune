@@ -117,7 +117,7 @@ object LyricsRepository {
     }
 
     suspend fun lyricsFor(videoId: String, title: String, artist: String, durationMs: Long): Lyrics? =
-        find(videoId, title, artist, durationMs).lyrics
+        find(videoId, title, artist, durationMs).lyrics?.credited(videoId)
 
     /**
      * Finds a song's lyrics before it plays, so they show the moment it starts. [durationMs] may
@@ -146,21 +146,28 @@ object LyricsRepository {
         val asked = android.os.SystemClock.elapsedRealtime()
         var found = find(videoId, title, artist, durationMs, videoTimed)
         Log.d("Preload", "$videoId: lyrics ${if (found.lyrics != null) "shown" else "not found"} in ${android.os.SystemClock.elapsedRealtime() - asked} ms")
-        emit(found.lyrics)
+        emit(found.lyrics?.credited(videoId))
         // Kept from before a line at a time where word sync is wanted: the sources are asked
         // again behind what's shown, for this one song as it plays, in case one has its words
         // timed by now (a source added since, a song a source has learnt). See [recheckDue].
         if (found.recheck) {
             rechecked.add(videoId)
             val again = find(videoId, title, artist, durationMs, videoTimed, fresh = true)
-            val better = rank(again.lyrics) > rank(found.lyrics)
+            // The same words with their submitter named count as better too.
+            val named = found.lyrics?.lacksSubmitter() == true && again.lyrics?.source == UNISON_SOURCE &&
+                again.lyrics.credit?.submitter != null && rank(again.lyrics) >= rank(found.lyrics)
+            val better = rank(again.lyrics) > rank(found.lyrics) || named
             if (again.settled) {
                 withContext(Dispatchers.IO) { LyricsDisk.markChecked(videoId) }
                 val key = found.key
                 val kept = if (better) again.lyrics else found.lyrics
                 if (key != null && kept != null) keep(videoId, key, kept)
+                // A download keeps its own copy.
+                if (found.offline && better && kept != null) withContext(Dispatchers.IO) {
+                    runCatching { offlineFile(videoId)?.writeText(json.encodeToString(Lyrics.serializer(), kept)) }
+                }
             }
-            if (better) emit(again.lyrics)
+            if (better) emit(again.lyrics?.credited(videoId))
             found = Found(if (better) again.lyrics else found.lyrics, true)
         }
         for (wait in RETRY_WAITS_MS) {
@@ -169,7 +176,7 @@ object LyricsRepository {
             val again = find(videoId, title, artist, durationMs, videoTimed)
             if (rank(again.lyrics) > rank(found.lyrics)) {
                 found = again
-                emit(again.lyrics)
+                emit(again.lyrics?.credited(videoId))
             } else {
                 found = Found(found.lyrics, again.settled)
             }
@@ -192,7 +199,10 @@ object LyricsRepository {
      * What a search came to; [settled] when asking again can't do better. [recheck] when
      * it's kept lyrics that may have better since, under [key].
      */
-    private class Found(val lyrics: Lyrics?, val settled: Boolean, val recheck: Boolean = false, val key: String? = null)
+    private class Found(
+        val lyrics: Lyrics?, val settled: Boolean, val recheck: Boolean = false, val key: String? = null,
+        val offline: Boolean = false,
+    )
 
     /**
      * [fresh] passes over what's kept and keeps nothing itself: the caller compares the
@@ -206,7 +216,9 @@ object LyricsRepository {
         // Songs saved before the fix carry a card's "Song" or "Video" as their artist: looked up
         // under it, the lyrics found were another song's.
         val artist = credited.takeUnless { it.trim().lowercase() in NOT_AN_ARTIST }.orEmpty()
-        withContext(Dispatchers.IO) { readOffline(videoId, durationMs) }?.let { return Found(it, true) }
+        if (!fresh) withContext(Dispatchers.IO) { readOffline(videoId, durationMs) }?.let {
+            return Found(it, true, recheck = it.lacksSubmitter() && recheckDue(videoId), offline = true)
+        }
         // A podcast episode has no lyrics anywhere, and its title can match a song's: its words are its transcript.
         if (isYouTubeId(videoId) && Podcasts.isEpisode(videoId)) return transcriptOf(videoId, durationMs)
         val settings = AppSettings.lyrics.value
@@ -224,7 +236,10 @@ object LyricsRepository {
         // Kept lyrics short of the sync wanted are shown, and asked again behind them when due
         // (not a source picked by hand for the song: that's the one wanted, whatever it has).
         suspend fun kept(lyrics: Lyrics, since: Boolean = false) =
-            Found(lyrics, true, recheck = chosen == null && rank(lyrics) < target && (since || recheckDue(videoId)), key = key)
+            Found(
+                lyrics, true, key = key,
+                recheck = if (lyrics.lacksSubmitter()) recheckDue(videoId) else chosen == null && rank(lyrics) < target && (since || recheckDue(videoId)),
+            )
         if (!fresh) {
             inMemory()?.let { return kept(it) }
             // Kept from an earlier launch (see [LyricsDisk]): read once per song a launch.

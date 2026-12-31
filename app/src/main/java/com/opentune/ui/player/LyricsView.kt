@@ -95,6 +95,11 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
 import com.opentune.data.lyrics.Lyrics
+import com.opentune.data.lyrics.LyricsCredit
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.withLink
+import androidx.compose.ui.text.style.TextDecoration
 import com.opentune.ui.LyricsState
 import com.opentune.ui.components.MessageState
 import com.opentune.ui.components.Placeholder
@@ -181,6 +186,7 @@ fun LyricsView(
                 is Lyrics.Synced ->
                     if (synced) SyncedLyrics(
                         lyrics.lines, position, onSeek, blur, lyrics.source, onSyncLine, playing, seeks, parked,
+                        credit = lyrics.credit,
                         selection = selection.takeIf { shareSong != null },
                         onShareSelection = shareSong?.let { song ->
                             {
@@ -193,8 +199,8 @@ fun LyricsView(
                         },
                         reach = reach,
                     )
-                    else PlainLyrics(lyrics.lines.joinToString("\n") { it.text }, lyrics.source, note = null, reach = reach)
-                is Lyrics.Plain -> PlainLyrics(lyrics.text, lyrics.source, reach = reach)
+                    else PlainLyrics(lyrics.lines.joinToString("\n") { it.text }, lyrics.source, note = null, reach = reach, credit = lyrics.credit)
+                is Lyrics.Plain -> PlainLyrics(lyrics.text, lyrics.source, reach = reach, credit = lyrics.credit)
             }
         }
         val found = (state as? LyricsState.Found)?.lyrics
@@ -348,7 +354,7 @@ private fun LyricActionButton(icon: ImageVector, description: String, active: Bo
 }
 
 @Composable
-private fun PlainLyrics(text: String, source: String, note: String? = "These lyrics aren't synced to the music.", reach: LyricsReach? = null) {
+private fun PlainLyrics(text: String, source: String, note: String? = "These lyrics aren't synced to the music.", reach: LyricsReach? = null, credit: LyricsCredit? = null) {
     val scroll = rememberScrollState()
     // Nothing to follow here: a swipe down is the player's once the words are back at their top.
     if (reach != null) DisposableEffect(reach, scroll) {
@@ -405,7 +411,7 @@ private fun PlainLyrics(text: String, source: String, note: String? = "These lyr
             style = style.copy(fontSize = style.fontSize * 0.8f, lineHeight = style.lineHeight * 0.85f)
                 .let { if (tightTrackingFits(text)) it else it.copy(letterSpacing = 0.sp) },
         )
-        Credit(source)
+        Credit(source, credit)
     }
 }
 
@@ -434,6 +440,7 @@ private fun SyncedLyrics(
     selection: androidx.compose.runtime.snapshots.SnapshotStateList<Int>? = null,
     onShareSelection: (() -> Unit)? = null,
     reach: LyricsReach? = null,
+    credit: LyricsCredit? = null,
 ) {
     val ui by AppSettings.ui.collectAsState()
     val reduced = ui.reduceAnimation || !android.animation.ValueAnimator.areAnimatorsEnabled()
@@ -596,7 +603,7 @@ private fun SyncedLyrics(
                     }
                 }
             }
-            item(key = "credit") { Credit(source) }
+            item(key = "credit") { Credit(source, credit) }
         }
 
         AnimatedVisibility(
@@ -1385,10 +1392,10 @@ private fun IntroDots(visible: Boolean, still: Boolean) {
 }
 
 @Composable
-private fun Credit(source: String) {
+private fun Credit(source: String, credit: LyricsCredit?) {
     Spacer(Modifier.height(24.dp))
     Text(
-        com.opentune.i18n.Tr.f("Lyrics from {0}", source),
+        creditLine(source, credit, androidx.compose.ui.platform.LocalUriHandler.current),
         style = MaterialTheme.typography.labelMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
@@ -1399,6 +1406,29 @@ private fun Credit(source: String) {
         modifier = Modifier.padding(top = 4.dp),
     )
 }
+
+/**
+ * "Lyrics from …", and where the source asks for it, a link there and to who submitted
+ * them. Nothing to open a link with (a TV box, say) leaves the words as they are.
+ */
+internal fun creditLine(source: String, credit: LyricsCredit?, uris: androidx.compose.ui.platform.UriHandler): AnnotatedString =
+    buildAnnotatedString {
+        fun link(text: String, url: String?) {
+            if (url == null) {
+                append(text)
+                return
+            }
+            val tag = LinkAnnotation.Clickable(url, TextLinkStyles(SpanStyle(textDecoration = TextDecoration.Underline))) {
+                runCatching { uris.openUri(url) }
+            }
+            withLink(tag) { append(text) }
+        }
+        link(com.opentune.i18n.Tr.f("Lyrics from {0}", source), credit?.songUrl)
+        credit?.submitter?.let { name ->
+            append(" · ")
+            link(com.opentune.i18n.Tr.f("submitted by {0}", name), credit.submitterUrl)
+        }
+    }
 
 private const val RESUME_FOLLOW_MS = 3_000L
 /** Where the current line sits, as a share of the height from the top: room for one line above it. */

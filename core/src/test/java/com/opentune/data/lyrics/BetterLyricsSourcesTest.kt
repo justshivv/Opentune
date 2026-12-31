@@ -79,6 +79,34 @@ class BetterLyricsSourcesTest {
         assertNull(Unison.parse(answer(""","voteCount":3,"effectiveScore":2.5,"hidden":true"""), 200_000))
     }
 
+    @Test fun unisonCreditsTheSongAndWhoSubmittedIt() {
+        fun answer(format: String, submitter: String) =
+            """{"success":true,"data":{"videoId":"Ugr4KKK_SqY","lyrics":"[00:01.00] One","format":"$format","confidence":"high"$submitter}}"""
+        val who = ""","submitter":{"keyId":"a80e8e35","displayName":"boidu","reputation":2}"""
+        val credit = LyricsCredit(
+            "https://unison.betterlyrics.org/song/Ugr4KKK_SqY", "boidu", "https://unison.betterlyrics.org/curator/a80e8e35",
+        )
+        assertEquals(credit, Unison.parse(answer("lrc", who), 200_000)!!.credit)
+        assertEquals(credit, Unison.parse(answer("plain", who), 200_000)!!.credit)
+        // Nobody named: the song is still linked.
+        assertEquals(
+            LyricsCredit("https://unison.betterlyrics.org/song/Ugr4KKK_SqY"),
+            Unison.parse(answer("lrc", ""), 200_000)!!.credit,
+        )
+    }
+
+    @Test fun aKeptUnisonAnswerWithoutItsSubmitterIsStillLinkedAndAskedAgain() {
+        val old: Lyrics = Lyrics.Plain("One", "Unison")
+        assertEquals(LyricsCredit("https://unison.betterlyrics.org/song/abcdefghijk"), old.credited("abcdefghijk").credit)
+        assertTrue(old.lacksSubmitter())
+        assertNull(Lyrics.Plain("One", "LRCLIB").credited("abcdefghijk").credit)
+        assertTrue(!Lyrics.Plain("One", "LRCLIB").lacksSubmitter())
+        // Kept files from before the field, and ones written with it, both read back.
+        val named = Lyrics.Plain("One", "Unison", LyricsCredit("s", "n", "u"))
+        assertEquals(named, Json.decodeFromString(Lyrics.serializer(), Json.encodeToString(Lyrics.serializer(), named)))
+        assertTrue(!named.lacksSubmitter())
+    }
+
     @Test fun readsWordTimedTtml() {
         val ttml = """<tt><body><div>
             <p begin="00:01.000" end="00:03.500"><span begin="00:01.000" end="00:01.600">Hold</span> <span begin="00:01.600" end="00:02.400">on</span> <span begin="00:02.400" end="00:03.500">tight</span></p>

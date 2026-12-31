@@ -7,6 +7,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
 
 /**
@@ -116,22 +117,31 @@ object Unison {
             if (it.code == 404 || !it.isSuccessful) return null
             it.body?.string().orEmpty()
         }
-        return parse(text, durationMs)
+        return parse(text, durationMs, videoId)
     }
 
-    internal fun parse(json: String, durationMs: Long): Lyrics? {
+    internal fun parse(json: String, durationMs: Long, videoId: String = ""): Lyrics? {
         val data = (kotlinx.serialization.json.Json.parseToJsonElement(json) as? JsonObject)?.get("data") as? JsonObject ?: return null
         fun str(k: String) = (data[k] as? JsonPrimitive)?.contentOrNull
         fun num(k: String) = (data[k] as? JsonPrimitive)?.contentOrNull?.toDoubleOrNull() ?: 0.0
         if (str("hidden") == "true") return null
         if (str("confidence") == "low" && num("effectiveScore") <= 0 && num("voteCount") <= 0) return null
         val body = str("lyrics")?.takeIf { it.isNotBlank() } ?: return null
+        val credit = credit(str("videoId") ?: videoId, data["submitter"] as? JsonObject)
         return when (str("format")) {
-            "lrc" -> LrcParser.parse(body, durationMs).takeIf { it.isNotEmpty() }?.let { Lyrics.Synced(it, "Unison") }
-            "ttml" -> Ttml.parse(body).takeIf { it.isNotEmpty() }?.let { Lyrics.Synced(it, "Unison") }
-            "plain" -> Lyrics.Plain(body.trim(), "Unison")
+            "lrc" -> LrcParser.parse(body, durationMs).takeIf { it.isNotEmpty() }?.let { Lyrics.Synced(it, UNISON_SOURCE, credit = credit) }
+            "ttml" -> Ttml.parse(body).takeIf { it.isNotEmpty() }?.let { Lyrics.Synced(it, UNISON_SOURCE, credit = credit) }
+            "plain" -> Lyrics.Plain(body.trim(), UNISON_SOURCE, credit)
             else -> null
         }
+    }
+
+    private fun credit(videoId: String, submitter: JsonObject?): LyricsCredit? {
+        if (videoId.isEmpty()) return null
+        fun page(kind: String, id: String) = UNISON_SITE.toHttpUrl().newBuilder().addPathSegment(kind).addPathSegment(id).build().toString()
+        fun said(k: String) = (submitter?.get(k) as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+        val name = said("displayName")
+        return LyricsCredit(page("song", videoId), name, said("keyId")?.takeIf { name != null }?.let { page("curator", it) })
     }
 }
 

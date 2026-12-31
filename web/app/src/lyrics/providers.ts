@@ -149,14 +149,28 @@ export const betterLyricsPortato = (q: LyricsQuery) => betterLyricsAt('https://l
 // ---- Unison (Unison.kt) -----------------------------------------------------------------------
 
 export async function unison(q: LyricsQuery): Promise<Parsed | null> {
-  const body = json<{ success?: boolean; data?: { lyrics?: string; format?: string; syncType?: string } }>(
+  const body = json<{
+    success?: boolean;
+    data?: { lyrics?: string; format?: string; syncType?: string; videoId?: string; submitter?: { keyId?: string; displayName?: string } };
+  }>(
     await lyricsGet(urlWith('https://unison.boidu.dev/lyrics', { song: q.title, artist: q.artist, album: q.album, duration: seconds(q.durationMs) })),
   );
   const data = body?.success ? body.data : null;
   const text = data?.lyrics?.trim();
   if (!text) return null;
-  if (data!.format?.toLowerCase() === 'ttml') return fromTtml(text);
-  if (data!.syncType?.toLowerCase() === 'plain') return fromLines(plainLines(text));
+  const parsed = unisonBody(text, data!.format?.toLowerCase(), data!.syncType?.toLowerCase());
+  // Matched by name, the entry may be for another video than the one playing: link the entry's.
+  const videoId = data!.videoId;
+  if (!parsed || !videoId) return parsed;
+  const page = (kind: string, id: string) => `https://unison.betterlyrics.org/${kind}/${encodeURIComponent(id)}`;
+  const name = data!.submitter?.displayName?.trim() || null;
+  const key = data!.submitter?.keyId;
+  return { ...parsed, credit: { songUrl: page('song', videoId), submitter: name, submitterUrl: name && key ? page('curator', key) : null } };
+}
+
+function unisonBody(text: string, format: string | undefined, syncType: string | undefined): Parsed | null {
+  if (format === 'ttml') return fromTtml(text);
+  if (syncType === 'plain') return fromLines(plainLines(text));
   const enhanced = parseEnhancedLrc(text);
   return fromLines(enhanced.length ? enhanced : parseLrc(text));
 }

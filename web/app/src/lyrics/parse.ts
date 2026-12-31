@@ -380,7 +380,15 @@ function plain(content: string): LyricLine[] {
     .map((l) => line(0, l));
 }
 
+/** Who to thank, and where to link, for a source that asks for it (Unison). */
+export interface LyricsCredit {
+  songUrl: string;
+  submitter: string | null;
+  submitterUrl: string | null;
+}
+
 export interface Parsed {
+  credit?: LyricsCredit;
   lines: LyricLine[];
   /** The original document, when it was TTML: am-lyrics renders it as is. */
   ttml: string | null;

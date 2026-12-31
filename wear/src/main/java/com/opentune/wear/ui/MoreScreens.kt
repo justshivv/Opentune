@@ -251,15 +251,23 @@ fun Lyrics(player: WatchPlayer) {
                     item { ListHeader { Text(song?.title.orEmpty(), maxLines = 1, overflow = TextOverflow.Ellipsis) } }
                     val lines = l.text.lines().filter { it.isNotBlank() }
                     items(lines.size, key = { it }) { i -> LyricText(lines[i], current = true) }
+                    l.credit?.let { item(key = "credit") { LyricText(creditText(it), current = false) } }
                 }
                 is com.opentune.data.lyrics.Lyrics.Synced -> {
                     item(key = "title") { ListHeader { Text(song?.title.orEmpty(), maxLines = 1, overflow = TextOverflow.Ellipsis) } }
                     items(l.lines.size, key = { it }) { i -> LyricText(l.lines[i].text.ifBlank { "♪" }, current = i == at) }
+                    l.credit?.let { item(key = "credit") { LyricText(creditText(it), current = false) } }
                 }
             }
         }
     }
 }
+
+/** Unison's credit, its address written out: the watch has no browser to follow a link with. */
+private fun creditText(credit: com.opentune.data.lyrics.LyricsCredit): String = listOfNotNull(
+    com.opentune.i18n.Tr.f("Lyrics from {0}", "Unison (unison.betterlyrics.org)"),
+    credit.submitter?.let { com.opentune.i18n.Tr.f("submitted by {0}", it) },
+).joinToString("\n")
 
 @Composable
 private fun LyricText(text: String, current: Boolean) {
