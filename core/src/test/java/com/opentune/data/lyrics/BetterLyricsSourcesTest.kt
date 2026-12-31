@@ -3,6 +3,7 @@ package com.opentune.data.lyrics
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
+import com.opentune.data.settings.LyricsSource
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -105,6 +106,20 @@ class BetterLyricsSourcesTest {
         val named = Lyrics.Plain("One", "Unison", LyricsCredit("s", "n", "u"))
         assertEquals(named, Json.decodeFromString(Lyrics.serializer(), Json.encodeToString(Lyrics.serializer(), named)))
         assertTrue(!named.lacksSubmitter())
+    }
+
+    @Test fun anUncreditedCopyGivesWayToOneThatOwesNobodyAName() {
+        val kept = Lyrics.Plain("One", "Unison")
+        val named = Lyrics.Plain("One", "Unison", LyricsCredit("s", "n", "u"))
+        val other = Lyrics.Plain("One", "LRCLIB")
+        val replaces = LyricsRepository::replacesUncredited
+        assertTrue(replaces(kept, named, null))
+        assertTrue(replaces(kept, other, null))
+        assertTrue(!replaces(kept, other, LyricsSource.UNISON))
+        assertTrue(replaces(kept, named, LyricsSource.UNISON))
+        assertTrue(!replaces(kept, Lyrics.Plain("One", "Unison"), null))
+        assertTrue(!replaces(named, other, null))
+        assertTrue(!replaces(kept, null, null))
     }
 
     @Test fun readsWordTimedTtml() {

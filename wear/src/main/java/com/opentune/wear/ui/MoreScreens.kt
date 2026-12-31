@@ -50,6 +50,8 @@ import com.opentune.wear.WatchPlayer
 import com.opentune.wear.WatchVolume
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.first
 
 /** What else the player screen leads to: lyrics, the sleep timer, devices, headphones. */
@@ -214,12 +216,16 @@ fun Lyrics(player: WatchPlayer) {
         // Off the main thread: weighing the sources against each other kept the watch's busy for
         // seconds, and the system closed the app for not answering.
         val started = System.currentTimeMillis()
-        lyrics = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-            runCatching { LyricsRepository.lyricsFor(song.videoId, song.title, song.artist, length ?: song.durationMillis()) }
-                .onFailure { android.util.Log.w("WatchLyrics", "lookup failed for ${song.videoId}", it) }
-                .getOrNull()
-        }
-        android.util.Log.i("WatchLyrics", "${song.videoId} length=${length ?: song.durationMillis()} (player ${length != null}) found=${lyrics?.let { it::class.simpleName + " " + it.source }} in ${System.currentTimeMillis() - started}ms")
+        // The updates, not one answer: kept lyrics asked again (a submitter still to be named,
+        // word timing that turned up since) show when the answer is in.
+        LyricsRepository.lyricsUpdates(song.videoId, song.title, song.artist, length ?: song.durationMillis())
+            .flowOn(kotlinx.coroutines.Dispatchers.Default)
+            .catch { android.util.Log.w("WatchLyrics", "lookup failed for ${song.videoId}", it) }
+            .collect {
+                lyrics = it
+                loading = false
+                android.util.Log.i("WatchLyrics", "${song.videoId} length=${length ?: song.durationMillis()} (player ${length != null}) found=${it?.let { l -> l::class.simpleName + " " + l.source }} in ${System.currentTimeMillis() - started}ms")
+            }
         loading = false
     }
     val synced = lyrics as? com.opentune.data.lyrics.Lyrics.Synced

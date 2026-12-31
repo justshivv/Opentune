@@ -153,10 +153,8 @@ object LyricsRepository {
         if (found.recheck) {
             rechecked.add(videoId)
             val again = find(videoId, title, artist, durationMs, videoTimed, fresh = true)
-            // The same words with their submitter named count as better too.
-            val named = found.lyrics?.lacksSubmitter() == true && again.lyrics?.source == UNISON_SOURCE &&
-                again.lyrics.credit?.submitter != null && rank(again.lyrics) >= rank(found.lyrics)
-            val better = rank(again.lyrics) > rank(found.lyrics) || named
+            val better = rank(again.lyrics) > rank(found.lyrics) ||
+                replacesUncredited(found.lyrics, again.lyrics, AppSettings.lyrics.value.chosen[videoId])
             if (again.settled) {
                 withContext(Dispatchers.IO) { LyricsDisk.markChecked(videoId) }
                 val key = found.key
@@ -182,6 +180,15 @@ object LyricsRepository {
             }
         }
     }
+
+    /**
+     * Whether [again] takes the place of [kept] that names no submitter though its source asks
+     * for one: anything as well timed that owes nobody a name. A source picked by hand for the
+     * song stays that source.
+     */
+    internal fun replacesUncredited(kept: Lyrics?, again: Lyrics?, chosen: LyricsSource?): Boolean =
+        kept != null && again != null && kept.lacksSubmitter() && !again.lacksSubmitter() &&
+            rank(again) >= rank(kept) && (chosen != LyricsSource.UNISON || again.source == UNISON_SOURCE)
 
     private val RETRY_WAITS_MS = listOf(15_000L, 45_000L)
 
@@ -238,7 +245,8 @@ object LyricsRepository {
         suspend fun kept(lyrics: Lyrics, since: Boolean = false) =
             Found(
                 lyrics, true, key = key,
-                recheck = if (lyrics.lacksSubmitter()) recheckDue(videoId) else chosen == null && rank(lyrics) < target && (since || recheckDue(videoId)),
+                recheck = (chosen == null && rank(lyrics) < target && (since || recheckDue(videoId))) ||
+                    (lyrics.lacksSubmitter() && recheckDue(videoId)),
             )
         if (!fresh) {
             inMemory()?.let { return kept(it) }
