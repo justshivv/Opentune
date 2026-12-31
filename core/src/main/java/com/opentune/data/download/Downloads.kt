@@ -621,8 +621,11 @@ object Downloads {
         warm: Boolean = batteryWarm(),
     ): Boolean = levelling && charging && !saver && !playing && !warm
 
-    private fun batteryWarm(): Boolean = (measuringIn?.registerReceiver(null, android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED))
-        ?.getIntExtra(android.os.BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0) >= WARM_TENTHS_C
+    /** Where Android won't say how warm the battery is, it counts as warm: measuring can wait, and must not close the app. */
+    private fun batteryWarm(): Boolean = runCatching {
+        (measuringIn?.registerReceiver(null, android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED))
+            ?.getIntExtra(android.os.BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0) >= WARM_TENTHS_C
+    }.getOrDefault(true)
 
     /**
      * Measures the downloads kept before measuring began, newest first and one at a time, when
