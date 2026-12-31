@@ -39,7 +39,6 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
@@ -1468,7 +1467,7 @@ object MusicRepository {
         else -> BrowseType.OTHER
     }
 
-    private suspend fun <T> io(block: suspend () -> T): T = withContext(Dispatchers.IO) { block() }
+    private suspend fun <T> io(block: suspend () -> T): T = QuietWork.io(block)
 
     /** The most pages of library playlists read: a few thousand playlists. */
     private const val LIBRARY_PAGES = 25

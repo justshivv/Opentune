@@ -2878,6 +2878,7 @@ private fun settingsSections(
                         summary = when {
                             discord == null -> "Connect Discord first"
                             !discordOn -> "Off: nothing shows on your profile"
+                            discordProblem != null -> "Not showing: Discord turned the sign-in away"
                             discordStatus == com.opentune.data.discord.DiscordRpc.Status.Ready -> "Showing what you play on your profile"
                             else -> "Shows what you play on your profile while music plays"
                         },
