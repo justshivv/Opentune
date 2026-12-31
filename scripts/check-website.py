@@ -172,7 +172,7 @@ with sync_playwright() as p:
     mode = 'legacy'
     page.goto('https://usage.test/usage/')
     page.locator('#report-zone').select_option('UTC')
-    expect(page.locator('#period-status')).to_contain_text('Limited server')
+    expect(page.locator('#period-status')).to_contain_text('come with the nightly count')
     expect(page.locator('#period-active')).to_have_text('—')
     expect(page.locator('#period-plays')).to_have_text('1,260')
     page.locator('[data-days="90"]').click()

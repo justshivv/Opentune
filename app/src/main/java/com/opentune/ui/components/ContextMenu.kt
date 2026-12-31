@@ -342,9 +342,8 @@ fun SongContextMenu(
     val fromList = com.opentune.ui.library.LocalDownloadList.current
     val context = LocalContext.current
     val liked by LibraryStore.liked.collectAsState()
-    val downloads by Downloads.entries.collectAsState()
     val isLiked = liked.any { it.videoId == song.videoId }
-    val download = downloads[song.videoId]
+    val download = remember(song) { Downloads.entry(song) }.collectAsState(Downloads.copyOf(song)).value
     val local = !isYouTubeId(song.videoId)
     val watches by com.opentune.data.connect.Connect.watches.collectAsState()
     // What follows the menu once it's gone: a playlist picker, or the full menu.
@@ -356,17 +355,24 @@ fun SongContextMenu(
         "credits" -> { com.opentune.ui.player.CreditsSheet(song, onDismiss = { next = null; onDismiss() }); return }
     }
     // Kept audio, separate from a download: the song cache that makes replays instant.
-    val cached = remember(song.videoId) { !local && com.opentune.playback.AudioCache.holds(context, song.videoId) }
+    // Asked off the main thread: the cache answers nobody while it goes through its files.
+    // The menu opens once it's known, a few milliseconds on: a row arriving later pushed the ones under it
+    // down, under the finger. An answer that takes longer is left out.
+    val cached = androidx.compose.runtime.produceState<Boolean?>(if (local) false else null, song.videoId) {
+        if (local) return@produceState
+        val asked = listScope.async(kotlinx.coroutines.Dispatchers.IO) { runCatching { com.opentune.playback.AudioCache.holds(context, song.videoId) }.getOrDefault(false) }
+        value = kotlinx.coroutines.withTimeoutOrNull(CACHE_ANSWER_MS) { asked.await() } ?: false
+    }.value ?: return
     val entries = buildList {
         onSelect?.let { add(MenuEntry("Select", ImageVector.vectorResource(AppIcons.CheckCircleOutline), 0) { it() }) }
         add(MenuEntry(if (isLiked) "Remove from Liked Music" else "Like", if (isLiked) ImageVector.vectorResource(AppIcons.Favorite) else ImageVector.vectorResource(AppIcons.FavoriteBorder), 0) { LibraryStore.setLiked(song, !isLiked) })
         if (actions != null) add(MenuEntry("Dislike", ImageVector.vectorResource(AppIcons.ThumbDownOffAlt), 0) { actions.dislike(song) })
         add(MenuEntry("Add to playlist", ImageVector.vectorResource(AppIcons.PlaylistAdd), 0) { next = "playlist" })
         onRemoveFromPlaylist?.let { add(MenuEntry("Remove from this playlist", ImageVector.vectorResource(AppIcons.RemoveCircleOutline), 0) { it() }) }
-        if (!local) add(
+        if (com.opentune.data.download.downloadable(song.videoId)) add(
             when (download?.state) {
-                DownloadState.DONE -> MenuEntry("Remove download", ImageVector.vectorResource(AppIcons.DeleteOutline)) { Downloads.remove(context, song.videoId) }
-                DownloadState.QUEUED, DownloadState.DOWNLOADING -> MenuEntry("Cancel download", ImageVector.vectorResource(AppIcons.DeleteOutline)) { Downloads.remove(context, song.videoId) }
+                DownloadState.DONE -> MenuEntry("Remove download", ImageVector.vectorResource(AppIcons.DeleteOutline)) { Downloads.remove(context, download.song.videoId) }
+                DownloadState.QUEUED, DownloadState.DOWNLOADING -> MenuEntry("Cancel download", ImageVector.vectorResource(AppIcons.DeleteOutline)) { Downloads.remove(context, download.song.videoId) }
                 DownloadState.FAILED -> MenuEntry("Retry download", ImageVector.vectorResource(AppIcons.Download)) { Downloads.retry(context, song.videoId) }
                 null -> MenuEntry("Download", ImageVector.vectorResource(AppIcons.Download)) { Downloads.enqueue(context, song); fromList?.keepPicked(listOf(song)) }
             },
@@ -377,7 +383,8 @@ fun SongContextMenu(
             })
         }
         if (cached && download?.state != DownloadState.DONE) add(MenuEntry("Remove from cache", ImageVector.vectorResource(AppIcons.DeleteSweep)) {
-            com.opentune.playback.AudioCache.remove(context, song.videoId)
+            val app = context.applicationContext
+            Thread { runCatching { com.opentune.playback.AudioCache.remove(app, song.videoId) } }.start()
         })
         if (actions != null) {
             if (!local) add(MenuEntry("Start radio", ImageVector.vectorResource(AppIcons.Radio)) { actions.startRadio(song) })
@@ -505,4 +512,7 @@ fun CollectionContextMenu(
 }
 
 /** Where a long-press menu's "Add to playlist" reads a list's songs: it outlives the menu, so a playlist picked before they're in still gets them. */
+/** How long a song's menu waits to hear whether the song's audio is kept. */
+private const val CACHE_ANSWER_MS = 120L
+
 private val listScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main.immediate)

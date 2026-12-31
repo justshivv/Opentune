@@ -141,7 +141,6 @@ internal fun SeekLine(
 @Composable
 internal fun VolumeSpeaker(modifier: Modifier = Modifier, size: Dp = 32.dp, shape: androidx.compose.ui.graphics.Shape = CircleShape) {
     val volume by Player.volume.collectAsState()
-    var before by remember { mutableStateOf(0.8) }
     val icon = when {
         volume <= 0.0 -> Glyph.VolumeOff
         volume < 0.5 -> Glyph.VolumeLow
@@ -149,7 +148,7 @@ internal fun VolumeSpeaker(modifier: Modifier = Modifier, size: Dp = 32.dp, shap
     }
     Box(modifier.volumeWheel()) {
         HoverIcon(icon, if (volume <= 0.0) "Unmute" else "Mute", size = size, iconSize = 19.dp, shape = shape) {
-            if (volume > 0.0) { before = volume; Player.setVolume(0.0) } else Player.setVolume(before.takeIf { it > 0 } ?: 0.8)
+            Player.toggleMute()
         }
     }
 }

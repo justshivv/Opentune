@@ -37,8 +37,12 @@ object UserCountry {
         return Where(country, state)
     }
 
-    /** The country without asking for the phone's position: its mobile network or SIM, else its language's region. */
-    fun quick(context: Context): String? = pick(network(context), Locale.getDefault().country)
+    /**
+     * The country without asking for the phone's position: its mobile network or SIM, else its
+     * language's region ([languageRegion], the app's), else the phone's own language's.
+     */
+    fun quick(context: Context, languageRegion: String = Locale.getDefault().country): String? =
+        pick(network(context), languageRegion, android.content.res.Resources.getSystem().configuration.locales[0].country)
 
     /** The first of these that is a country code. */
     internal fun pick(vararg candidates: String?): String? =

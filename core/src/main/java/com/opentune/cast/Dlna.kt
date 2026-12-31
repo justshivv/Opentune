@@ -40,6 +40,9 @@ class Dlna(
     @Volatile private var lastReported: Long? = null
     /** Until when the renderer's reports are ignored, while it takes in a command. */
     @Volatile private var quietUntil = 0L
+    /** Polls in a row that didn't get through to it, and since when. */
+    private var missed = 0
+    private var missingSince = 0L
 
     /** The phone's address on the renderer's network. */
     val localAddress: InetAddress? by lazy {
@@ -53,7 +56,16 @@ class Dlna(
         scope.launch {
             while (isActive) {
                 delay(POLL_MS)
-                if (loadedId != null) runCatching { poll() }
+                if (loadedId == null) continue
+                val reached = runCatching { poll() }.exceptionOrNull()?.let { !unreachable(it) } ?: true
+                if (reached) { missed = 0; missingSince = 0L; continue }
+                // Switched off, or out of the Wi-Fi's reach: said, or the phone plays on in silence.
+                if (missed++ == 0) missingSince = SystemClock.elapsedRealtime()
+                if (missed >= MISSED_POLLS && SystemClock.elapsedRealtime() - missingSince > MISSING_MS) {
+                    Log.w(TAG, "$name can't be reached any more")
+                    _status.value = _status.value.copy(state = RemoteState.GONE, at = SystemClock.elapsedRealtime())
+                    break
+                }
             }
         }
     }
@@ -157,6 +169,13 @@ class Dlna(
         private const val TRANSPORT = "urn:schemas-upnp-org:service:AVTransport:1"
         private const val RENDERING = "urn:schemas-upnp-org:service:RenderingControl:1"
         private const val POLL_MS = 1_000L
+        private const val MISSED_POLLS = 5
+        private const val MISSING_MS = 20_000L
+
+        /** No answer at all, as against one saying no: some renderers refuse to tell their position. */
+        internal fun unreachable(e: Throwable): Boolean =
+            e is java.net.SocketException || e is java.net.SocketTimeoutException || e is java.net.UnknownHostException ||
+                e is java.io.InterruptedIOException
         private const val QUIET_MS = 2_500L
         private const val SEEK_MIN_MS = 3_000L
 
@@ -207,7 +226,8 @@ internal object DlnaDescription {
 
     /** Reads a renderer's device description, fetched from [location]. Null if it has no AVTransport. */
     fun parse(xml: String, location: String): DlnaDevice? {
-        val name = Dlna.tag(xml, "friendlyName")?.let(::unescape) ?: return null
+        // A Sonos names itself "192.168.1.20 - Sonos One - RINCON_…"; its room is the name people know.
+        val name = (Dlna.tag(xml, "roomName") ?: Dlna.tag(xml, "friendlyName"))?.let(::unescape)?.takeIf { it.isNotBlank() } ?: return null
         val base = Dlna.tag(xml, "URLBase")?.takeIf { it.isNotBlank() } ?: location
         var transport: String? = null
         var rendering: String? = null
@@ -217,8 +237,9 @@ internal object DlnaDescription {
             val control = Dlna.tag(service, "controlURL") ?: return@forEach
             val url = runCatching { URI(base).resolve(control.trim()).toString() }.getOrNull() ?: return@forEach
             when {
-                "AVTransport" in type && transport == null -> transport = url
-                "RenderingControl" in type && rendering == null -> rendering = url
+                // Exactly these: a Sonos also has a GroupRenderingControl for the whole group.
+                ":AVTransport:" in type && transport == null -> transport = url
+                ":RenderingControl:" in type && rendering == null -> rendering = url
             }
         }
         val id = Dlna.tag(xml, "UDN") ?: location

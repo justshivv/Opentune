@@ -27,7 +27,23 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # TDLib for the browser player's Telegram (tdlib.yml, cached: a minute unless a pin changed),
+  # under the same condition as the deploy below, which waits for it.
+  tdlib:
+    if: >-
+      ${{ !contains(github.event.head_commit.message, '[skip deploy]') &&
+      (github.event_name != 'workflow_run' ||
+        (github.event.workflow_run.head_branch == 'main' &&
+         github.event.workflow_run.conclusion == 'success' &&
+         (github.event.workflow_run.name != 'Electron desktop' || github.event.workflow_run.event == 'workflow_run') &&
+         !contains(github.event.workflow_run.head_commit.message, '[skip deploy]'))) }}
+    uses: ./.github/workflows/tdlib.yml
+    with:
+      android: false
+      web: true
+
   deploy:
+    needs: tdlib
     # Also honor merge-only commits when Release/iOS completion triggers this workflow.
     if: >-
       ${{ !contains(github.event.head_commit.message, '[skip deploy]') &&
@@ -61,8 +77,22 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm --filter @opentune/extension icons
           pnpm build:site
+          # Telegram's browser client must stay out of what a first visit loads.
+          node app/scripts/check-telegram-lazy.mjs app/dist
           mkdir -p ../site/player
           cp -R app/dist/. ../site/player/
+      # TDLib for the player's Telegram, served beside it at /Opentune/player/tdlib/ and loaded
+      # only when Telegram is used (third_party/tdlib/README.md, "The web player").
+      - uses: actions/download-artifact@v4
+        with:
+          name: tdlib-web
+          path: site/player/tdlib
+      - name: TDLib for the browser player
+        working-directory: site/player/tdlib
+        run: |
+          test -s manifest.json || { echo "TDLib for the web player is missing its manifest"; exit 1; }
+          sha256sum -c --quiet SHA256SUMS
+          jq -c '{tdlib, commit, bytes, files: (.files | length)}' manifest.json
       - name: Latest releases
         env:
           GH_TOKEN: ${{ github.token }}

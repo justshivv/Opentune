@@ -65,6 +65,37 @@ object BitPerfectUsb {
      */
     @Volatile var sourceEncoding: Int = C.ENCODING_PCM_16BIT
 
+    /**
+     * The song's own bit depth, from its container or stream info. 32 until a track says
+     * otherwise, so an unknown source is never offered a 16-bit fallback and mistaken for
+     * bit-perfect when it is really a 24-bit master.
+     */
+    @Volatile var sourceBits: Int = 32
+
+    /**
+     * Stream-info depth offered on the playback thread for the float carrier about to be
+     * configured. Null means the renderer has no stream info for this track (for example
+     * FFmpeg for Dolby), which is taken as unknown 32 instead of the previous track's depth.
+     */
+    private var offeredFloatBits: Int? = null
+
+    /** Offers the next float carrier's stream-info depth just before the sink configures. */
+    internal fun offerFloatSourceBits(bits: Int?) {
+        offeredFloatBits = bits?.coerceIn(16, 32)
+    }
+
+    /** Takes the offered float depth for the output configuring now, or 32 when unknown. */
+    internal fun takeFloatSourceBits(): Int {
+        val bits = offeredFloatBits
+        offeredFloatBits = null
+        return bits ?: 32
+    }
+
+    /** Drops an offer that did not reach the sink, so it cannot leak to another track. */
+    internal fun clearFloatSourceBits() {
+        offeredFloatBits = null
+    }
+
     // Made when first needed, so the decoder side can tell this object a song's format off a device too.
     private val media: AudioAttributes by lazy {
         AudioAttributes.Builder()
@@ -83,23 +114,37 @@ object BitPerfectUsb {
     /** Turns it on or off; on, it takes hold as the next output opens. */
     fun setWanted(wanted: Boolean) {
         this.wanted = wanted
-        val am = audioManager
-        when {
-            !wanted -> { am?.let(::clear); _status.value = Status.Off }
-            !supported -> _status.value = Status.Unsupported
-            am == null || usbDac(am) == null -> { am?.let(::clear); _status.value = Status.NoDac }
+        if (!wanted) {
+            audioManager?.let(::clear)
+            _status.value = Status.Off
+        } else {
+            refreshDevices()
         }
     }
 
-    /** A USB device came or went: drop a mixer set on a DAC that's gone. */
-    fun devicesChanged() {
-        val am = audioManager ?: return
-        if (!wanted || !supported) return
-        if (usbDac(am) == null) {
-            clear(am)
+    /**
+     * A USB device or headphone jack came or went: drop a mixer set on a missing DAC,
+     * and clear a stale waiting state once the device is back, before the next rebuild.
+     */
+    fun refreshDevices() {
+        if (!wanted) return
+        if (!supported) {
+            _status.value = Status.Unsupported
+            return
+        }
+        val am = audioManager
+        if (am == null || usbDac(am) == null) {
+            am?.let(::clear)
             _status.value = Status.NoDac
+            return
+        }
+        if (_status.value is Status.NoDac || _status.value is Status.Unsupported) {
+            _status.value = Status.Off
         }
     }
+
+    /** A USB device came or went: keep the bit-perfect device state current. */
+    fun devicesChanged() = refreshDevices()
 
     /**
      * For an output about to open at [sampleRate] with [channels]: the sample
@@ -225,6 +270,14 @@ object BitPerfectUsb {
         C.ENCODING_PCM_32BIT, C.ENCODING_PCM_FLOAT -> 32
         else -> 0
     }
+
+    /**
+     * The word size the direct USB driver asks for. A float carrier holds 24 bits exactly,
+     * so it is offered as 24-bit even for a 16-bit master: the samples are zero-padded,
+     * not cut down, and any gain or EQ stays in the wider word.
+     */
+    internal fun directBits(encoding: Int): Int =
+        if (encoding == C.ENCODING_PCM_FLOAT) 24 else bitsOf(encoding).coerceIn(16, 32)
 
     private fun label(encoding: Int): String = when (encoding) {
         C.ENCODING_PCM_16BIT -> "16-bit PCM"

@@ -152,6 +152,10 @@ function getDecks(): Promise<Deck[]> {
         trackLog.e(`stopped: ${message}`, videoId);
         usePlayer.setState({ status: 'error', error: message });
       };
+      engine.onLoudness = (loudnessDb) => {
+        deck.loudnessDb = loudnessDb;
+        applyVolumes();
+      };
       engine.onRecovered = (track) => {
         if (decks?.[active] !== deck) return;
         // Keep YouTube Music's title and artist: without the queue's track the
@@ -190,7 +194,7 @@ function applyVolumes() {
   }
 }
 
-/** Notes the measured loudness of what [deck] now plays (none for add-on and JioSaavn files) and applies it. */
+/** Notes the measured loudness of what [deck] now plays (none for a Telegram song) and applies it. */
 function setLoudness(deck: Deck, track: LoadedTrack) {
   deck.loudnessDb = track.loudnessDb;
   applyVolumes();
@@ -604,8 +608,7 @@ function positions(queue: readonly QueueEntry[]): Map<string, number> {
 
 /**
  * Shuffle's order (reco/queueEngine.ts shuffle): artists spread out, songs
- * heard in the last few hours and songs usually skipped further back, songs
- * played again and again a little sooner.
+ * heard in the last few hours and songs usually skipped further back.
  */
 export function smartOrder<T extends QueueEntry | { entry: QueueEntry }>(items: readonly T[], random: () => number = Math.random): T[] {
   return engineShuffle(items, random, profileNow(), (x) => songOfEntry('entry' in x ? x.entry : x));

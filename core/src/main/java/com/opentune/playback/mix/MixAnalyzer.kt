@@ -63,7 +63,7 @@ internal class MixAnalyzer(
     /**
      * The end of [uri]. From the song cache; with [network] also from the network, for the part
      * of the song not fetched yet (the player fetches only so far ahead, a FLAC under Data saver
-     * only half a minute). A reading that broke off before the end is no reading: its last sound
+     * only a minute or two). A reading that broke off before the end is no reading: its last sound
      * would be taken for the song's end, half a minute early. Null for now, to be asked again.
      */
     suspend fun ending(uri: Uri, durationMs: Long, network: Boolean = true): Ending? {

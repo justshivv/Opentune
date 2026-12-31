@@ -2,7 +2,9 @@
 
 The phone app's Telegram music source signs in to Telegram, reads the chats the listener picks
 and streams their audio files through [TDLib](https://core.telegram.org/tdlib), Telegram's own
-client library. Only the phone app carries it; the TV, watch and desktop apps don't.
+client library. The phone app carries it as a native library; the browser web player loads it as
+WebAssembly (see "The web player" below); the desktop app uses the prebuilt TDLib npm package
+(`web/desktop`). The TV and watch apps don't have Telegram.
 
 Everything here is built from pinned sources. No prebuilt native code from a third party ships.
 
@@ -81,6 +83,63 @@ also runs `--check-java`, then hands the libraries on as the `tdlib-android` art
 workflow that builds the phone APK (CI, Test APK, Release, Prepare store package, Verified add-on
 clients) calls it first and downloads the artifact into `third_party/tdlib/out`.
 
+## The web player
+
+The browser web player (`web/app`, served at `/Opentune/player/`) runs TDLib in the page:
+TDLib compiled to WebAssembly with Emscripten, inside TDLib's own JavaScript wrapper, tdweb
+(`example/web/tdweb`). The npm `tdweb` package isn't used; `build-web.sh` builds it all from the
+same pinned TDLib commit.
+
+| | Source | Pinned at |
+|---|---|---|
+| TDLib 1.8.70 and tdweb | `https://github.com/tdlib/td` | commit `23383aef218a3123f02b744bfa91bde21056a814` |
+| OpenSSL 1.1.0l (inside the WebAssembly module) | `https://github.com/openssl/openssl` | tag `OpenSSL_1_1_0l` (tag object `76ad5a6b6e65ecda9b9002a0caeb8a776e4fb44c`), commit `7ea5bd2b52d0e81eaef3d109b3b12545306f201c` |
+| Emscripten (emsdk) 3.1.1 | `docker.io/emscripten/emsdk:3.1.1` | image digest `sha256:9f13ed96cdc3ac4395aa0145187ca80f9d52976fe18207293e31f79e1d16a7b5` |
+| tdweb's npm packages (webpack 4, babel, …) | the npm registry | TDLib's `example/web/tdweb/package-lock.json` at the commit above (integrity hashes) |
+
+`build-web.sh` fetches TDLib and OpenSSL with git as `build-android.sh` does (refusing anything but
+the pinned commits), then runs TDLib's own web scripts in `example/web`, unchanged:
+`build-openssl.sh` (OpenSSL for `linux-generic32` with `emconfigure`), `build-tdlib.sh` (TDLib's
+`td_wasm` target, `MinSizeRel`) and `copy-tdlib.sh` (into tdweb's `src/prebuilt/release`). Those
+scripts refuse any Emscripten but 3.1.1 and the OpenSSL they build is the 1.1.0l they name; with
+`--docker` (what CI uses) they run in the emsdk 3.1.1 image pulled by digest, with `gperf` added
+from Ubuntu's signed archive. Emscripten's own ports (zlib) are checked by Emscripten against their
+SHA-512.
+
+What differs from TDLib's scripts:
+
+- `build-openssl.sh` downloads `OpenSSL_1_1_0l.tar.gz` from GitHub unchecked unless the file is
+  already there. `build-web.sh` puts it there first, made with `git archive` from the verified
+  commit with the same top folder as GitHub's archive, so the script unpacks the checked tree.
+- `build-tdweb.sh` runs `npm install --no-save`, which resolves versions anew. It isn't run:
+  `build-web.sh` runs `npm ci --ignore-scripts` with TDLib's lockfile (every package as locked and
+  checked by hash, no install scripts) and then `npm run build`, with
+  `--openssl-legacy-provider` on node 17+ for webpack 4.
+- `web/no-secret-chats.patch` changes one line of tdweb's worker: tdweb turns TDLib's secret chats
+  on together with its database, and TDLib then accepts new secret chats by itself. NepTune only
+  reads, so they stay off. The build stops if the patch doesn't apply.
+
+The result goes to `third_party/tdlib/out-web` (not checked in): `tdweb.js`, its worker scripts and
+TDLib's `.wasm` (named by content hash), with `manifest.json` (each file's name, size and SHA-256;
+the player shows the total before anything is downloaded, and loads `tdweb.js` with that hash as
+its Subresource Integrity), `SHA256SUMS` and `BUILD-INFO`.
+
+```
+third_party/tdlib/build-web.sh --docker --jobs 4   # needs docker, git, node 18+ and npm 7+
+third_party/tdlib/build-web.sh                     # with emsdk 3.1.1 activated, cmake, make, gperf
+third_party/tdlib/build-web.sh --key               # the CI cache key
+```
+
+In CI, `tdlib.yml` with `web: true` runs it (the `web` job), caches `out-web` under
+`tdlib-web-<--key>` (the TDLib commit, the OpenSSL tag and commit, the emsdk version and image
+digest, the patch's and the script's hashes) and hands the files on as the `tdlib-web` artifact. The
+Website workflow (`pages.yml`) calls it, waits for it, and copies the artifact to
+`site/player/tdlib/`, so the files are served at `https://justshivv.github.io/Opentune/player/tdlib/`.
+The player fetches `tdlib/manifest.json` only when Telegram is opened, and `tdweb.js` (then the
+worker and the `.wasm`) only once there are keys to start it; without the manifest, Telegram isn't
+offered. A first build takes long and Pages runs cancel each other, so after changing a pin, run
+"TDLib" by hand (Actions › TDLib › Run workflow, with `web` checked) on `main` to fill the cache.
+
 ## Updating
 
 1. Pick the TDLib commit (a "Update version to …" commit on `master`) and, if needed, the next
@@ -90,3 +149,8 @@ clients) calls it first and downloads the artifact into `third_party/tdlib/out`.
    and run `build-android.sh --check-java`.
 4. Check td_api.tl at the new commit for changes to the calls and types `TdJson.kt` maps, and
    update the versions named here and in THIRD_PARTY_NOTICES.md.
+5. For the web player, change `TDLIB_COMMIT` and `TDLIB_VERSION` in `build-web.sh` too, and
+   `OPENSSL_TAG`, `OPENSSL_COMMIT` and `EMSDK_VERSION`/`EMSDK_IMAGE` to what the new commit's
+   `example/web` scripts name (`emcc --check` and `OPENSSL=` there; the image digest from
+   `docker buildx imagetools inspect emscripten/emsdk:<version>`). Remake
+   `web/no-secret-chats.patch` if it no longer applies.

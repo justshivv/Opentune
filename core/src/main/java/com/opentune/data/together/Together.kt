@@ -33,16 +33,42 @@ import kotlinx.serialization.json.put
  */
 object Together {
     const val KIND = 21420
+    /**
+     * The relays every pool connects to, the ones least likely to be out of reach first. It's only
+     * where a device starts: each one then ranks them by what it meets itself, wherever in the world
+     * it is (see RelayHealth), Connect's groups each in an order of their own so the traffic is spread, and where only some of them are needed (Connect's state, see
+     * ConnectSession.route) the devices pick the ones that suit them all.
+     *
+     * The order, as of December 2026, measured from 31 places in Europe, the Americas, Africa, Asia
+     * and Oceania: relay.primal.net and relay.snort.social took these events and answered in under a
+     * second from nearly all of them, and no antivirus flags them; offchain.pub took them from all
+     * but one (it turns away keys it doesn't trust now and then); nos.lol is up nearly always and
+     * flagged by none, but shares its address with nostr.mom, so antivirus software that blocks that
+     * one blocks it too; relay.damus.io is flagged as malicious by several antivirus vendors and bans
+     * an address that sends a lot; nostr.mom is flagged by a few; nostr-pub.wellorder.net answered from nowhere.
+     * A device connects to all of them, so older versions, which have the same ones, are heard and
+     * hear it.
+     *
+     * relay.nostr.net was the eighth until its operator asked for it to go and blocked Connect's
+     * events (issue 318). Don't add it back.
+     */
     val RELAYS = listOf(
         "wss://relay.primal.net",
         "wss://relay.snort.social",
-        "wss://relay.damus.io",
-        "wss://nos.lol",
-        "wss://nostr.mom",
-        "wss://relay.nostr.net",
-        "wss://nostr-pub.wellorder.net",
         "wss://offchain.pub",
+        "wss://nos.lol",
+        "wss://relay.damus.io",
+        "wss://nostr.mom",
+        "wss://nostr-pub.wellorder.net",
     )
+
+    /**
+     * The relays for Connect and pairing. offchain.pub stopped passing their messages on for free on
+     * 28 December 2026 (issue 318): it turns down a pool that asks for them alone, which would have it
+     * dropped for rooms too, and says nothing to one that also asks for stored events, which would go
+     * on counting it as heard. Rooms and sign-in are still free there.
+     */
+    val CONNECT_RELAYS = RELAYS - "wss://offchain.pub"
 
     enum class Phase { Connecting, FindingHost, Waiting, Live, LostHost, Ended }
 
@@ -85,6 +111,12 @@ object Together {
         val talking: List<String> = emptyList(),
     ) {
         val following get() = !hosting && phase == Phase.Live
+        /**
+         * A guest in a room that hasn't ended: following it, still joining, or
+         * out of touch and reconnecting. Songs picked go to the room, never
+         * quietly into this phone's own queue.
+         */
+        val guest get() = !hosting && phase != Phase.Ended
     }
 
     /** A playback control pressed on a guest's phone. */

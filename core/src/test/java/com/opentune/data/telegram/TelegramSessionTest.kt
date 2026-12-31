@@ -121,6 +121,7 @@ class TelegramSessionTest {
 
         s.submitPhone("+99 555 0100 123")
         eventually("the code step") { s.state.value is TelegramState.EnterCode }
+        eventually("idle") { !s.busy.value }
         assertEquals(5, (s.state.value as TelegramState.EnterCode).length)
 
         s.submitCode("13579")
@@ -130,6 +131,7 @@ class TelegramSessionTest {
 
         s.submitCode("24 680")
         eventually("the password step") { s.state.value == TelegramState.EnterPassword("the usual") }
+        eventually("idle") { !s.busy.value }
         assertNull(s.problem.value)
 
         s.submitPassword("wrong")
@@ -149,6 +151,22 @@ class TelegramSessionTest {
         clients.single().floodSeconds = 120
         s.submitPhone("+99 555 0100 123")
         eventually("the flood problem") { s.problem.value == TelegramProblem.FloodWait(120) }
+    }
+
+    @Test fun keysTelegramRefusesAreForgottenAndAskedForAgain() {
+        val s = session()
+        s.connect("12345678", hash)
+        eventually("the phone step") { s.state.value == TelegramState.EnterPhone }
+        val client = clients.single()
+        client.refuseKeys = true
+        s.submitPhone("+99 555 0100 123")
+        eventually("back at the keys") { s.state.value == TelegramState.NeedsKeys }
+        eventually("idle") { !s.busy.value }
+        assertEquals(TelegramProblem.BadKeys, s.problem.value)
+        assertTrue("logOut" in client.calls)
+        assertFalse("the refused keys are deleted", keys.stored())
+        assertFalse("TDLib's data is deleted", root.exists())
+        assertNull(s.client)
     }
 
     @Test fun errorsAreNamedPlainly() {

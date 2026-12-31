@@ -70,6 +70,55 @@ object PlaybackRequests {
      */
     @Volatile var soundingPosition: (() -> Long)? = null
 
+    /**
+     * Where the main player's song is being heard, in milliseconds,
+     * whenever the service is alive; null otherwise. This is the
+     * ordinary heard position — [soundingPosition] only takes over
+     * from it while a quality switch has another player sounding the
+     * song. Pictures that must move with the sound (the orbit) read
+     * the song's position from here and ask what the sound was doing
+     * at that moment, instead of keeping a clock of their own that
+     * starts from an arbitrary offset. Read on the main thread only.
+     */
+    @Volatile var heardPosition: (() -> Long)? = null
+
+    /**
+     * Whether the main player is actually sounding, for pictures
+     * that move with the sound and must freeze on pause; null
+     * while the service isn't alive. Read on the main thread only.
+     */
+    @Volatile var playing: (() -> Boolean)? = null
+
+    private val _songPlaying = MutableStateFlow<Boolean?>(null)
+
+    /**
+     * Whether a loaded song is sounding, for pictures that follow
+     * the song: true while it plays, false while a loaded song
+     * stands paused, null while no song is loaded or the service
+     * isn't alive — no song holds no picture. The service
+     * publishes every change, so a picture page settles on pause
+     * and wakes on resume without polling for either.
+     */
+    val songPlaying: StateFlow<Boolean?> = _songPlaying.asStateFlow()
+
+    internal fun publishSongPlaying(playing: Boolean?) {
+        _songPlaying.value = playing
+    }
+
+    private val _pageCovered = MutableStateFlow(false)
+
+    /**
+     * Whether the full player stands over the page beneath it.
+     * Pictures under it freeze where they stand and resume
+     * from the same pose when it comes down, instead of
+     * animating unseen behind it.
+     */
+    val pageCovered: StateFlow<Boolean> = _pageCovered.asStateFlow()
+
+    fun publishPageCovered(covered: Boolean) {
+        _pageCovered.value = covered
+    }
+
     private val _upgrade = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     val upgrade: kotlinx.coroutines.flow.SharedFlow<Unit> = _upgrade
 
@@ -142,4 +191,33 @@ object PlaybackRequests {
     fun setVideoQuality(videoId: String) {
         _videoQuality.tryEmit(videoId)
     }
+}
+
+/** Within this of its end, a song that gives way to another came to its end; before it, it was skipped. */
+private const val SONG_END_SLACK_MS = 10_000L
+
+/**
+ * "End of song" on a speaker that keeps the queue itself, which can't be told to stop at a song's end:
+ * pauses it as the next song comes on. A song skipped by hand passes the timer on to the next one.
+ * True once the music has stopped; false if [here] says the speaker no longer has the queue.
+ */
+internal suspend fun pauseAfterSong(speaker: androidx.media3.common.Player, everyMs: Long = 300, here: () -> Boolean): Boolean {
+    var song = speaker.currentMediaItem?.mediaId
+    var last = 0L
+    var length = 0L
+    while (here()) {
+        if (!speaker.playWhenReady || speaker.playbackState == androidx.media3.common.Player.STATE_ENDED) return true
+        val now = speaker.currentMediaItem?.mediaId
+        val at = speaker.currentPosition
+        val nearEnd = length <= 0 || last > length - SONG_END_SLACK_MS
+        // The same song again, on repeat, starts over.
+        if (now != song || (length > 0 && nearEnd && at + SONG_END_SLACK_MS < last)) {
+            if (nearEnd) { speaker.pause(); return true }
+            song = now
+        }
+        last = at
+        length = speaker.duration
+        kotlinx.coroutines.delay(everyMs)
+    }
+    return false
 }

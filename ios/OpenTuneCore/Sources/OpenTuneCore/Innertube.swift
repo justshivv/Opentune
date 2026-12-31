@@ -92,6 +92,8 @@ public actor Innertube {
     private var visitorData: String?
     private var solver: WebClientSolver?
     private var solverRestsUntil = Date.distantPast
+    /** When the visitor id was last thrown away for being called a bot (see [stream]). */
+    private var visitorMintedAt = Date.distantPast
     public var language = "en"
     public var region = "US"
 
@@ -170,6 +172,35 @@ public actor Innertube {
      * they play past the first megabyte where the device clients' don't.
      */
     public func stream(_ videoId: String, skipping: Set<String> = [], filesOnly: Bool = false) async throws -> Stream {
+        do {
+            return try await walk(videoId, skipping: skipping, filesOnly: filesOnly)
+        } catch let error where Self.looksLikeBotCheck(error) && Date().timeIntervalSince(visitorMintedAt) > 60 {
+            // A visitor id can be burned while everything else is fine. From then on every
+            // client is called a bot, or its audio refused, until the app is restarted and
+            // asks for a new one. So: a fresh id, a fresh web player, and one more walk.
+            visitorMintedAt = Date()
+            visitorData = nil
+            if let solver { await solver.reset() }
+            solverRestsUntil = .distantPast
+            return try await walk(videoId, skipping: skipping, filesOnly: filesOnly)
+        }
+    }
+
+    /** Whether [error] is YouTube distrusting the request rather than the song being unplayable. */
+    static func looksLikeBotCheck(_ error: Error) -> Bool {
+        switch error {
+        case Failure.refused:
+            return true
+        case let Failure.unplayable(reason):
+            let r = reason.lowercased()
+            if r.contains("your age") || r.contains("inappropriate") { return false }
+            return r.contains("bot") || r.contains("unusual traffic") || r.contains("sign in") || r.contains("login_required")
+        default:
+            return false
+        }
+    }
+
+    private func walk(_ videoId: String, skipping: Set<String>, filesOnly: Bool) async throws -> Stream {
         // The reason shown if nothing plays: a refusal of the audio itself says most, then the first
         // client's own reason (later clients' "not a bot" checks say less), then "no stream".
         var lastError: Error = Failure.noStream
@@ -432,7 +463,14 @@ public enum MusicRepository {
     }
 
     public static func search(_ query: String) async throws -> [SearchResult] {
-        InnertubeParser.parseSearch(try await Innertube.shared.search(query))
+        // The mixed page alone often misses the song. The other two only add: one that fails loses nothing.
+        async let page = Innertube.shared.search(query)
+        async let songs = try? Innertube.shared.search(query, params: "EgWKAQIIAWoKEAkQChAFEAMQBA==")
+        async let suggested = try? Innertube.shared.searchSuggestions(query)
+        let mixed = try await page
+        let more = await songs.map { InnertubeParser.parseSearch($0).compactMap(InnertubeParser.songOf) } ?? []
+        let guesses = await suggested.map { InnertubeParser.parseSuggestedSongs($0) } ?? []
+        return InnertubeParser.mixedSearch(query, page: mixed, suggested: guesses, songs: more)
     }
 
     /**

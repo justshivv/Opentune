@@ -1,3 +1,5 @@
-# Built by build-android.sh, not checked in.
+# Built by build-android.sh and build-web.sh, not checked in.
 /out/
 /.work/
+/out-web/
+/.work-web/

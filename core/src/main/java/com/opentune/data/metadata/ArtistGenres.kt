@@ -31,6 +31,13 @@ object ArtistGenres {
     private val found = MutableStateFlow<Map<String, String>>(emptyMap())
     /** Every artist with a genre, by [key]. */
     val genres: StateFlow<Map<String, String>> = found.asStateFlow()
+    private val learnedVersion = MutableStateFlow(0)
+    /**
+     * How many learning rounds have landed. Home keys its derived rows on
+     * this, not on the map itself, so a round that learns nothing new (or a
+     * map rebuilt for any other reason) never recomputes them.
+     */
+    val version: StateFlow<Int> = learnedVersion.asStateFlow()
     private val learning = AtomicBoolean(false)
 
     fun init(context: Context) {
@@ -53,10 +60,13 @@ object ArtistGenres {
 
     /**
      * Looks up the genres not known yet for [artists], in that order, at most [max] of them
-     * this time. Stops at the first failed request, to carry on another time.
+     * this time. Stops at the first failed request, to carry on another time. What was
+     * learnt is published once, when the round ends however it ends: publishing per artist
+     * rebuilt every genre row on Home once per artist.
      */
     suspend fun learn(artists: List<String>, max: Int = 25) {
         if (!learning.compareAndSet(false, true)) return
+        val learnt = mutableMapOf<String, String>()
         try {
             var asked = 0
             for (artist in artists.distinctBy(::key)) {
@@ -72,9 +82,13 @@ object ArtistGenres {
                     pick(Json.parseToJsonElement(AppleSearchGate.paced { LosslessHttp.text(url.toString()) }).jsonObject, artist)
                 } catch (e: CancellationException) { throw e } catch (_: Exception) { return }
                 prefs?.edit()?.putString(k, "${System.currentTimeMillis()}|${genre.orEmpty()}")?.apply()
-                if (genre != null) found.value = found.value + (k to genre)
+                if (genre != null) learnt[k] = genre
             }
         } finally {
+            if (learnt.isNotEmpty()) {
+                found.value = found.value + learnt
+                learnedVersion.value++
+            }
             learning.set(false)
         }
     }
@@ -101,10 +115,14 @@ object ArtistGenres {
         else -> g
     }
 
+    // Compiled once: key() runs over the whole history for every genre row.
+    private val MARKS = Regex("\\p{M}+")
+    private val NOT_LETTER_OR_DIGIT = Regex("[^\\p{L}\\p{N}]")
+
     /** One spelling of a name: case, accents, spacing and punctuation don't make another artist. */
     fun key(artist: String): String =
         Normalizer.normalize(artist, Normalizer.Form.NFKD).lowercase(Locale.ROOT)
-            .replace(Regex("\\p{M}+"), "").replace(Regex("[^\\p{L}\\p{N}]"), "")
+            .replace(MARKS, "").replace(NOT_LETTER_OR_DIGIT, "")
 
     private fun parse(value: String): Pair<Long, String>? {
         val bar = value.indexOf('|')

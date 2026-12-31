@@ -39,4 +39,21 @@ class AppleMotionArtTest {
         assertNull(AppleMotionArt.motionOf(album("""{"motionDetailSquare":{"video":"https://apple.com.evil.example/s.m3u8"}}""")))
         assertNull(AppleMotionArt.motionOf(Json.parseToJsonElement("""{"errors":[]}""").jsonObject))
     }
+
+    private val song = com.opentune.data.model.Song("vid00000001", "Anti-Hero", "Taylor Swift", null)
+
+    @Test fun aSongWithNoAlbumGetsTheOneYouTubeMusicNames() = kotlinx.coroutines.runBlocking {
+        val radio = listOf(song.copy(videoId = "other000001", albumName = "Another"), song.copy(albumName = "Midnights"))
+        assertEquals("Midnights", AppleMotionArt.withAlbum(song) { radio }.albumName)
+        // Not in the answer, or no answer: as it was.
+        assertEquals(song, AppleMotionArt.withAlbum(song) { radio.take(1) })
+        assertEquals(song, AppleMotionArt.withAlbum(song) { throw java.io.IOException("offline") })
+    }
+
+    @Test fun nothingIsAskedForASongWithAnAlbumOrNotFromYouTube() = kotlinx.coroutines.runBlocking {
+        val named = song.copy(albumName = "Midnights")
+        assertEquals(named, AppleMotionArt.withAlbum(named) { error("asked") })
+        val station = song.copy(videoId = "radio:1")
+        assertEquals(station, AppleMotionArt.withAlbum(station) { error("asked") })
+    }
 }

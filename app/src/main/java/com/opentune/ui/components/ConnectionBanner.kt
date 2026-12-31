@@ -70,6 +70,7 @@ fun ConnectionBanner(modifier: Modifier = Modifier, reduceMotion: Boolean = fals
                     report()
                     awaitClose { if (cm != null) runCatching { cm.unregisterNetworkCallback(listener) } }
                 }.steadyConnectivity().collect { online ->
+                    com.opentune.ui.library.Offline.settled(online)
                     if (online) available()
                     notices.accept(online)?.let { state -> notice = state; generation++; visible = true }
                 }

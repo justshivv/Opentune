@@ -50,4 +50,26 @@ class ReleaseFocusTest {
         compose.onNodeWithTag("field").performClick()
         compose.onNodeWithTag("field").assertIsFocused()
     }
+
+    @Test fun coveringPagesReleasesFocusUntilUncovered() {
+        val field = FocusRequester()
+        var covered by mutableStateOf(false)
+        androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().setInTouchMode(true)
+        compose.setContent {
+            var text by remember { mutableStateOf("uranium fever") }
+            Box(rememberLeaveFocusGuard(covered = covered)) {
+                BasicTextField(text, { text = it }, Modifier.testTag("field").focusRequester(field))
+            }
+        }
+        compose.runOnIdle { field.requestFocus() }
+        compose.onNodeWithTag("field").assertIsFocused()
+
+        covered = true
+        compose.onNodeWithTag("field").assertIsNotFocused()
+
+        covered = false
+        compose.onNodeWithTag("field").assertIsNotFocused()
+        compose.onNodeWithTag("field").performClick()
+        compose.onNodeWithTag("field").assertIsFocused()
+    }
 }

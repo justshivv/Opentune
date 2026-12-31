@@ -18,13 +18,15 @@ data class Track(
     val album: String? = null,
     /** For a radio station, the station itself, since its stream isn't looked up by id. */
     val station: Radio.Station? = null,
+    /** True when it's marked explicit, for a host that hides those. */
+    val explicit: Boolean? = null,
 ) {
-    fun toSong() = Song(videoId = id, title = title, artist = artist, thumbnailUrl = thumb, durationText = length, albumName = album)
+    fun toSong() = Song(videoId = id, title = title, artist = artist, thumbnailUrl = thumb, durationText = length, albumName = album, isExplicit = explicit)
 
     companion object {
         /** The track for [song], or null for one only this phone can play (its own files, a private server). */
         fun of(song: Song): Track? = when {
-            isYouTubeId(song.videoId) -> Track(song.videoId, song.title, song.artist, song.thumbnailUrl, song.durationText, song.albumName)
+            isYouTubeId(song.videoId) -> Track(song.videoId, song.title, song.artist, song.thumbnailUrl, song.durationText, song.albumName, explicit = song.isExplicit?.takeIf { it })
             Radio.isRadio(song.videoId) -> Radio.station(song.videoId)?.let { Track(song.videoId, song.title, song.artist, song.thumbnailUrl, station = it) }
             else -> null
         }
@@ -38,7 +40,8 @@ data class Member(val id: String, val name: String, val host: Boolean = false)
 @Serializable
 sealed interface Msg {
     /** A guest arriving, and asking for the room's state. */
-    @Serializable @SerialName("hello") data class Hello(val name: String) : Msg
+    /** A guest arriving, and asking for the room's state. [kem]: its ML-KEM key, base64 (see [AdmitKem]). */
+    @Serializable @SerialName("hello") data class Hello(val name: String, val kem: String? = null) : Msg
 
     /** A guest still here. */
     @Serializable @SerialName("here") data class Here(val name: String) : Msg
@@ -83,7 +86,7 @@ sealed interface Msg {
     @Serializable @SerialName("pending") data class Pending(val to: String, val host: String) : Msg
 
     /** The host letting [to] in: the room key, sealed for [to] alone (see [RoomKey.wrapFor]). */
-    @Serializable @SerialName("admit") data class Admit(val to: String, val key: String, val epoch: Int, val host: String) : Msg
+    @Serializable @SerialName("admit") data class Admit(val to: String, val key: String, val epoch: Int, val host: String, val ct: String? = null) : Msg
 
     /** The host turning [to] away, or, with [removed], putting them out of the room. */
     @Serializable @SerialName("deny") data class Deny(val to: String, val removed: Boolean = false, val host: String = "") : Msg

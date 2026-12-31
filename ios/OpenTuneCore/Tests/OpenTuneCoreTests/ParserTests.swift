@@ -63,6 +63,21 @@ final class ParserTests: XCTestCase {
         XCTAssertFalse(song.isVideo)
     }
 
+    func testSongsTheMixedPageMissesAreAdded() throws {
+        func song(_ id: String, _ title: String) -> Song { Song(videoId: id, title: title, artist: "Lata Mangeshkar") }
+        let page = try fixture("search-blinding")
+        let songs = (0..<12).map { song("s\($0)", "Rahe \($0)") }
+        let rows = InnertubeParser.mixedSearch("rahe na rahe", page: page, suggested: [song("x", "Raah E Najaf"), song("lata", "Rahen Na Rahen")], songs: songs)
+        let ids = rows.compactMap(InnertubeParser.songOf).map(\.videoId)
+        XCTAssertEqual(ids.first, "lata")
+        XCTAssertFalse(ids.contains("x"))
+        XCTAssertEqual(ids.count, 8)
+        XCTAssertFalse(rows.compactMap(InnertubeParser.songOf).contains { $0.isVideo }, "a song was found")
+        // Nothing found: the page's videos are better than nothing.
+        XCTAssertTrue(InnertubeParser.mixedSearch("blinding", page: page, suggested: [], songs: []).compactMap(InnertubeParser.songOf).contains { $0.isVideo })
+        XCTAssertEqual(Set(rows.map(\.id)).count, rows.count, "no duplicates")
+    }
+
     func testAlbumRowsBorrowTheArtistFromTheHeader() throws {
         let album = InnertubeParser.parseCollection(try fixture("album-olak"))
         XCTAssertFalse(album.title.isEmpty)
@@ -232,6 +247,25 @@ final class LibraryTests: XCTestCase {
         XCTAssertEqual(third.playlists.map(\.id), [road])
         XCTAssertTrue(third.saved.isEmpty)
         XCTAssertTrue(third.searches.isEmpty)
+    }
+
+    func testALibraryThatCannotBeReadIsKeptAside() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        LibraryStore(directory: folder).toggleLike(Song(videoId: "a", title: "A", artist: "X"))
+        let file = folder.appendingPathComponent("library.json")
+        // One entry that can't be read is enough to fail the whole file.
+        let broken = try String(contentsOf: file, encoding: .utf8).replacingOccurrences(of: "\"videoId\"", with: "\"id\"")
+        try broken.write(to: file, atomically: true, encoding: .utf8)
+
+        let store = LibraryStore(directory: folder)
+        XCTAssertTrue(store.liked.isEmpty)
+        store.recordSearch("something")
+
+        let aside = try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { $0.hasPrefix("library-unreadable") }
+        XCTAssertEqual(aside.count, 1)
+        XCTAssertEqual(try String(contentsOf: folder.appendingPathComponent(try XCTUnwrap(aside.first)), encoding: .utf8), broken)
+        XCTAssertEqual(LibraryStore(directory: folder).searches, ["something"])
     }
 
     func testALibraryFromBeforePlaylistsStillOpens() throws {

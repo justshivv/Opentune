@@ -20,6 +20,14 @@ class QueueEngineTest {
 
     private fun noAdjacentArtists(list: List<Song>) = list.zipWithNext().none { (a, b) -> a.artist == b.artist }
 
+    @Test fun aShuffleUsesTheProfileKeptReadyWhileItIsFresh() {
+        val hour = 60 * 60_000L
+        val now = 500_000 * hour
+        val kept = ListenerProfile.current(listOf(PlayRecord("a", "a", "A", durationText = "3:00", playedAt = now - hour, listenedMs = 180_000)), now = now)
+        assertTrue(kept === ListenerProfile.gathered(now + hour))
+        assertNull(ListenerProfile.gathered(now + 3 * hour))
+    }
+
     @Test fun theLikeliestComeFirstButArtistsAreSpread() {
         val scored = listOf(
             song("a1", "A") to 0.9, song("a2", "A") to 0.85, song("a3", "A") to 0.8,
@@ -134,6 +142,49 @@ class QueueEngineTest {
         assertTrue(skipPlace / 40.0 > 10)
     }
 
+    /** A long playlist, twenty of its songs played to the end on each of ten days, none of them today. */
+    private val longList = (0 until 1_400).map { song("s$it", "A$it") }
+    private fun favourites(size: Int): ListenerProfile {
+        val now = 100 * 24 * 60 * 60_000L
+        val records = List(size * 10) {
+            PlayRecord("s${it % size}", "t", "A${it % size}", durationText = "3:00", playedAt = now - (2 + it / size) * 86_400_000L, listenedMs = 178_000)
+        }
+        return ListenerProfile(records, now, ZoneOffset.UTC)
+    }
+
+    /** #213, #264: the songs played most kept opening every shuffle, so they were played more still. */
+    @Test fun plainShuffleGivesAFavouriteNoBetterPlaceAndSmartShuffleDoes() {
+        val list = longList.take(200)
+        val profile = favourites(20)
+        assertTrue(profile.songAffinity("s0") > 0)
+        fun early(smart: Boolean) = (0 until 400).sumOf { seed ->
+            QueueEngine.shuffle(list, Random(seed), profile, smart) { it }.take(20).count { it.videoId.drop(1).toInt() < 20 }
+        } / 400.0
+        // Two of the first twenty by chance alone.
+        val plain = early(smart = false)
+        assertTrue("$plain", plain in 1.7..2.3)
+        val smart = early(smart = true)
+        assertTrue("$smart", smart > 2.6)
+    }
+
+    @Test fun plainShuffleDoesntPairSongsByHowTheySound() {
+        val calm = SongTraits(bpm = 80f, energy = 0.2f)
+        val loud = SongTraits(bpm = 140f, energy = 0.95f)
+        val profile = ListenerProfile(emptyList(), 0L, ZoneOffset.UTC) { if (it.drop(1).toInt() % 2 == 0) calm else loud }
+        val list = longList.take(60)
+        val unknown = QueueEngine.shuffle(list, Random(7), null) { it }
+        assertEquals(unknown, QueueEngine.shuffle(list, Random(7), profile) { it })
+        assertTrue(unknown != QueueEngine.shuffle(list, Random(7), profile, smart = true) { it })
+    }
+
+    @Test fun aLongPlaylistIsShuffledWholeAndOpensDifferently() {
+        val a = QueueEngine.shuffle(longList, Random(1), favourites(20)) { it }
+        val b = QueueEngine.shuffle(longList, Random(2), favourites(20)) { it }
+        assertEquals(longList.toSet(), a.toSet())
+        assertEquals(longList.size, a.size)
+        assertTrue(a.take(20).intersect(b.take(20).toSet()).size <= 3)
+    }
+
     @Test fun aJarringStepIsEasedBySwappingNeighbours() {
         val calm = SongTraits(bpm = 80f, energy = 0.2f)
         val loud = SongTraits(bpm = 140f, energy = 0.95f)
@@ -157,5 +208,14 @@ class QueueEngineTest {
         assertTrue(out.filter { it.smartShuffle }.map { it.videoId }.toSet() == setOf("p1", "p2"))
         val gaps = out.indices.filter { out[it].smartShuffle }.zipWithNext { a, b -> b - a - 1 }
         assertTrue(gaps.all { it >= SmartShuffle.MIN_BETWEEN })
+    }
+
+    @Test fun aSongInAnotherLanguageOrStyleScoresLower() {
+        val target = com.opentune.data.reco.SongStyle.target(listOf(Song("h1", "तुम ही हो", "", null), Song("h2", "केसरिया", "", null)))
+        val hindi = Song("h3", "चन्ना मेरेया", "", null)
+        val english = Song("e1", "Perfect", "", null)
+        assertEquals(0.5, QueueEngine.styled(english, 0.5, null), 1e-9)
+        assertEquals(0.5, QueueEngine.styled(hindi, 0.5, target), 1e-9)
+        assertTrue(QueueEngine.styled(english, 0.5, target) < 0.4)
     }
 }

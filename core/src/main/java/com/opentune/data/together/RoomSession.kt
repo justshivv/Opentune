@@ -52,16 +52,58 @@ internal interface RoomPlayer {
 }
 
 
+/** A relay's answer to one event, distinct from accepting a frame into the socket queue. */
+data class RelayReceipt(val url: String, val id: String, val refusal: Refusal? = null)
+
+/** What one relay does on its connection, in the order it does it. */
+sealed interface RelayLink {
+    val url: String
+    data class Opened(override val url: String) : RelayLink
+    /** An event it keeps (NIP-01's addressable kinds), also when another relay sent the same one before. */
+    data class Stored(override val url: String, val event: NostrEvent) : RelayLink
+    /** It has sent everything it kept (its EOSE). */
+    data class CaughtUp(override val url: String) : RelayLink
+    data class Closed(override val url: String) : RelayLink
+}
+
 /** Where a room's events go and come from; the relays in the app. */
 internal interface RoomTransport {
     val events: SharedFlow<NostrEvent>
     val connected: StateFlow<Int>
+    /** How many relays are open and how many of them have sent everything they keep (their EOSE) since. */
+    val catchUp: StateFlow<CatchUp> get() = NO_CATCH_UP
     fun start()
     fun publish(event: NostrEvent): Boolean
+    /**
+     * Sends [event] only to those of [relays] it may go to now; to every relay ([publish]) when
+     * none of them is open. False if none took it.
+     */
+    fun publish(event: NostrEvent, relays: Collection<String>): Boolean = publish(event)
+    /** Targeted replication must never fall back to broadcasting after a disconnect. */
+    fun publishOnly(event: NostrEvent, relays: Collection<String>): Boolean =
+        relays.isNotEmpty() && publish(event, relays)
+    /** Local transports can report delivery synchronously without a separate reply. */
+    val receipts: kotlinx.coroutines.flow.Flow<RelayReceipt>? get() = null
+
+    /** Each relay's connection and what it holds, which [events] (each event once, from any relay) can't tell; null where unknown. */
+    val links: SharedFlow<RelayLink>? get() = null
+    /** The relays this device hears on now (open, subscribed), in the pool's order; empty where it can't tell. */
+    fun hearing(): List<String> = emptyList()
+    /** The relays an event may go to now (open, not refusing), the most dependable first; empty where it can't tell. */
+    fun reachable(): List<String> = emptyList()
     fun close()
     /** Reconnects now to the relays it's waiting to try again. */
     fun wake() {}
+    /** Drops and reconnects the relays that have sent nothing for [quietMs]. */
+    fun refresh(quietMs: Long) {}
 }
+
+/** [open] relays connected, [done] of them through what they keep for the subscription. */
+data class CatchUp(val open: Int = 0, val done: Int = 0) {
+    val all: Boolean get() = open > 0 && done >= open
+}
+
+private val NO_CATCH_UP: StateFlow<CatchUp> = kotlinx.coroutines.flow.MutableStateFlow(CatchUp())
 
 /** Where a room's voice clips go to be heard as they arrive. */
 internal fun interface TalkSink {
@@ -70,6 +112,11 @@ internal fun interface TalkSink {
 }
 
 private const val HEARTBEAT_MS = 2_000L
+/**
+ * The same with nobody else in the room. Whoever comes in is sent the state at once. Well under the
+ * time a guest gives the host (25 s in the web player), for one that was dropped but still listens.
+ */
+private const val EMPTY_HEARTBEAT_MS = 10_000L
 /** A knock not repeated for this long is someone who gave up waiting. */
 private const val REQUEST_TIMEOUT_MS = 30_000L
 /** Talk with no new piece for this long has stopped. */
@@ -78,7 +125,16 @@ private const val TALK_QUIET_MS = 3_000L
 private const val HERE_MS = 10_000L
 /** A guest not heard from for this long has gone: several check-ins, all lost. */
 private const val MEMBER_TIMEOUT_MS = 45_000L
-private const val HOST_TIMEOUT_MS = 25_000L
+/**
+ * A host not heard from for this long has gone. Long enough to ride out a
+ * phone moving between cell towers or from Wi-Fi to mobile data, which can
+ * take the relays 20 s or more to get over.
+ */
+private const val HOST_TIMEOUT_MS = 45_000L
+/** A host quiet this long (several missed heartbeats) gets the guest's relays reconnected. */
+private const val HOST_QUIET_MS = 7_000L
+/** Songs picked while the room is out of reach, kept to send when it's back. */
+private const val MAX_HELD = 20
 private const val MAX_CHAT = 100
 private const val TAG = "Together"
 /**
@@ -118,6 +174,8 @@ internal class RoomSession(
     private val talkSink: TalkSink = TalkSink { _, _, _, _, _ -> },
     private val hereMs: Long = HERE_MS,
     private val memberTimeoutMs: Long = MEMBER_TIMEOUT_MS,
+    private val hostTimeoutMs: Long = HOST_TIMEOUT_MS,
+    private val hostQuietMs: Long = HOST_QUIET_MS,
 ) {
     private val key = Schnorr.newPrivateKey()
     private val me = Schnorr.publicKey(key).toHex()
@@ -134,6 +192,11 @@ internal class RoomSession(
     private val outbox = Channel<Msg>(Channel.BUFFERED)
     private val jobs = mutableListOf<Job>()
     private val members = linkedMapOf<String, Member0>()
+    /** The ML-KEM key each guest knocked with, to let it in under (see [RoomKey.wrapFor]). */
+    private val kems = mutableMapOf<String, ByteArray>()
+    /** This device's, sent with its knock; made off the main thread on first use. */
+    private val kem by lazy { AdmitKem.generate() }
+    private val kemText by lazy { java.util.Base64.getEncoder().encodeToString(kem.public) }
     /**
      * For the host: guests dropped for not being heard from, by name. They
      * still hold the room key, so when they turn up again they're simply
@@ -156,6 +219,10 @@ internal class RoomSession(
     private var settleUntil = 0L
     private var holding = false
     private var rate = 1f
+    /** When the relays were last reconnected over a quiet host, so it's done once per silence. */
+    private var refreshedAt = 0L
+    /** Songs picked while out of touch with the room, sent once it's back. */
+    private val held = mutableListOf<Track>()
     // How far ahead of the target to seek, to cover the time the seek itself
     // takes; learned from how far off each seek lands.
     private var seekLead = 150L
@@ -190,6 +257,7 @@ internal class RoomSession(
             // The signing table and the room key, ready before the first message.
             Schnorr.warmUp()
             code.seal("")
+            if (!hosting) kemText
             for (m in outbox) {
                 val text = Msg.encode(m)
                 // A guest not yet let in has no room key, and nothing to say in the room.
@@ -258,7 +326,7 @@ internal class RoomSession(
                 // A seek shows up as the position jumping from where it should be.
                 val jumped = sent != null && sent.track != null &&
                     kotlin.math.abs(pos - targetPosition(sent, now, 0)) > 2_000
-                if (jumped || now - lastSentLocal > HEARTBEAT_MS) sendState()
+                if (jumped || now - lastSentLocal > (if (members.isEmpty()) EMPTY_HEARTBEAT_MS else HEARTBEAT_MS)) sendState()
                 if (requests.values.removeAll { now - it.lastSeen > REQUEST_TIMEOUT_MS }) update { it.copy(requests = requestList()) }
                 val gone = members.filterValues { now - it.lastSeen > memberTimeoutMs }
                 if (gone.isNotEmpty()) {
@@ -276,8 +344,8 @@ internal class RoomSession(
 
     /** Hands [id] the room key, sealed so only their phone can open it. */
     private fun admit(id: String) {
-        val wrapped = runCatching { roomKey?.wrapFor(key, id.hexToBytes()) }.getOrNull() ?: return
-        send(Msg.Admit(id, wrapped, epoch, myName))
+        val wrapped = runCatching { roomKey?.wrapFor(key, id.hexToBytes(), kems[id]) }.getOrNull() ?: return
+        send(Msg.Admit(id, wrapped.key, epoch, myName, wrapped.ciphertext))
     }
 
     private fun letIn(id: String, name: String, now: Long) {
@@ -374,6 +442,8 @@ internal class RoomSession(
         when (msg) {
             is Msg.Hello -> {
                 val name = msg.name.take(30)
+                msg.kem?.let { k -> runCatching { java.util.Base64.getDecoder().decode(k) }.getOrNull() }
+                    ?.takeIf { it.size == AdmitKem.PUBLIC_SIZE }?.let { kems[from] = it }
                 val member = members[from]
                 when {
                     // In already, and knocking again: it missed the key or the state.
@@ -455,7 +525,7 @@ internal class RoomSession(
                 val listed = roomKey != null && last?.members?.any { it.id == me } == true
                 val lost = state.value?.phase == Phase.LostHost
                 if (pool.connected.value > 0) {
-                    if (!listed || lost) send(Msg.Hello(myName))
+                    if (!listed || lost) send(Msg.Hello(myName, kemText))
                     else if (now - lastHere >= hereMs) { send(Msg.Here(myName)); lastHere = now }
                 }
                 delay(minOf(2_000L, hereMs))
@@ -478,7 +548,16 @@ internal class RoomSession(
             while (isActive) {
                 delay(SYNC_TICK_MS)
                 val r = state.value ?: continue
-                if (r.phase == Phase.Live && System.currentTimeMillis() - lastAt > HOST_TIMEOUT_MS) {
+                val now = System.currentTimeMillis()
+                val quiet = now - lastAt
+                // The host sends every 2 s. Missing several in a row usually
+                // means this phone's connections died in a network change, so
+                // reconnect them now rather than wait for the pings to notice.
+                if ((r.phase == Phase.Live || r.phase == Phase.LostHost) && lastAt > 0 && quiet > hostQuietMs && now - refreshedAt > hostQuietMs) {
+                    refreshedAt = now
+                    pool.refresh(hostQuietMs)
+                }
+                if (r.phase == Phase.Live && quiet > hostTimeoutMs) {
                     update { it.copy(phase = Phase.LostHost) }
                     notice("Lost touch with the host")
                     setRate(1f)
@@ -496,7 +575,7 @@ internal class RoomSession(
                 update { it.copy(phase = Phase.Waiting, hostName = msg.host) }
             }
             is Msg.Admit -> if (msg.to == me && (hostKey == null || from == hostKey) && msg.epoch >= epoch) {
-                val k = runCatching { RoomKey.unwrap(msg.key, key, from.hexToBytes(), code.tag) }.getOrNull() ?: return
+                val k = runCatching { RoomKey.unwrap(msg.key, key, from.hexToBytes(), code.tag, msg.ct, kem) }.getOrNull() ?: return
                 hostKey = from
                 roomKey = k
                 epoch = msg.epoch
@@ -515,6 +594,7 @@ internal class RoomSession(
                 val before = last?.members?.map { it.id }?.toSet()
                 last = msg
                 lastAt = now
+                val back = state.value?.phase == Phase.LostHost
                 update {
                     it.copy(
                         phase = Phase.Live, hostName = msg.host, members = withMe(msg.members), open = msg.open,
@@ -529,6 +609,8 @@ internal class RoomSession(
                     state.value?.members?.filter { it.id in before && it.id !in now2 && it.id != me }?.forEach { addChat(ChatLine("", com.opentune.i18n.Tr.f("{0} left", it.name), system = true)) }
                 }
                 follow(msg, fresh = true)
+                if (back) notice("Back in the room")
+                sendHeld()
             }
             Msg.End -> if (from == hostKey) {
                 update { it.copy(phase = Phase.Ended, endedReason = com.opentune.i18n.Tr.f("{0} ended the room", it.hostName ?: com.opentune.i18n.Tr.t("The host"))) }
@@ -629,9 +711,25 @@ internal class RoomSession(
             kotlin.math.abs(targetPosition(s, now, offset) - p.currentPositionMs()) < 1_500
     }
 
+    /** Sends the songs picked while out of touch, now the room is back. */
+    private fun sendHeld() {
+        if (held.isEmpty()) return
+        val songs = held.toList()
+        held.clear()
+        songs.forEach { send(Msg.Ask("add", track = it)) }
+        notice(if (songs.size == 1) com.opentune.i18n.Tr.f("Sent \"{0}\" to the room", songs[0].title) else com.opentune.i18n.Tr.f("Sent {0} songs to the room", songs.size))
+    }
+
     fun intercept(control: Control): Boolean {
         if (hosting) return false
         val r = state.value ?: return false
+        if (r.phase == Phase.LostHost) {
+            // Out of touch, so a skip or seek here would only take this phone
+            // off on its own. Pausing for yourself is still fine.
+            if (control == Control.PlayPause) return false
+            notice("Reconnecting to the room. Try again in a moment")
+            return true
+        }
         if (r.phase != Phase.Live) return false
         if (r.open) {
             // Done here at once, so the button answers like it does alone,
@@ -682,7 +780,21 @@ internal class RoomSession(
             return true
         }
         val r = state.value ?: return false
-        if (r.phase != Phase.Live) return false
+        when (r.phase) {
+            Phase.Live -> Unit
+            Phase.Ended -> return false
+            else -> {
+                // Still in the room, just out of touch or not in yet: keep the
+                // pick for the room instead of starting it here, which would
+                // quietly leave the room behind.
+                if (held.size < MAX_HELD && held.none { it.id == t.id }) held += t
+                notice(
+                    if (r.phase == Phase.LostHost) com.opentune.i18n.Tr.f("Reconnecting to the room. \"{0}\" will be sent when it's back. Leave the room to play it on your own", song.title)
+                    else com.opentune.i18n.Tr.f("Still joining the room. \"{0}\" will be sent once you're in", song.title),
+                )
+                return true
+            }
+        }
         when {
             now && r.open -> {
                 send(Msg.Ask("now", track = t))

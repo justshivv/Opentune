@@ -39,7 +39,9 @@ GPLv3 license. The InnerTubeX glue and the PoToken WebView
 (`data/innertube/InnerTubeXResolver.kt`, `data/innertube/potoken/`,
 `assets/po_token.html`) also come from BitChord; the PoToken code follows
 NewPipe's design. [InnerTubeX](https://github.com/MetrolistGroup/innertubex)
-by MetrolistGroup and [NewPipeExtractor](https://github.com/TeamNewPipe/NewPipeExtractor)
+by MetrolistGroup, its JavaScript interpreter
+[quackjs](https://github.com/MetrolistGroup/quackjs) and
+[NewPipeExtractor](https://github.com/TeamNewPipe/NewPipeExtractor)
 are used as libraries under GPLv3. Liquid Glass uses Kyant's
 [backdrop](https://github.com/Kyant0/AndroidLiquidGlass) library, and
 frosted glass uses [Haze](https://github.com/chrisbanes/haze). The
@@ -195,6 +197,16 @@ The music service marks in the song sheet's "Also available on" (`ic_apple_music
 `ic_tidal`, `ic_amazon_music`, `ic_soundcloud`, `ic_youtube_music`) are paths from
 [Simple Icons](https://simpleicons.org), released under CC0 1.0. The marks
 themselves are their owners' trademarks and are used only to link to the song there.
+
+## Post-quantum key exchange
+
+Connect's invites and Listen Together's admission add ML-KEM-768 (FIPS 203) to their
+P-256 or secp256k1 ECDH:
+
+| Library | Where | Licence |
+|---|---|---|
+| [Bouncy Castle](https://www.bouncycastle.org/) `bcprov-jdk18on` 1.87 | the Android, TV, watch and desktop apps (`shared`); its checksum is verified in `gradle/verification-metadata.xml` | MIT (Bouncy Castle Licence) |
+| [@noble/post-quantum](https://github.com/paulmillr/noble-post-quantum) 0.7.1, with @noble/hashes, @noble/curves and @noble/ciphers | the web player | MIT |
 
 ## Desktop app libraries
 

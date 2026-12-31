@@ -10,30 +10,41 @@
   var dot = document.getElementById('cDot'), ringEl = document.getElementById('cRing');
   if (dot && ringEl && !reduce && window.matchMedia('(hover: hover) and (pointer: fine)').matches) {
     document.documentElement.classList.add('fx-cursor');
-    var mx = -100, my = -100, rx = -100, ry = -100, scale = 1, tScale = 1, shown = false;
+    var mx = -100, my = -100, rx = -100, ry = -100, scale = 1, tScale = 1, shown = false, last = 0, ringActive = false;
     document.addEventListener('pointermove', function (e) {
       mx = e.clientX; my = e.clientY;
-      if (!shown) { shown = true; rx = mx; ry = my; dot.style.opacity = '1'; ringEl.style.opacity = '1'; }
+      if (!shown) {
+        shown = true; rx = mx; ry = my;
+        dot.style.opacity = '1'; ringEl.style.opacity = '1';
+      }
       dot.style.transform = 'translate3d(' + mx + 'px,' + my + 'px,0)';
-    });
+    }, { passive: true });
     var hovering = false, pressed = false;
     document.addEventListener('pointerover', function (e) {
       hovering = !!e.target.closest('a, button, summary');
       if (!pressed) tScale = hovering ? 1.7 : 1;
-    });
-    document.addEventListener('pointerdown', function () { pressed = true; tScale = 0.8; });
-    document.addEventListener('pointerup', function () { pressed = false; tScale = hovering ? 1.7 : 1; });
+    }, { passive: true });
+    document.addEventListener('pointerdown', function () { pressed = true; tScale = 0.8; }, { passive: true });
+    document.addEventListener('pointerup', function () { pressed = false; tScale = hovering ? 1.7 : 1; }, { passive: true });
     document.documentElement.addEventListener('pointerleave', function () {
       shown = false; dot.style.opacity = '0'; ringEl.style.opacity = '0';
-    });
-    (function cursorLoop() {
-      if (!document.hidden) {
-        rx += (mx - rx) * 0.16; ry += (my - ry) * 0.16;
-        scale += (tScale - scale) * 0.22;
-        ringEl.style.transform = 'translate3d(' + rx + 'px,' + ry + 'px,0) scale(' + scale.toFixed(3) + ')';
-        ringEl.style.background = scale > 1.3 ? 'rgba(255,107,87,.10)' : 'transparent';
+    }, { passive: true });
+    (function cursorLoop(now) {
+      var dt = last ? Math.min((now - last) / 1000, 0.05) : 1 / 60;
+      last = now;
+      if (!document.hidden && shown) {
+        var ringEase = 1 - Math.exp(-12 * dt);
+        var scaleEase = 1 - Math.exp(-16 * dt);
+        rx += (mx - rx) * ringEase; ry += (my - ry) * ringEase;
+        scale += (tScale - scale) * scaleEase;
+        ringEl.style.transform = 'translate3d(' + rx.toFixed(2) + 'px,' + ry.toFixed(2) + 'px,0) scale(' + scale.toFixed(3) + ')';
+        var nextActive = scale > 1.3;
+        if (nextActive !== ringActive) {
+          ringActive = nextActive;
+          ringEl.style.backgroundColor = ringActive ? 'rgba(255,107,87,.10)' : 'transparent';
+        }
       }
       requestAnimationFrame(cursorLoop);
-    })();
+    })(performance.now());
   }
 })();

@@ -666,15 +666,14 @@ private fun CommentsPanel(song: Song, onClose: () -> Unit, modifier: Modifier = 
 @Composable
 private fun AmbientGlow(artworkUrl: String?, moving: Boolean, modifier: Modifier = Modifier) {
     // The glow breathes and drifts, slowly, the way the big player's blurred
-    // cover does: every frame where the phone keeps up, stepped where it
+    // cover does: as often as it shows where the phone keeps up, stepped where it
     // doesn't, and still while the song is paused.
     val smooth = smoothBackdrop()
     val t by produceState(0f, moving, smooth) {
         if (!moving) return@produceState
         val start = withFrameNanos { it } - (value * 1e9f).toLong()
         while (true) {
-            if (!smooth) delay(80L)
-            value = (withFrameNanos { it } - start) / 1e9f
+            value = (com.opentune.ui.components.driftFrame(backdropStepMs(smooth)) - start) / 1e9f
         }
     }
     Box(modifier.clipToBounds()) {

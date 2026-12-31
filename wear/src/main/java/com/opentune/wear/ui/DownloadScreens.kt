@@ -6,12 +6,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Delete
-import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.DownloadDone
-import androidx.compose.material.icons.rounded.Downloading
-import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -26,7 +20,6 @@ import androidx.wear.compose.foundation.lazy.ScalingLazyColumn
 import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
 import androidx.wear.compose.material3.Button
 import androidx.wear.compose.material3.ButtonDefaults
-import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.ListHeader
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.ScreenScaffold
@@ -36,6 +29,8 @@ import com.opentune.data.download.DownloadEntry
 import com.opentune.data.download.DownloadState
 import com.opentune.data.download.Downloads
 import com.opentune.data.model.Song
+import com.opentune.ui.theme.AppIcons
+import com.opentune.wear.AppIcon
 import com.opentune.wear.Message
 import com.opentune.wear.Place
 import com.opentune.wear.WatchDownloads
@@ -55,22 +50,21 @@ object DownloadText {
 /** "Download" for [song], or what its download is doing; tapping again stops or removes it. */
 @Composable
 fun DownloadPlace(song: Song) {
-    val entries by Downloads.entries.collectAsState()
+    val entry by remember(song) { Downloads.entry(song) }.collectAsState(Downloads.copyOf(song))
     val wifi by WatchWifi.network.collectAsState()
-    val entry = entries[song.videoId]
     val label = when (entry?.state) {
         DownloadState.DONE -> "Remove from watch"
         DownloadState.QUEUED, DownloadState.DOWNLOADING -> "Stop download"
         else -> "Download"
     }
     val icon = when (entry?.state) {
-        DownloadState.DONE -> Icons.Rounded.Delete
-        DownloadState.QUEUED, DownloadState.DOWNLOADING -> Icons.Rounded.Downloading
-        else -> Icons.Rounded.Download
+        DownloadState.DONE -> AppIcons.Delete
+        DownloadState.QUEUED, DownloadState.DOWNLOADING -> AppIcons.Downloading
+        else -> AppIcons.Download
     }
     Place(label, icon, secondary = DownloadText.of(entry, wifi != null)) {
         when (entry?.state) {
-            DownloadState.DONE, DownloadState.QUEUED, DownloadState.DOWNLOADING -> WatchDownloads.remove(song.videoId)
+            DownloadState.DONE, DownloadState.QUEUED, DownloadState.DOWNLOADING -> WatchDownloads.remove(entry?.song?.videoId ?: song.videoId)
             else -> WatchDownloads.download(song)
         }
     }
@@ -82,7 +76,9 @@ fun Downloaded(onPlay: (List<Song>, Int) -> Unit) {
     val entries by Downloads.entries.collectAsState()
     val wifi by WatchWifi.network.collectAsState()
     val summary = remember(entries) { WatchDownloads.summary(entries) }
-    val songs = remember(summary) { summary.done.map { it.song.toSong() } }
+    val hideExplicit = com.opentune.data.settings.AppSettings.library.collectAsState().value.hideExplicit
+    val done = remember(summary, hideExplicit) { summary.done.filterNot { hideExplicit && it.song.explicit == true } }
+    val songs = remember(done) { done.map { it.song.toSong() } }
     val list = rememberScalingLazyListState()
     ScreenScaffold(scrollState = list) { padding ->
         ScalingLazyColumn(state = list, contentPadding = padding, modifier = Modifier.fillMaxSize()) {
@@ -99,11 +95,11 @@ fun Downloaded(onPlay: (List<Song>, Int) -> Unit) {
             }
             summary.failed.forEach { e -> item { EntryRow(e, wifi != null) { WatchDownloads.download(e.song.toSong()) } } }
             songs.forEachIndexed { i, s ->
-                item { EntryRow(summary.done[i], wifi != null, onLongClick = { WatchDownloads.remove(s.videoId) }) { onPlay(songs, i) } }
+                item { EntryRow(done[i], wifi != null, onLongClick = { WatchDownloads.remove(s.videoId) }) { onPlay(songs, i) } }
             }
             if (songs.isNotEmpty()) {
                 item { Message("Hold a song to remove it.") }
-                item { Place("Remove all", Icons.Rounded.Delete) { WatchDownloads.removeAll() } }
+                item { Place("Remove all", AppIcons.Delete) { WatchDownloads.removeAll() } }
             }
         }
     }
@@ -134,22 +130,22 @@ private fun EntryRow(entry: DownloadEntry, wifi: Boolean, onLongClick: (() -> Un
 
 /** A small mark by a song that's on the watch, or on its way. */
 @Composable
-fun DownloadMark(videoId: String) {
-    val entries by Downloads.entries.collectAsState()
-    val icon = when (entries[videoId]?.state) {
-        DownloadState.DONE -> Icons.Rounded.DownloadDone
-        DownloadState.QUEUED, DownloadState.DOWNLOADING -> Icons.Rounded.Downloading
-        DownloadState.FAILED -> Icons.Rounded.ErrorOutline
+fun DownloadMark(song: Song) {
+    val entry by remember(song) { Downloads.entry(song) }.collectAsState(Downloads.copyOf(song))
+    val icon = when (entry?.state) {
+        DownloadState.DONE -> AppIcons.DownloadDone
+        DownloadState.QUEUED, DownloadState.DOWNLOADING -> AppIcons.Downloading
+        DownloadState.FAILED -> AppIcons.ErrorOutline
         null -> return
     }
-    Icon(icon, contentDescription = null, modifier = Modifier.size(12.dp).padding(end = 2.dp), tint = MaterialTheme.colorScheme.primary)
+    AppIcon(icon, contentDescription = null, modifier = Modifier.size(12.dp).padding(end = 2.dp), tint = MaterialTheme.colorScheme.primary)
 }
 
 /** A song's artist with its download mark in front. */
 @Composable
 fun ArtistWithMark(song: Song) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        DownloadMark(song.videoId)
+        DownloadMark(song)
         Text(song.artist, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }

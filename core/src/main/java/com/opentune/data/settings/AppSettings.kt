@@ -10,10 +10,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -104,6 +104,9 @@ enum class TempoMatch(val label: String, val summary: String, val maxStretch: Do
 /** Fixed Automix lengths offered beside Auto (0), in seconds. */
 val AUTOMIX_LENGTHS = listOf(0, 4, 6, 8, 12)
 
+/** The choices for how many songs ahead Preload more songs readies. */
+val PRELOAD_MORE_COUNTS = listOf(5, 10, 15, 20)
+
 /** The pause, play and skip fade's shortest and longest length, in ms. */
 const val TRANSPORT_FADE_MIN_MS = 300
 const val TRANSPORT_FADE_MAX_MS = 3_000
@@ -128,6 +131,9 @@ data class SaverSwitches(
     val movingCover: Boolean,
     val homeMovingCovers: Boolean,
     val blurLyrics: Boolean,
+    // Null in one saved before these were among them: left as they are then.
+    val seekbarWaveform: Boolean? = null,
+    val coverGlow: Boolean? = null,
 )
 
 /** [ui] with Battery saver's switches given back, if it turned them off. */
@@ -137,6 +143,7 @@ private fun InterfaceSettings.withSaverRestored(): InterfaceSettings {
         saverSnapshot = null,
         animatedCovers = s.animatedCovers, spotifyCanvas = s.spotifyCanvas,
         movingCover = s.movingCover, homeMovingCovers = s.homeMovingCovers, blurLyrics = s.blurLyrics,
+        seekbarWaveform = s.seekbarWaveform ?: seekbarWaveform, coverGlow = s.coverGlow ?: coverGlow,
     )
     // Battery saver was turned on before snapshots existed: the defaults are all there is to go back to.
     if (performanceProfile == PerformanceProfile.BATTERY_SAVER) {
@@ -156,8 +163,11 @@ fun performanceApplied(ui: InterfaceSettings, pb: PlaybackSettings, profile: Per
             saverSnapshot = ui.saverSnapshot ?: SaverSwitches(
                 animatedCovers = ui.animatedCovers, spotifyCanvas = ui.spotifyCanvas,
                 movingCover = ui.movingCover, homeMovingCovers = ui.homeMovingCovers, blurLyrics = ui.blurLyrics,
+                seekbarWaveform = ui.seekbarWaveform, coverGlow = ui.coverGlow,
             ),
             animatedCovers = false, spotifyCanvas = false, movingCover = false, homeMovingCovers = false, blurLyrics = false,
+            // The waves are drawn every frame, from the sound measured some 45 times a second.
+            seekbarWaveform = false, coverGlow = false,
         ) to pb.copy(automixPerformance = AutomixPerformance.EFFICIENT)
         PerformanceProfile.BALANCED -> ui.withSaverRestored().copy(
             performanceProfile = profile, highRefreshRate = false, stillBackdrops = false,
@@ -239,16 +249,36 @@ data class ThemeSettings(
 
     )
 
-/** Reverb presets map onto android.media.audiofx.PresetReverb's. */
+/**
+ * Reverb levels, rung on the room's own tail engine
+ * ([com.opentune.playback.dsp.RoomSim] with no placing): one reverb in
+ * the app, not Android's PresetReverb beside the room's. The numbers
+ * mean what [RoomPreset]'s mean — [size] scales the early echoes'
+ * arrival, [wet] their level, [damping] how much treble they lose,
+ * [decay] how many seconds the late tail rings, [tail] how much of it
+ * is heard — tuned a touch wetter than the room presets, because the
+ * direct sound here stands untouched in front of them instead of
+ * being placed in the room with them. A small room is close, dry and
+ * stops soon after the note; a large hall answers late and keeps
+ * ringing; a plate is bright, its damping low, the way a plate is.
+ * Entry names are what is saved, so they do not change.
+ */
 @Serializable
-enum class ReverbLevel(val label: String, val preset: Short) {
-    OFF("Off", 0),
-    SMALL_ROOM("Small room", 1),
-    MEDIUM_ROOM("Room", 2),
-    LARGE_ROOM("Large room", 3),
-    MEDIUM_HALL("Hall", 4),
-    LARGE_HALL("Large hall", 5),
-    PLATE("Plate", 6),
+enum class ReverbLevel(
+    val label: String,
+    val size: Float,
+    val wet: Float,
+    val damping: Float,
+    val decay: Float,
+    val tail: Float,
+) {
+    OFF("Off", 1f, 0f, 0.5f, 0.1f, 0f),
+    SMALL_ROOM("Small room", 0.55f, 0.32f, 0.6f, 0.7f, 0.3f),
+    MEDIUM_ROOM("Room", 1f, 0.5f, 0.5f, 1.3f, 0.48f),
+    LARGE_ROOM("Large room", 1.35f, 0.62f, 0.45f, 1.9f, 0.6f),
+    MEDIUM_HALL("Hall", 1.7f, 0.72f, 0.4f, 2.6f, 0.7f),
+    LARGE_HALL("Large hall", 2f, 0.85f, 0.38f, 3.8f, 0.85f),
+    PLATE("Plate", 1.15f, 0.7f, 0.18f, 2.2f, 0.78f),
 }
 
 @Serializable
@@ -256,6 +286,15 @@ data class SoundSettings(
     val speed: Float = 1f,
     val pitch: Float = 1f,
     val reverb: ReverbLevel = ReverbLevel.OFF,
+    /**
+     * How much of the chosen reverb is heard: 0 none of it, 1 the level
+     * as tuned, up to 1.5 for more. Scales the echoes and the tail
+     * together; the gallery's amount slider drives it. A preset still
+     * matches only at 1, so turning it makes the sound custom, honestly.
+     */
+    val reverbAmount: Float = 1f,
+    /** Pre-delay in milliseconds (0..100ms) before late reverb tail begins. */
+    val reverbPreDelayMs: Float = 20f,
     /** 0..1000; drives the low-shelf in [com.opentune.playback.dsp.AudioDsp]. */
     val bassBoost: Int = 0,
     /** The sound circling around the listener's head. */
@@ -263,7 +302,18 @@ data class SoundSettings(
     /** The sound travelling all round the listener, above and below too; takes over from [eightD]. */
     val space: Space3DSpeed = Space3DSpeed.OFF,
 ) {
-    val isDefault: Boolean get() = this == SoundSettings()
+    /**
+     * What of this can be heard: a reverb that is off sounds the same however its amount and
+     * pre-delay were left, and 3D takes over from 8D. The page keeps those for the next time;
+     * they make no remix.
+     */
+    val heard: SoundSettings
+        get() {
+            val plain = if (reverb == ReverbLevel.OFF) copy(reverbAmount = 1f, reverbPreDelayMs = 20f) else this
+            return if (space != Space3DSpeed.OFF) plain.copy(eightD = EightD.OFF) else plain
+        }
+
+    val isDefault: Boolean get() = heard == SoundSettings()
 }
 
 /** How fast 8D audio circles: once around in this many seconds. */
@@ -298,7 +348,7 @@ enum class RemixPreset(val label: String, val sound: SoundSettings) {
     ;
 
     companion object {
-        fun matching(sound: SoundSettings): RemixPreset? = entries.firstOrNull { it.sound == sound }
+        fun matching(sound: SoundSettings): RemixPreset? = sound.heard.let { heard -> entries.firstOrNull { it.sound == heard } }
     }
 }
 
@@ -430,6 +480,240 @@ enum class EqPreset(val label: String, val bands: List<Float>, val summary: Stri
     CLASSICAL("Classical", listOf(3f, 3f, 2.5f, 2f, 1f, 0f, 0f, 0f, 0f, 0f, 0f, -1f, -1.5f, -2f, -2.5f), "A hall's warmth, gentle highs", EqGroup.GENRE),
 }
 
+/**
+ * The room the 3D room effect places the music in. Each preset is its
+ * own room, not a louder copy of the next: [size] scales the early
+ * echoes' arrival times, [wet] their level, [damping] how much treble
+ * the walls take, [decay] how many seconds the room's late tail rings
+ * before it is gone, and [tail] how much of that tail is heard. A
+ * studio is close and dry and stops with the note; a hall answers
+ * late, bright enough to hear, and keeps ringing after it.
+ */
+@Serializable
+enum class RoomPreset(
+    val label: String,
+    val summary: String,
+    val size: Float,
+    val wet: Float,
+    val damping: Float,
+    val decay: Float,
+    val tail: Float,
+) {
+    STUDIO("Studio", "Close and dry — the room stops with the note", 0.55f, 0.3f, 0.65f, 0.5f, 0.25f),
+    LIVING_ROOM("Living room", "A short warm ring around the music", 1f, 0.5f, 0.5f, 1.1f, 0.42f),
+    HALL("Hall", "Answers late and keeps ringing after the note", 1.9f, 0.8f, 0.4f, 3.4f, 0.75f),
+    CLUB("Club", "Bigger and brighter, hanging in the air", 1.35f, 0.65f, 0.25f, 1.9f, 0.6f),
+}
+
+/**
+ * The 3D room: the music plays from [sourceX]/[sourceY] and is heard at
+ * [listenerX]/[listenerY], in room coordinates from -1 (left, or the back
+ * wall) to 1 (right, or the front wall) — x and y are the floor plane,
+ * so height keeps its own name: [sourceHeight] and [listenerHeight]
+ * run 0 at the floor to 1 at the ceiling. The listener's back is to the
+ * viewer in the room picture: they face the front wall, away from us,
+ * so their left is the picture's left and the front is the deep end of
+ * the room. Dragging either point in Audio Lab moves the sound with
+ * it; the gap between them is what the ears are given — direction,
+ * distance and the room's own echoes.
+ */
+/** What the room's walls are made of: how much treble each echo keeps. */
+@Serializable
+enum class RoomWalls(val label: String, val dampingScale: Float) {
+    SOFT("Soft", 1.35f),
+    WOOD("Wood", 1f),
+    CONCRETE("Concrete", 0.55f),
+}
+
+@Serializable
+data class RoomSettings(
+    val enabled: Boolean = false,
+    val preset: RoomPreset = RoomPreset.LIVING_ROOM,
+    val sourceX: Float = 0f,
+    val sourceY: Float = 0.45f,
+    val listenerX: Float = 0f,
+    val listenerY: Float = -0.2f,
+    /** How high the music stands, 0 floor to 1 ceiling; the picture's own height until moved. */
+    val sourceHeight: Float = 0.42f,
+    /** How high the listener sits, 0 floor to 1 ceiling; the picture's own height until moved. */
+    val listenerHeight: Float = 0.39f,
+    /** Wall material over the preset's own damping; Wood leaves it as designed. */
+    val walls: RoomWalls = RoomWalls.WOOD,
+    /** Room size over the preset's: 0.6 a closer room, 1.6 a larger one. */
+    val sizeScale: Float = 1f,
+    /** How much of the room is heard: 0 dry placement only, 1 the preset as designed. */
+    val amount: Float = 1f,
+) {
+    /** The room as heard, preset and the listener's own shaping together. */
+    val heardSize: Float get() = preset.size * sizeScale.coerceIn(0.6f, 1.6f)
+    val heardWet: Float get() = preset.wet * amount.coerceIn(0f, 1f)
+    val heardDamping: Float get() = (preset.damping * walls.dampingScale).coerceIn(0.05f, 0.95f)
+    val heardDecay: Float get() = preset.decay * (0.7f + 0.3f * sizeScale.coerceIn(0.6f, 1.6f))
+    val heardTail: Float get() = preset.tail * amount.coerceIn(0f, 1f)
+
+    /**
+     * Where the source sits from the listener: -1 at their left ear,
+     * 1 at their right. The listener faces the front wall with their
+     * back to the viewer, so their left hand points at smaller x —
+     * the same side the picture and the Left to right slider call
+     * left. A source placed at smaller x than the listener stands by
+     * their left ear and must be heard on the left.
+     */
+    val azimuth: Float get() = (sourceX - listenerX).coerceIn(-1.6f, 1.6f) / 1.6f
+
+    /**
+     * How far in front of the listener the source is: 1 at the front
+     * wall (deeper in the picture, beyond the listener), -1 behind
+     * them (toward the viewer).
+     */
+    val front: Float get() = ((sourceY - listenerY) / 1.6f).coerceIn(-1f, 1f)
+
+    /**
+     * The ceiling the height readouts count to, in metres. It grows
+     * gently with the room — a hall stands taller than a studio, but
+     * no preset puts the music on a shelf nobody can reach.
+     */
+    val ceilingMetres: Float get() = 2.4f + heardSize * 0.8f
+
+    /** The vertical gap in room units: the full floor-to-ceiling span counts as one. */
+    private val heightGap: Float
+        get() = sourceHeight.coerceIn(0f, 1f) - listenerHeight.coerceIn(0f, 1f)
+
+    /** Source-to-listener distance in room units, height included, 0..~3. */
+    val distance: Float
+        get() {
+            val dx = sourceX - listenerX
+            val dy = sourceY - listenerY
+            val dz = heightGap
+            return kotlin.math.sqrt(dx * dx + dy * dy + dz * dz)
+        }
+
+    /**
+     * How far above the listener's ears the music stands, as the
+     * sine of its elevation angle: 1 straight overhead, -1 straight
+     * underfoot, 0 level with the ears. Only the gap counts —
+     * raising both points together changes nothing the ears hear.
+     */
+    val elevation: Float
+        get() {
+            val dz = heightGap
+            val d = distance
+            return if (d < 0.001f) 0f else (dz / d).coerceIn(-1f, 1f)
+        }
+}
+
+/** How the two ears are fed for headphones; the room stands it down while it stands. */
+@Serializable
+enum class CrossfeedChoice(val label: String) {
+    OFF("Off"),
+    CROSSFEED("Crossfeed"),
+    VIRTUAL_SPEAKERS("Virtual speakers"),
+}
+
+/** Which ReplayGain tag levels a song, when the song carries one. */
+@Serializable
+enum class ReplayGainChoice(val label: String) {
+    OFF("Off"),
+    TRACK("Track"),
+    ALBUM("Album"),
+}
+
+/** How much machine the effects engines may spend; Auto reads the device. */
+@Serializable
+enum class EffectsQuality(val label: String) {
+    AUTO("Auto"),
+    LOW("Low"),
+    MEDIUM("Medium"),
+    HIGH("High"),
+}
+
+/**
+ * The effects engines' settings, as one snapshot: headphone feeding,
+ * the stem room, the studio rack, the mixer sends and loudness.
+ * Every engine is off by default, so a saved state from before these
+ * existed reads back exactly as it sounded — the whole state is one
+ * JSON document and missing keys take these defaults.
+ */
+@Serializable
+data class EngineSettings(
+    val crossfeed: CrossfeedChoice = CrossfeedChoice.OFF,
+    /** How much of the feeding is heard, 0..1. */
+    val crossfeedAmount: Float = 1f,
+    /** Where the sound crossing to the far ear starts to dull, in Hz. */
+    val crossfeedCutoffHz: Float = 700f,
+    /** How much of the other channel crosses, in dB. */
+    val crossfeedFeedDb: Float = -6f,
+    /** Where each virtual speaker stands from straight ahead, in degrees. */
+    val speakerAngleDeg: Float = 30f,
+    /** Sort the song into stems and stand each one in a room. */
+    val stemRoom: Boolean = false,
+    /** How much of the stem room's answer is heard, 0..1. */
+    val stemWet: Float = 0.5f,
+    /** Room size over the reference room: 1 is as designed. */
+    val stemSize: Float = 1f,
+    /** How much the stem room's walls swallow, 0 bare to 1 dead. */
+    val stemAbsorption: Float = 0.35f,
+    /** Where the voice stem stands, degrees from straight ahead. */
+    val stemVoiceAzimuth: Float = 0f,
+    /** How wide the left and right stems stand, in degrees each side. */
+    val stemSidesAzimuth: Float = 55f,
+    /** The studio rack: gate, compressor, saturation and friends, in order. */
+    val studioRack: Boolean = false,
+    val gate: Boolean = false,
+    /** Level under which the gate closes, in dB. */
+    val gateThresholdDb: Float = -40f,
+    val compressor: Boolean = false,
+    /** How hard the compressor works, 0 gentle to 1 firm. */
+    val compressorAmount: Float = 0.5f,
+    val transient: Boolean = false,
+    /** Positive sharpens attacks, negative softens them, -1..1. */
+    val transientAttack: Float = 0f,
+    val saturation: Boolean = false,
+    /** Drive into the saturation curve; 1 is clean. */
+    val saturationDrive: Float = 2f,
+    val filter: Boolean = false,
+    /** The rack filter's cutoff, in Hz. */
+    val filterCutoffHz: Float = 8000f,
+    val chorus: Boolean = false,
+    /** How much chorus is mixed in, 0..1. */
+    val chorusMix: Float = 0.5f,
+    val delay: Boolean = false,
+    /** How much delay is mixed in, 0..1. */
+    val delayMix: Float = 0.3f,
+    /** Time between delay repeats, in milliseconds. */
+    val delayTimeMs: Float = 375f,
+    val stereo: Boolean = false,
+    /** Stereo width: 0 mono, 1 unchanged, 2 double. */
+    val stereoWidth: Float = 1f,
+    /** Fold everything to mono. */
+    val mono: Boolean = false,
+    /** Route the rack and the room as sends beside the dry sound. */
+    val mixer: Boolean = false,
+    /** The dry sound's level in the mixer. */
+    val mixerDry: Float = 1f,
+    /** How much sound is sent through the rack. */
+    val mixerRackSend: Float = 0.5f,
+    /** How much sound is sent through the room. */
+    val mixerRoomSend: Float = 0.5f,
+    /** The rack hears mid and side instead of left and right. */
+    val mixerMidSide: Boolean = false,
+    val replayGain: ReplayGainChoice = ReplayGainChoice.OFF,
+    /** A free level trim on top of ReplayGain, in dB. */
+    val loudnessPreampDb: Float = 0f,
+    /** ReplayGain never pushes a tagged peak past full scale. */
+    val preventClipping: Boolean = true,
+    val quality: EffectsQuality = EffectsQuality.AUTO,
+    /** Pause the engines rather than stutter when the device cannot keep up. */
+    val watchdog: Boolean = true,
+)
+
+@Serializable
+enum class NotificationControls(val label: String) {
+    LIKE_SHUFFLE("Like + Shuffle"),
+    LIKE_REPEAT("Like + Repeat"),
+    SHUFFLE_REPEAT("Shuffle + Repeat"),
+}
+
 @Serializable
 data class PlaybackSettings(
     /** The sleep timer fades the music out over its last minutes instead of stopping it dead. */
@@ -460,8 +744,19 @@ data class PlaybackSettings(
     val skipSilence: Boolean = false,
     /** Mid/side stereo widening. */
     val spatialAudio: Boolean = false,
+    /** Let the system's own spatial audio process songs where it can. */
+    val systemSpatialAudio: Boolean = false,
+    /**
+     * DSD over PCM to a USB DAC. Off unless the DAC explicitly supports
+     * DoP: an incompatible device plays it as noise.
+     */
+    val dsdOverPcm: Boolean = false,
     /** The "Clarity" tone curve in the app's DSP. */
     val clarity: Boolean = false,
+    /** The 3D room the music plays in, placed by hand in Audio Lab. */
+    val room: RoomSettings = RoomSettings(),
+    /** The effects engines: crossfeed, stem room, studio rack, mixer, loudness. */
+    val engines: EngineSettings = EngineSettings(),
     /**
      * When the queue runs out, recommended songs keep coming. On, and saved under a new name so
      * it comes on once for everyone who had turned it off.
@@ -470,6 +765,7 @@ data class PlaybackSettings(
     val autoplay: Boolean = true,
     /** Autoplay won't add anything already played or queued this session. */
     val noRepeatInSession: Boolean = false,
+    val notificationControls: NotificationControls = NotificationControls.LIKE_SHUFFLE,
     /**
      * Radio and mixes play the song, not its music video, when YouTube Music
      * has both: its own Song/Video switch, set to Song. Never a guessed match:
@@ -502,6 +798,13 @@ data class PlaybackSettings(
     /** Deepen preloading (20s buffer, 3 neighbours resolved) when on Wi-Fi or unmetered networks. */
     val preloadBoostOnWifi: Boolean = false,
     /**
+     * With [preloadUpcoming], ready [preloadMoreCount] songs ahead instead of three, and fetch the
+     * first seconds of each one's audio. Uses a lot more data, so off by default.
+     */
+    val preloadMore: Boolean = false,
+    /** How many songs ahead [preloadMore] readies: one of [PRELOAD_MORE_COUNTS]. */
+    val preloadMoreCount: Int = 10,
+    /**
      * With [preloadUpcoming], how much of a song ahead that starts on its FLAC is fetched before
      * it plays: its first seconds only, or as much as of a YouTube song.
      */
@@ -510,8 +813,11 @@ data class PlaybackSettings(
     val dataSaver: DataSaver = DataSaver.MOBILE,
     /** A downloaded song streams in its best quality while there's internet; its file plays offline. */
     val streamDownloadsOnline: Boolean = true,
-    /** With [streamDownloadsOnline], mobile data streams too; off, a downloaded song streams on Wi-Fi only. */
-    val streamDownloadsOnMobile: Boolean = true,
+    /**
+     * With [streamDownloadsOnline], mobile data streams too; off, a downloaded song streams on Wi-Fi
+     * only. Off by default: a song saved to the phone shouldn't spend mobile data unasked.
+     */
+    val streamDownloadsOnMobile: Boolean = false,
     /** A downloaded song streams only when a stream could beat its file; otherwise the file plays. */
     val streamDownloadsOnlyIfBetter: Boolean = true,
     /** Swap to a clearly better stream mid-song when one turns up. */
@@ -529,6 +835,12 @@ data class PlaybackSettings(
     val mobileVideoQuality: Int = 0,
     /** Community FLAC lookup runs after playback starts. Downloads remain YouTube audio. */
     val losslessStreaming: Boolean = false,
+    /** Liking a song downloads it at once. Off until the listener asks. */
+    val downloadOnLike: Boolean = false,
+    /** Machine-made songs: "HIDE", "MARK" or "ALLOW". */
+    val aiShield: String = "MARK",
+    /** Quality asked of add-on sources: AUTO, HI_RES, LOSSLESS or HIGH (see QualityPolicy). */
+    val addonQuality: String = "AUTO",
     /** No longer read: its default let FLAC stream on mobile data. See [losslessWifiOnly]. */
     val losslessUnmeteredOnly: Boolean = false,
     /**
@@ -543,6 +855,11 @@ data class PlaybackSettings(
      */
     val losslessOffSpeaker: Boolean = false,
     val losslessHiRes: Boolean = false,
+    /**
+     * Dolby audio (Atmos, Dolby Digital Plus) from add-ons that offer it, ahead of their lossless
+     * files, where this device can decode it or pass it to a receiver (see DolbyOutput). Off by default.
+     */
+    val dolbyAtmos: Boolean = false,
     val jioSaavnQuality: Boolean = false,
     /** Optional base URL implementing Meld's /api/get-music and /api/download-music protocol. */
     val qobuzRelayUrl: String = "",
@@ -800,6 +1117,8 @@ data class InterfaceSettings(
      * the screen's edge and the mini player has the bottom to itself.
      */
     val dockSlidesAway: Boolean = false,
+    /** The dock shows its tab icons alone, without their names under them. */
+    val hideDockLabels: Boolean = false,
     /** How one page gives way to the next. */
     val pageTransition: PageTransition = PageTransition.SLIDE,
     val lyricsAlign: LyricsAlign = LyricsAlign.LEFT,
@@ -1171,6 +1490,50 @@ data class LyricsSettings(
 
 val DEFAULT_LYRICS_SOURCES = LyricsSource.entries.map(::LyricsSourceEntry)
 
+/**
+ * The orbit and the room take turns. 8D and Space move the sound round
+ * the listener's head; the room stands it in one placed spot. Both at
+ * once fight over the same ear cues, so the settings themselves refuse
+ * the pair — here, in one place every change passes through, not in
+ * each screen that can flip either switch. Presets and imports obey
+ * for free: an orbit preset (8D, 3D) turns the room off, every other
+ * preset leaves the room exactly as it was, and a backup carrying both
+ * comes in with one of them off. Reverb is not part of this: it rings
+ * on the room's own tail, the room wins while it is on, and neither
+ * turns the other off.
+ *
+ * Who wins is whoever was just switched on. When both arrive together
+ * — a stored or imported state already carrying the pair — the room
+ * wins: its placing is work the listener did by hand, the orbit is one
+ * tap to bring back. The same goes for a state that somehow already
+ * holds both: the next change settles it, for whichever side that
+ * change touched, and for the room when it touched neither. Nothing
+ * is ever switched back on here: turning the winner off leaves the
+ * loser off, to be chosen again on purpose.
+ */
+fun reconcileOrbitAndRoom(old: SettingsState, new: SettingsState): SettingsState {
+    val orbitOn = new.sound.eightD != EightD.OFF || new.sound.space != Space3DSpeed.OFF
+    if (!orbitOn || !new.playback.room.enabled) return new
+    val orbitArrived = old.sound.eightD == EightD.OFF && old.sound.space == Space3DSpeed.OFF
+    val roomArrived = !old.playback.room.enabled
+    val orbitTouched = new.sound.eightD != old.sound.eightD || new.sound.space != old.sound.space
+    val roomTouched = new.playback.room != old.playback.room
+    val orbitWins = when {
+        // Just switched on, alone: the newest choice stands.
+        orbitArrived && !roomArrived -> true
+        // The room just arrived, alone or together with the orbit.
+        roomArrived -> false
+        // Both were already on: the side this change touched stands.
+        orbitTouched && !roomTouched -> true
+        else -> false
+    }
+    return if (orbitWins) {
+        new.copy(playback = new.playback.copy(room = new.playback.room.copy(enabled = false)))
+    } else {
+        new.copy(sound = new.sound.copy(eightD = EightD.OFF, space = Space3DSpeed.OFF))
+    }
+}
+
 /** Everything persisted, as one document: what's stored, exported and imported. */
 @Serializable
 data class SettingsState(
@@ -1181,6 +1544,12 @@ data class SettingsState(
     val ui: InterfaceSettings = InterfaceSettings(),
     val library: LibrarySettings = LibrarySettings(),
     val lyrics: LyricsSettings = LyricsSettings(),
+    /**
+     * The order each list's songs were last sorted by, keyed by the page's own id (a
+     * playlist's id or browse id, Liked, or the device's files), so a list opens as it
+     * was left. Values are the order's name; a list with none opens in its first order.
+     */
+    val listOrders: Map<String, String> = emptyMap(),
     val recentSearches: List<String> = emptyList(),
     /** Searches made in Search's Add-ons tab, kept apart from the YouTube ones. */
     val recentAddonSearches: List<String> = emptyList(),
@@ -1240,8 +1609,26 @@ object AppSettings {
     val effectiveAudioQuality: AudioQuality
         get() = _playback.value.let { if (onMeteredNetwork()) it.mobileQuality else it.wifiQuality }
 
+    /**
+     * The answers of [isOnline] and [onMeteredNetwork], kept for [NETWORK_ANSWER_MS]: each is a
+     * few calls into Android's connectivity service, and a queue of downloaded songs asked them
+     * for every song as it was built, which froze the screen for seconds on a long playlist.
+     */
+    private class NetworkAnswer(val value: Boolean, val at: Long)
+    @Volatile private var onlineAnswer: NetworkAnswer? = null
+    @Volatile private var meteredAnswer: NetworkAnswer? = null
+    private const val NETWORK_ANSWER_MS = 2_000L
+
+    private inline fun remembered(get: () -> NetworkAnswer?, set: (NetworkAnswer) -> Unit, ask: () -> Boolean): Boolean {
+        val now = System.nanoTime() / 1_000_000
+        get()?.let { if (now - it.at in 0 until NETWORK_ANSWER_MS) return it.value }
+        return ask().also { set(NetworkAnswer(it, now)) }
+    }
+
     /** Whether the phone has a working internet connection right now. */
-    fun isOnline(): Boolean {
+    fun isOnline(): Boolean = remembered({ onlineAnswer }, { onlineAnswer = it }, ::askOnline)
+
+    private fun askOnline(): Boolean {
         val cm = connectivity ?: return true
         val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
         return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
@@ -1260,7 +1647,26 @@ object AppSettings {
     }
 
     /** On mobile data or another metered network; Wi-Fi under a VPN counts as Wi-Fi. */
-    fun onMeteredNetwork(): Boolean {
+    fun onMeteredNetwork(): Boolean = remembered({ meteredAnswer }, { meteredAnswer = it }, ::askMetered)
+
+    /** Whether the connection there is now is Wi-Fi or the like; null with none, where [onMeteredNetwork] says no as well. */
+    fun unmeteredNow(): Boolean? {
+        val cm = connectivity ?: return true
+        cm.getNetworkCapabilities(cm.activeNetwork) ?: return null
+        return com.opentune.data.UnmeteredNetwork.available(cm)
+    }
+
+    /**
+     * On mobile data, for the settings that say "on Wi-Fi only": Wi-Fi counts whatever Android makes
+     * of it, a hotspot or one marked metered too, as for downloads. No with no connection at all.
+     */
+    fun offWifi(): Boolean {
+        val cm = connectivity ?: return false
+        cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
+        return !com.opentune.data.UnmeteredNetwork.onWifi(cm)
+    }
+
+    private fun askMetered(): Boolean {
         val cm = connectivity ?: return false
         cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
         return !com.opentune.data.UnmeteredNetwork.available(cm)
@@ -1300,10 +1706,18 @@ object AppSettings {
         val saved = p.getString(K_STATE, null)?.let { runCatching { json.parseToJsonElement(it) }.getOrNull() }
         val migrated = saved?.let(::migrateGlassStyle)
         val stored = migrated?.let { runCatching { json.decodeFromJsonElement(SettingsState.serializer(), it) }.getOrNull() }
-        publish(stored ?: migrateLegacy(p))
+        // The oldest version kept the searches under a key of their own, never written since.
+        p.getString(K_LEGACY_SEARCHES, null)?.split('\u001F')?.let { old ->
+            if (old.any(::holdsLink)) p.edit().putString(K_LEGACY_SEARCHES, old.filterNot(::holdsLink).joinToString("\u001F")).apply()
+        }
+        // A state saved before the orbit and the room took turns may
+        // carry both; it loads settled, the room standing.
+        val loaded = stored ?: migrateLegacy(p)
+        publish(reconcileOrbitAndRoom(SettingsState(), loaded))
         // Moved to the new glass style: written back at once, so it's moved only this once
-        // and a later choice of the old default (now Frosted) is kept.
-        if (stored != null && migrated !== saved) {
+        // and a later choice of the old default (now Frosted) is kept. So is a state an earlier
+        // version saved with a link among its recent searches, now without it.
+        if (stored != null && (migrated !== saved || loaded.withoutLinks() !== loaded)) {
             dirty.set(true)
             persistJob = persistScope.launch { persistNow() }
         }
@@ -1311,8 +1725,13 @@ object AppSettings {
 
     private fun publish(stored: SettingsState) {
         // Curves saved by the seven-band equalizer are redrawn on fifteen bands.
-        val s = if (stored.equalizer.bands.size == EQ_BANDS_HZ.size) stored
+        val fifteen = if (stored.equalizer.bands.size == EQ_BANDS_HZ.size) stored
         else stored.copy(equalizer = stored.equalizer.copy(bands = resampleBands(stored.equalizer.bands)))
+        // However they came (saved by an earlier version, or from a backup), no link stays among
+        // the recent searches. Looked through only when they changed: a slider's drag comes here too.
+        val before = _state.value
+        val s = if (fifteen.recentSearches === before.recentSearches && fifteen.recentAddonSearches === before.recentAddonSearches) fifteen
+        else fifteen.withoutLinks()
         _state.value = s
         _theme.value = s.theme
         _sound.value = s.sound
@@ -1337,10 +1756,19 @@ object AppSettings {
     @Volatile private var persistJob: Job? = null
     private val dirty = java.util.concurrent.atomic.AtomicBoolean(false)
 
+    // One lock for update and persist: a transform and the document
+    // written for it can never interleave with another writer, so a
+    // toggle cannot be dropped by a concurrent update or reverted by
+    // a stale document landing last.
+    private val stateLock = Any()
+
     private fun persistNow() {
-        if (!dirty.getAndSet(false)) return
+        val snapshot = synchronized(stateLock) {
+            if (!dirty.getAndSet(false)) return
+            _state.value
+        }
         val p = prefs ?: return
-        p.edit { putString(K_STATE, json.encodeToString(SettingsState.serializer(), _state.value)) }
+        p.edit { putString(K_STATE, json.encodeToString(SettingsState.serializer(), snapshot)) }
     }
 
     /** Writes a change still waiting on the delay. */
@@ -1350,8 +1778,12 @@ object AppSettings {
     }
 
     private fun update(transform: (SettingsState) -> SettingsState) {
-        publish(transform(_state.value))
-        dirty.set(true)
+        synchronized(stateLock) {
+            // Every change — a switch, a preset, an import — settles the
+            // orbit against the room here, against what stood before it.
+            publish(reconcileOrbitAndRoom(_state.value, transform(_state.value)))
+            dirty.set(true)
+        }
         persistJob?.cancel()
         persistJob = persistScope.launch {
             delay(600)
@@ -1381,16 +1813,54 @@ object AppSettings {
 
     fun setAutoplay(enabled: Boolean) = updatePlayback { it.copy(autoplay = enabled) }
 
-    fun addRecentSearch(query: String) = update { s ->
-        s.copy(recentSearches = (listOf(query) + s.recentSearches.filterNot { it.equals(query, true) }).take(MAX_RECENT))
+    /** The order saved for the list under [key], or null until one is chosen. */
+    fun listOrder(key: String): String? = _state.value.listOrders[key]
+
+    /** Saves [order] as the order the list under [key] opens in, from now on. */
+    fun setListOrder(key: String, order: String) = update { s -> s.copy(listOrders = s.listOrders + (key to order)) }
+
+    fun addRecentSearch(query: String) {
+        if (holdsLink(query)) return
+        update { s -> s.copy(recentSearches = (listOf(query) + s.recentSearches.filterNot { it.equals(query, true) }).take(MAX_RECENT)) }
     }
+
+    /**
+     * Whether [text] holds a web address, with its scheme or typed without ("example.com/feed?key=…",
+     * "192.168.1.10:8080/feed"), or a login for one ("name:password@example.com"). One searched for
+     * isn't kept as a recent search, nor so in a backup: a private feed's link can hold its access
+     * key. A search that only looks like one ("will.i.am/…") isn't kept either: that costs less.
+     * Nor is a text too long to be a search, which could take these patterns a while to go through.
+     */
+    internal fun holdsLink(text: String): Boolean = text.length > MAX_SEARCH_CHARS || LINKS.any { it.containsMatchIn(text) }
+
+    private const val MAX_SEARCH_CHARS = 500
+
+    private const val HOST_CHAR = """[\p{L}\p{M}\p{N}_-]"""
+
+    private val LINKS = listOf(
+        // A scheme, or a percent-encoded slash (encoded twice, too): no search has one.
+        """://|%(?:25)*2F""",
+        // A host, and something after it: a name with dots ending in letters, an IPv4 address…
+        """(?:(?:$HOST_CHAR+\.)+\p{L}(?:$HOST_CHAR)+|(?:\d{1,3}\.){3}\d{1,3})\.?(?::\d+)?[/?#]\S""",
+        // …localhost, any name with a letter in it and a port, or an IPv6 address in its brackets.
+        """(?:localhost(?::\d+)?|\p{L}$HOST_CHAR*:\d{2,5}|\[[0-9a-fA-F:.]+\](?::\d+)?)[/?#]\S""",
+        // Whatever the host looks like: a query, and a login.
+        """\?\S+=\S""",
+        """\S:\S*@\S|\S@\S+/\S""",
+    ).map { Regex(it, RegexOption.IGNORE_CASE) }
+
+    /** This state without the links among its recent searches; itself when there are none. */
+    private fun SettingsState.withoutLinks(): SettingsState =
+        if (recentSearches.none(::holdsLink) && recentAddonSearches.none(::holdsLink)) this
+        else copy(recentSearches = recentSearches.filterNot(::holdsLink), recentAddonSearches = recentAddonSearches.filterNot(::holdsLink))
 
     fun removeRecentSearch(query: String) = update { it.copy(recentSearches = it.recentSearches - query) }
 
     fun clearRecentSearches() = update { it.copy(recentSearches = emptyList()) }
 
-    fun addRecentAddonSearch(query: String) = update { s ->
-        s.copy(recentAddonSearches = (listOf(query) + s.recentAddonSearches.filterNot { it.equals(query, true) }).take(MAX_RECENT))
+    fun addRecentAddonSearch(query: String) {
+        if (holdsLink(query)) return
+        update { s -> s.copy(recentAddonSearches = (listOf(query) + s.recentAddonSearches.filterNot { it.equals(query, true) }).take(MAX_RECENT)) }
     }
 
     fun removeRecentAddonSearch(query: String) = update { it.copy(recentAddonSearches = it.recentAddonSearches - query) }
@@ -1399,10 +1869,13 @@ object AppSettings {
 
     fun exportJson(): JsonElement = json.encodeToJsonElement(SettingsState.serializer(), _state.value)
 
-    fun importJson(element: JsonElement) {
+    fun importJson(element: JsonElement) = readImport(element)()
+
+    /** Reads [element] now (throwing if it isn't valid) and returns what applies it, for an import checked whole first. */
+    internal fun readImport(element: JsonElement): () -> Unit {
         // A backup made before the glass styles were renamed moves to the new default as an update would.
         val s = json.decodeFromJsonElement(SettingsState.serializer(), migrateGlassStyle(element))
-        update { s }
+        return { update { s } }
     }
 
     /** Settings saved by the previous version, one key per value. */
@@ -1427,11 +1900,12 @@ object AppSettings {
                 bassBoost = p.getInt("sound_bass", 0),
             ),
             playback = PlaybackSettings(autoplay = p.getBoolean("autoplay", true)),
-            recentSearches = p.getString("recent_searches", null)?.split('\u001F')?.filter { it.isNotBlank() }.orEmpty(),
+            recentSearches = p.getString(K_LEGACY_SEARCHES, null)?.split('\u001F')?.filter { it.isNotBlank() }.orEmpty(),
         )
     }
 
     private const val MAX_RECENT = 12
+    private const val K_LEGACY_SEARCHES = "recent_searches"
     private const val K_STATE = "state_v2"
 }
 
@@ -1534,6 +2008,9 @@ data class LiteSwitches(
     val openingAnimation: Boolean,
     val animatedCovers: Boolean,
     val spotifyCanvas: Boolean,
+    // Null in one saved before these were among them: left as they are then.
+    val seekbarWaveform: Boolean? = null,
+    val stillBackdrops: Boolean? = null,
 )
 
 fun liteModeApplied(ui: InterfaceSettings, on: Boolean): InterfaceSettings {
@@ -1544,7 +2021,9 @@ fun liteModeApplied(ui: InterfaceSettings, on: Boolean): InterfaceSettings {
             movingCover = ui.movingCover, homeMovingCovers = ui.homeMovingCovers, blurLyrics = ui.blurLyrics,
             wavySeekbar = ui.wavySeekbar, openingAnimation = ui.openingAnimation,
             animatedCovers = ui.animatedCovers, spotifyCanvas = ui.spotifyCanvas,
+            seekbarWaveform = ui.seekbarWaveform, stillBackdrops = ui.stillBackdrops,
         ),
+        seekbarWaveform = false, stillBackdrops = true,
         reduceBlur = true, frostedTopEdge = false, coverGlow = false,
         movingCover = false, homeMovingCovers = false, blurLyrics = false, wavySeekbar = false, openingAnimation = false,
         animatedCovers = false, spotifyCanvas = false,
@@ -1556,6 +2035,7 @@ fun liteModeApplied(ui: InterfaceSettings, on: Boolean): InterfaceSettings {
             movingCover = s.movingCover, homeMovingCovers = s.homeMovingCovers, blurLyrics = s.blurLyrics,
             wavySeekbar = s.wavySeekbar, openingAnimation = s.openingAnimation,
             animatedCovers = s.animatedCovers, spotifyCanvas = s.spotifyCanvas,
+            seekbarWaveform = s.seekbarWaveform ?: ui.seekbarWaveform, stillBackdrops = s.stillBackdrops ?: ui.stillBackdrops,
         ) else if (ui.liteMode) {
             // Lite was turned on before snapshots existed: the defaults are all there is to go back to.
             val d = InterfaceSettings()

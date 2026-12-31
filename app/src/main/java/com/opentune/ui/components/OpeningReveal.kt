@@ -4,6 +4,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.Easing
 import androidx.compose.runtime.withFrameNanos
+import kotlinx.coroutines.delay
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
@@ -36,7 +37,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntSize
 import kotlin.math.exp
 import kotlin.math.ln
-import kotlinx.coroutines.delay
 
 /** Plays once per launch of the app, not each time the screen is rebuilt. */
 object Opening {
@@ -52,15 +52,34 @@ val OPENING_FIELD = Color.Black
  * it: its mark turns into a window onto the app, outlined in the mark's own colour, and rushes
  * toward you until the app fills the screen, as if flying through the logo. The app behind the
  * window never moves: it is simply revealed. [onDive] reports the dive, 0 to 1,
- * so the app behind can come forward as it's revealed. Its motion is driven by the drawn frames
- * themselves, each frame counting for at most a frame and a half of time: when the app is busy
- * and a frame comes late, the opening slows down instead of freezing and leaping — it breathes
- * through the busy moments at the app's start, and runs at full speed the rest of the time.
- * [onDone] removes this. [icon] is the chosen icon unless one is given.
+ * so the app behind can come forward as it's revealed. The mark keeps the splash's size and
+ * carries no rim until the window starts to open, so the handover shows the same mark the
+ * splash showed; the settle is the glint alone. Its motion runs on real elapsed time: when
+ * the app is busy and a frame comes late, that frame lands further along the same path —
+ * lag shortens what remains, it never stretches the opening. The whole settle and dive are
+ * budgeted at 1,200ms of wall time however the frames fall. [onDone] removes this. [icon] is the chosen
+ * icon unless one is given.
+ *
+ * With [settleAtElapsedMs] the mark first stands motionless — no glint,
+ * no growth, the splash's own picture — only until that wall-clock
+ * deadline on the elapsed-realtime clock (a short hold from process
+ * start, set by the caller), and then settles whether or not the app
+ * behind it has mounted: the animation answers to the clock and the
+ * first frame alone, never to app readiness, so a slow mount cannot
+ * delay it. The dive lands on whatever the caller composed under the
+ * field from the first frame — the Home shell on a launch — never a
+ * blank background. Callers that play the reveal over an
+ * already-composed screen leave it unset and keep the old timing.
+ *
+ * With [gateOwnedByCaller] landing does not open the opening gate: the
+ * caller opens it once the app has mounted onto the shell, so Home's
+ * sections and the publish freeze still release exactly at gate-open,
+ * after the opening, as they did when the app mounted under the mark.
  */
 @Composable
-internal fun OpeningReveal(onDive: (Float) -> Unit, onDone: () -> Unit, icon: com.opentune.ui.settings.AppIcon? = null) {
+internal fun OpeningReveal(onDive: (Float) -> Unit, onDone: () -> Unit, icon: com.opentune.ui.settings.AppIcon? = null, settleAtElapsedMs: Long? = null, gateOwnedByCaller: Boolean = false) {
     val context = LocalContext.current
+    LaunchedEffect(Unit) { com.opentune.data.OpeningTrace.noteReveal() }
     val density = LocalDensity.current
     val mark = remember { markPath() }
     val disc = remember { Path().apply { addOval(Rect(Offset(MARK_VIEWPORT / 2f, MARK_VIEWPORT / 2f), DISC_RADIUS)) } }
@@ -68,16 +87,40 @@ internal fun OpeningReveal(onDive: (Float) -> Unit, onDone: () -> Unit, icon: co
         val chosen = icon ?: runCatching { com.opentune.ui.settings.AppIcon.selected(context) }.getOrDefault(com.opentune.ui.settings.AppIcon.Classic)
         runCatching { openingLook(context, chosen, with(density) { 240.dp.roundToPx() }) }.getOrNull()
     }
+    // Draw objects built once, not per frame: the glint's brushes at
+    // fixed steps across the mark (the band moves further per frame
+    // than one step, so the steps never show), and the icon's full size.
+    val glintBrushes = remember { glintBrushes() }
+    val fullSize = remember { IntSize(MARK_VIEWPORT.toInt(), MARK_VIEWPORT.toInt()) }
+    val baseScale = remember(density) { with(density) { 240.dp.toPx() } / MARK_VIEWPORT }
+    val rimPx = remember(density) { with(density) { RIM.toPx() } }
     val settle = remember { Animatable(0f) }
     val dive = remember { Animatable(0f) }
     val done by rememberUpdatedState(onDone)
     val report by rememberUpdatedState(onDive)
     LaunchedEffect(Unit) {
+        // No wait for a splash-gone signal: that signal, its timeout and the
+        // animation all run on the main thread, so any heavy work queued
+        // there stretches the "capped" wait without bound and the mark stands
+        // as a second splash. The splash fades over this same mark at the
+        // same size, so the handover is one picture either way.
+        //
+        // The settle hold is different in kind: it is a deadline on the
+        // elapsed-realtime clock, not a signal that can be lost and not
+        // a frame count. Nothing mounts on the main thread ahead of it
+        // on a launch — the app mounts after landing, onto the shell —
+        // so no composition can queue in front of the deadline and
+        // stretch it; a first frame that arrives after the deadline
+        // settles at once.
+        settleAtElapsedMs?.let { awaitSettleDeadline(it) }
+        com.opentune.data.OpeningTrace.mark(com.opentune.data.OpeningTrace.SETTLE_START)
         runPhase(settle, SETTLE_MS, CubicBezierEasing(0.2f, 0f, 0f, 1f))
-        delay(HOLD_MS)
         // Through the mark the camera gathers speed.
+        com.opentune.data.OpeningTrace.mark(com.opentune.data.OpeningTrace.DIVE_START)
         runPhase(dive, DIVE_MS, CubicBezierEasing(0.6f, 0f, 0.85f, 0.35f)) { report(it) }
         report(1f)
+        com.opentune.data.OpeningTrace.mark(com.opentune.data.OpeningTrace.LANDING)
+        if (!gateOwnedByCaller) com.opentune.data.OpeningGate.open()
         done()
     }
     Canvas(
@@ -88,12 +131,9 @@ internal fun OpeningReveal(onDive: (Float) -> Unit, onDone: () -> Unit, icon: co
     ) {
         val d = dive.value
         val st = settle.value
-        // The system splash draws the 108-unit icon 240dp across; start exactly there.
-        val base = 240.dp.toPx() / MARK_VIEWPORT
-        // The icon grows a touch as it settles and never comes back: the dive continues straight
-        // from that size, so the whole opening is one motion with no false start in it.
-        val breathe = 1f + 0.05f * st
-        val s = base * breathe * exp(ln(ZOOM) * d * d)
+        // The system splash draws the 108-unit icon 240dp across; the mark stays exactly
+        // that size through the settle and only grows once the dive takes it.
+        val s = baseScale * exp(ln(ZOOM) * d * d)
         val window = smooth(0.04f, 0.28f, d)
         val fade = 1f - smooth(0.8f, 1f, d)
         // A wave icon's coloured disc gives way to the black field as the mark opens, so a light
@@ -104,36 +144,30 @@ internal fun OpeningReveal(onDive: (Float) -> Unit, onDone: () -> Unit, icon: co
 
         drawRect(OPENING_FIELD, alpha = fade)
         // An edge that stays the same width on screen however big the icon gets.
-        val rim = Stroke(width = RIM.toPx() / s, join = StrokeJoin.Round)
+        val rimStroke = Stroke(width = rimPx / s, join = StrokeJoin.Round)
         translate(center.x - MARK_VIEWPORT / 2f * s, center.y - MARK_VIEWPORT / 2f * s) {
             scale(s, s, pivot = Offset.Zero) {
-                val full = IntSize(MARK_VIEWPORT.toInt(), MARK_VIEWPORT.toInt())
                 // The icon's background, round as the splash shows it.
                 look?.background?.let { bg ->
-                    clipPath(disc) { drawImage(bg, dstSize = full, alpha = discFade, filterQuality = FilterQuality.Medium) }
+                    clipPath(disc) { drawImage(bg, dstSize = fullSize, alpha = discFade, filterQuality = FilterQuality.Medium) }
                 }
                 // The mark, in the icon's own colours (white on the classic black).
                 val fg = look?.foreground
-                if (fg != null) drawImage(fg, dstSize = full, alpha = 1f - window, filterQuality = FilterQuality.Medium)
+                if (fg != null) drawImage(fg, dstSize = fullSize, alpha = 1f - window, filterQuality = FilterQuality.Medium)
                 else drawPath(mark, Color.White, alpha = 1f - window)
-                // A band of light that runs across the icon once as it settles.
+                // A band of light that runs across the icon once as it settles,
+                // from the cached brushes: no allocation in the draw.
                 if (st in 0.05f..0.98f && d == 0f) {
-                    val x = -30f + 170f * st
-                    drawPath(
-                        mark,
-                        Brush.linearGradient(
-                            listOf(Color(0x00DADADA), Color(0xE6DADADA), Color(0x00DADADA)),
-                            start = Offset(x - 18f, 30f),
-                            end = Offset(x + 18f, 78f),
-                        ),
-                        blendMode = BlendMode.SrcAtop,
-                    )
+                    val step = (st * (glintBrushes.size - 1)).toInt().coerceIn(0, glintBrushes.size - 1)
+                    drawPath(mark, glintBrushes[step], blendMode = BlendMode.SrcAtop)
                 }
                 // Then the mark becomes a window onto the app.
                 if (window > 0f) drawPath(mark, Color.Black, alpha = window, blendMode = BlendMode.DstOut)
                 // Its edge outlines the window, so the way in shows even when the app behind is as
-                // dark as the field around it.
-                if (fade > 0f) drawPath(mark, rimColor, alpha = fade, style = rim)
+                // dark as the field around it. The rim arrives with the window and leaves with
+                // the fade: before the window opens the mark is the splash's mark, unoutlined.
+                val rimAlpha = window.coerceAtMost(fade)
+                if (rimAlpha > 0f) drawPath(mark, rimColor, alpha = rimAlpha, style = rimStroke)
             }
         }
     }
@@ -175,21 +209,42 @@ private fun averageInk(bitmap: android.graphics.Bitmap): Color? {
 }
 
 /**
- * Advances [target] over [ms] of counted frame time: each drawn frame
- * adds its real length, capped, so a late frame slows the phase instead
- * of skipping it forward.
+ * Advances [target] over [ms] of real time: progress is the frame's own
+ * timestamp measured from the phase's first frame, uncapped, so a late
+ * frame lands further along the path and the phase still ends on time.
  */
 private suspend fun runPhase(target: Animatable<Float, AnimationVector1D>, ms: Int, easing: Easing, onProgress: (Float) -> Unit = {}) {
-    var progress = 0f
-    var last = -1L
-    while (progress < 1f) {
-        val t = withFrameNanos { it }
-        if (last >= 0) progress += (t - last).coerceAtMost(25_000_000L).toFloat() / (ms * 1_000_000f)
-        last = t
-        target.snapTo(easing.transform(progress.coerceAtMost(1f)))
+    var startNanos = -1L
+    while (true) {
+        val frameNanos = withFrameNanos { it }
+        if (startNanos < 0L) startNanos = frameNanos
+        val progress = ((frameNanos - startNanos).toFloat() / (ms * 1_000_000f)).coerceIn(0f, 1f)
+        target.snapTo(easing.transform(progress))
         onProgress(target.value)
+        if (progress >= 1f) break
     }
     target.snapTo(1f)
+}
+
+/**
+ * Holds the mark motionless until [deadlineElapsedMs] on the
+ * elapsed-realtime clock, and not a frame longer: the wait is a plain
+ * timed delay of the remaining wall-clock time, so frame delivery —
+ * or a busy main thread elsewhere — cannot stretch it by counting.
+ * A deadline already past returns at once.
+ */
+private suspend fun awaitSettleDeadline(deadlineElapsedMs: Long) {
+    val remainingMs = deadlineElapsedMs - android.os.SystemClock.elapsedRealtime()
+    if (remainingMs > 0) delay(remainingMs)
+}
+
+/** The glint's band at fixed steps across the mark, built once. */
+private fun glintBrushes(): List<Brush> {
+    val colours = listOf(Color(0x00DADADA), Color(0xE6DADADA), Color(0x00DADADA))
+    return List(GLINT_STEPS) { step ->
+        val x = -30f + 170f * (step.toFloat() / (GLINT_STEPS - 1))
+        Brush.linearGradient(colours, start = Offset(x - 18f, 30f), end = Offset(x + 18f, 78f))
+    }
 }
 
 private fun smooth(from: Float, to: Float, x: Float): Float {
@@ -199,9 +254,11 @@ private fun smooth(from: Float, to: Float, x: Float): Float {
 
 /** The width of the white edge around the mark. */
 private val RIM = 2.5.dp
-private const val SETTLE_MS = 620
-private const val HOLD_MS = 60L
+/** Settle (the glint) and dive together: 300 + 900 = 1,200ms of real time, no hold between. */
+private const val SETTLE_MS = 300
 private const val DIVE_MS = 900
+/** Cached glint positions; one step is well under a frame's travel. */
+private const val GLINT_STEPS = 64
 /** How many times its size the mark grows to by the end of the dive, enough for its band to fill the screen. */
 private const val ZOOM = 90f
 /** The splash's round mask: 160dp of the 240dp icon, in [MARK_VIEWPORT] units. */

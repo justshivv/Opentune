@@ -31,7 +31,8 @@ fun ListeningHistoryScreen(contentPadding: PaddingValues, actions: SongActions, 
     val sorted = com.opentune.ui.home.rememberHomeDerived("history:ordered", records, initial = null as List<com.opentune.data.history.PlayRecord>?) {
         records.sortedByDescending { it.playedAt }.distinctBy { it.videoId }
     }
-    val ordered = sorted.orEmpty()
+    val hideExplicit = com.opentune.data.settings.AppSettings.library.collectAsState().value.hideExplicit
+    val ordered = remember(sorted, hideExplicit) { com.opentune.data.ContentFilter.records(sorted.orEmpty(), hideExplicit) }
     val songs = remember(ordered) { ordered.map { it.toSong() } }
     // One formatter for the page, not a new one for each row as it scrolls into view.
     val date = remember { java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM) }

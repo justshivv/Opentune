@@ -61,7 +61,8 @@ object DiscordRpc {
 
     enum class Status { Off, Connecting, Ready, Error }
 
-    private const val GATEWAY = "wss://gateway.discord.gg/?v=10&encoding=json"
+    /** Replaced in tests. */
+    internal var gatewayUrl = "wss://gateway.discord.gg/?v=10&encoding=json"
     private const val API = "https://discord.com/api/v10"
     /** The "Get OpenTune" button's page: the repository link the dashboard last set. */
     private val PROJECT_URL get() = com.opentune.data.config.RemoteConfig.current.github
@@ -91,6 +92,23 @@ object DiscordRpc {
     private val _status = MutableStateFlow(Status.Off)
     val status: StateFlow<Status> = _status.asStateFlow()
     private val _problem = MutableStateFlow<String?>(null)
+    private val _card = MutableStateFlow(DiscordCard.DEFAULT)
+    /** How the listener's card reads; the app's mark is never part of the choice. */
+    val card: StateFlow<DiscordCard> = _card.asStateFlow()
+    private val _now = MutableStateFlow<NowPlaying?>(null)
+    /** The song on the card right now, for the design page's live example. */
+    val now: StateFlow<NowPlaying?> = _now.asStateFlow()
+
+    fun setCard(card: DiscordCard) {
+        _card.value = card
+        prefs?.edit()?.putString("card", JSONObject().apply {
+            put("heading", card.heading); put("details", card.details); put("state", card.state)
+            put("quality", card.showQuality); put("album", card.showAlbum)
+            put("buttons", card.showButtons); put("progress", card.showProgress)
+            put("paused", card.pausedText)
+        }.toString())?.apply()
+        last?.let { update(it) }
+    }
     val problem: StateFlow<String?> = _problem.asStateFlow()
 
     /** OpenTune's own Discord application, from the build; empty in a build without one. */
@@ -100,16 +118,41 @@ object DiscordRpc {
         val p = context.getSharedPreferences("discord", Context.MODE_PRIVATE)
         prefs = p
         _enabled.value = p.getBoolean("enabled", true)
+        p.getString("card", null)?.let { saved ->
+            runCatching {
+                val j = JSONObject(saved)
+                _card.value = DiscordCard(
+                    heading = j.optString("heading", DiscordCard.DEFAULT.heading),
+                    details = j.optString("details", DiscordCard.DEFAULT.details),
+                    state = j.optString("state", DiscordCard.DEFAULT.state),
+                    showQuality = j.optBoolean("quality", true),
+                    showAlbum = j.optBoolean("album", true),
+                    showButtons = j.optBoolean("buttons", true),
+                    showProgress = j.optBoolean("progress", true),
+                    pausedText = j.optString("paused", DiscordCard.DEFAULT.pausedText),
+                )
+            }
+        }
         val sealed = p.getString("account", null) ?: return
-        runCatching {
-            val json = JSONObject(sealer.open(sealed))
-            _account.value = Account(
-                json.getString("token"), json.getString("id"), json.getString("name"),
-                json.getString("username"), json.optString("avatar").takeIf { it.isNotBlank() },
-            )
-        }.onFailure {
-            Log.w(TAG, "Couldn't read the saved Discord account", it)
-            p.edit().remove("account").apply()
+        // Off the main thread: the phone's keystore can take long to answer.
+        scope.launch(Dispatchers.IO) {
+            val saved = runCatching {
+                val json = JSONObject(sealer.open(sealed))
+                Account(
+                    json.getString("token"), json.getString("id"), json.getString("name"),
+                    json.getString("username"), json.optString("avatar").takeIf { it.isNotBlank() },
+                )
+            }.onFailure { Log.w(TAG, "Couldn't read the saved Discord account", it) }.getOrNull()
+            withContext(Dispatchers.Main) {
+                // Signed in again, or out, meanwhile: that stands.
+                if (p.getString("account", null) != sealed || _account.value != null) return@withContext
+                if (saved == null) p.edit().remove("account").apply()
+                else {
+                    _account.value = saved
+                    // The song that started before the account was read.
+                    last?.let { update(it) }
+                }
+            }
         }
     }
 
@@ -178,6 +221,7 @@ object DiscordRpc {
     /** The song playing now, or null when nothing is; the card follows it. */
     fun update(now: NowPlaying?) {
         last = now
+        _now.value = now
         val account = _account.value ?: return
         if (!_enabled.value) return
         pending?.cancel()
@@ -232,9 +276,10 @@ object DiscordRpc {
     }
 
     /** "Paused · 3:39 / 8:27": where a paused song stands, and its length when known. */
-    internal fun pausedState(now: NowPlaying): String {
+    fun pausedState(now: NowPlaying, word: String = "Paused"): String {
         val at = com.opentune.data.connect.lengthText(now.positionMs.coerceAtLeast(0))
-        return if (now.durationMs > 0) "Paused · $at / ${com.opentune.data.connect.lengthText(now.durationMs)}" else "Paused · $at"
+        val label = word.ifBlank { "Paused" }
+        return if (now.durationMs > 0) "$label · $at / ${com.opentune.data.connect.lengthText(now.durationMs)}" else "$label · $at"
     }
 
     internal fun presence(token: String, now: NowPlaying): JSONObject {
@@ -245,21 +290,20 @@ object DiscordRpc {
         val image = art?.let { externalAsset(token, it) ?: it }
         // Discord heads the card with the activity's name, so the name carries the
         // song after the app's: "Listening to OpenTune · <title>", as LastWave's does.
-        val heading = if (now.title.isBlank()) APP_NAME else fit("$APP_NAME · ${now.title}", TEXT_MAX)
+        val card = _card.value
+        val heading = fit(card.fill(card.heading, now).ifBlank { APP_NAME }, TEXT_MAX)
         val activity = JSONObject()
             // A type-2 (Listening) activity, the way BitChord shows it: Discord heads
             // the card "Listening to OpenTune", draws the song's progress as a bar
             // from the timestamps, and puts details over state under the artwork.
             .put("name", heading)
             .put("type", 2)
-            .put("details", fit(if (rate != 1f) "${now.title} [${"%.2f".format(rate)}x]" else now.title, TEXT_MAX))
+            .put("details", fit(card.fill(card.details, now).let { if (rate != 1f) "$it [${"%.2f".format(rate)}x]" else it }, TEXT_MAX))
             // The artist, with the stream's quality after them when it's known —
             // or, while the song stands still, that it is paused and where:
             // "Paused · 3:39 / 8:27", the place it will go on from.
             .put("state", fit(
-                if (now.playing) listOfNotNull(now.artist.ifBlank { "Unknown artist" }, now.quality?.takeIf { it.isNotBlank() })
-                    .joinToString(" · ")
-                else pausedState(now),
+                if (now.playing) card.fill(card.state, now) else pausedState(now, card.pausedText),
                 TEXT_MAX,
             ))
             // 0 names the activity itself: the status line reads the name,
@@ -267,24 +311,25 @@ object DiscordRpc {
             // first, the same order the card's head shows.
             .put("status_display_type", 0)
             .put("assets", JSONObject().apply {
-                if (image != null) {
-                    put("large_image", image)
-                    // The app's mark on the cover's bottom corner, where Discord badges a card.
-                    put("small_image", externalAsset(token, LOGO_URL) ?: LOGO_URL)
-                    put("small_text", APP_NAME)
-                }
-                if (now.playing) now.album?.takeIf { it.isNotBlank() }?.let { put("large_text", fit(it, TEXT_MAX)) }
+                // The app's mark is never a choice: it badges the cover's
+                // corner on every card, and a song with no cover of its own
+                // wears the mark as its cover rather than going bare.
+                val logo = externalAsset(token, LOGO_URL) ?: LOGO_URL
+                put("large_image", image ?: logo)
+                put("small_image", logo)
+                put("small_text", APP_NAME)
+                if (now.playing && card.showAlbum) now.album?.takeIf { it.isNotBlank() }?.let { put("large_text", fit(it, TEXT_MAX)) }
             })
         // The timestamps are the card's clock: Discord runs the bar and the
         // counter from them. A song that is not playing — paused, or loading —
         // gets none, so its card stands still at the song instead of ticking
         // on without it or coming down.
-        if (now.playing && now.durationMs > 0) {
+        if (now.playing && now.durationMs > 0 && card.showProgress) {
             activity.put("timestamps", JSONObject()
                 .put("start", wall - (now.positionMs / rate).toLong())
                 .put("end", wall + ((now.durationMs - now.positionMs).coerceAtLeast(0) / rate).toLong()))
         }
-        if (com.opentune.data.isYouTubeId(now.videoId)) {
+        if (card.showButtons && com.opentune.data.isYouTubeId(now.videoId)) {
             activity.put("buttons", JSONArray().put(fit("Listen on YouTube Music", LABEL_MAX)).put(fit("Get NepTune", LABEL_MAX)))
             activity.put("metadata", JSONObject().put("button_urls", JSONArray().put(watch).put(PROJECT_URL)))
         }
@@ -355,14 +400,17 @@ object DiscordRpc {
             if (!ready) return
             val text = p.toString()
             if (text == delivered) return
-            if (socket?.send(JSONObject().put("op", 3).put("d", p).toString()) == true) delivered = text
+            if (socket?.send(JSONObject().put("op", 3).put("d", p).toString()) == true) {
+                if (delivered == null) Log.i(TAG, "First card sent on this connection")
+                delivered = text
+            }
         }
 
         @Synchronized
         private fun open() {
             if (closed) return
             _status.value = Status.Connecting
-            val request = Request.Builder().url(resumeUrl ?: GATEWAY).build()
+            val request = Request.Builder().url(resumeUrl ?: gatewayUrl).build()
             socket = Http.client.newWebSocket(request, object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
                     backoff = MIN_RETRY_MS
@@ -372,8 +420,15 @@ object DiscordRpc {
                     runCatching { onPayload(webSocket, JSONObject(text)) }.onFailure { Log.w(TAG, "Discord gateway payload", it) }
                 }
 
-                override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = lost(webSocket, code)
-                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) = lost(webSocket, -1)
+                // Discord hung up. Taken at once: the socket only counts as closed when this side
+                // closes too, and until then the card seemed to be showing for up to a minute and a half.
+                override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                    webSocket.close(if (code in 4000..4999) code else 1000, null)
+                    lost(webSocket, code, reason)
+                }
+                override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = lost(webSocket, code, reason)
+                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) =
+                    lost(webSocket, -1, listOfNotNull(t.javaClass.simpleName, response?.code?.let { "HTTP $it" }).joinToString(", "))
             })
         }
 
@@ -438,6 +493,7 @@ object DiscordRpc {
         }
 
         private fun sessionReady() {
+            Log.i(TAG, "Discord took the sign-in; the card can show")
             ready = true
             delivered = null
             _status.value = Status.Ready
@@ -452,8 +508,10 @@ object DiscordRpc {
         }
 
         @Synchronized
-        private fun lost(ws: WebSocket, code: Int) {
+        private fun lost(ws: WebSocket, code: Int, why: String) {
             if (ws !== socket) return
+            // Discord's own number and words for it: without them nobody can tell why a card doesn't show.
+            Log.w(TAG, "Discord closed the connection: ${if (code == -1) "no answer" else code.toString()}${if (why.isBlank()) "" else " ($why)"}")
             socket = null
             ready = false
             beats?.cancel()
@@ -462,7 +520,7 @@ object DiscordRpc {
                 // The token was refused: retrying with it never helps.
                 closed = true
                 _status.value = Status.Error
-                _problem.value = "Discord didn't accept the sign-in. Connect again."
+                _problem.value = "Discord turned this sign-in away, so nothing shows on your profile. Connecting again may not help."
                 return
             }
             if (code == -1) forget()

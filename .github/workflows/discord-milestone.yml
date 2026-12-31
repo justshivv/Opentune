@@ -163,10 +163,10 @@ jobs:
             exit 1
           fi
 
-          # Both desktop apps and the iPhone app, side by side, onto the new release.
+          # The desktop app and the iPhone app, side by side, onto the new release.
           failed=0
           ids=()
-          for wf in desktop-release.yml electron-desktop.yml ios.yml; do
+          for wf in electron-desktop.yml ios.yml; do
             if one="$(start "$wf" main -f tag="$tag")"; then ids+=("$wf:$one"); else failed=1; fi
           done
           for pair in "${ids[@]}"; do

@@ -6,9 +6,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Login
-import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -21,6 +18,7 @@ import com.opentune.data.history.History
 import com.opentune.data.library.LibraryCache
 import com.opentune.data.library.LibraryStore
 import com.opentune.i18n.Tr
+import com.opentune.ui.theme.AppIcons
 
 /* The Library tab and its pages: Liked songs, and a playlist made on the TV. */
 
@@ -39,7 +37,8 @@ fun LibraryScreen(nav: TvNav) {
     val local by LibraryStore.playlists.collectAsState()
     val remote by LibraryCache.playlists.collectAsState()
     val records by History.records.collectAsState()
-    val recents = remember(records) { History.recents(records, 30) }
+    val hideExplicit = com.opentune.data.settings.AppSettings.library.collectAsState().value.hideExplicit
+    val recents = remember(records, hideExplicit) { History.recents(com.opentune.data.ContentFilter.records(records, hideExplicit), 30) }
     // The account's playlists: what was kept shows at once, and this brings them up to date.
     LaunchedEffect(signedIn) { if (signedIn) runCatching { MusicRepository.libraryPlaylists() } }
 
@@ -48,7 +47,7 @@ fun LibraryScreen(nav: TvNav) {
             TvShelf("Your music") {
                 item(key = "liked") {
                     TvIconCard(
-                        "Liked songs", songCount(liked.size), Icons.Rounded.Favorite, { nav.open(Dest.Liked) },
+                        "Liked songs", songCount(liked.size), AppIcons.Favorite, { nav.open(Dest.Liked) },
                         color = LikedTile, focusKey = "mine/liked",
                     )
                 }
@@ -72,7 +71,7 @@ fun LibraryScreen(nav: TvNav) {
                 Text("YouTube Music playlists", style = TvType.Title)
                 Text("Sign in from Settings to see your YouTube Music playlists here.", style = TvType.Body, color = TvColors.TextDim)
                 Spacer(Modifier.height(TvSpace.M))
-                TvPillButton("Sign in", { nav.goTab(Dest.Settings) }, icon = Icons.AutoMirrored.Rounded.Login, focusKey = "signin")
+                TvPillButton("Sign in", { nav.goTab(Dest.Settings) }, icon = AppIcons.Login, focusKey = "signin")
             }
         }
         if (recents.isNotEmpty()) item(key = "recents") {
@@ -91,7 +90,8 @@ private val LikedTile = TvColors.Tiles[2]
 @Composable
 fun LikedScreen(nav: TvNav) {
     val liked by LibraryStore.liked.collectAsState()
-    val songs = remember(liked) { liked.map { it.toSong() } }
+    val hideExplicit = com.opentune.data.settings.AppSettings.library.collectAsState().value.hideExplicit
+    val songs = remember(liked, hideExplicit) { com.opentune.data.ContentFilter.allowed(liked.map { it.toSong() }, hideExplicit) }
     SongListPage(nav, "Liked songs", songCount(songs.size), songs, "Liked songs", "Press the heart while a song plays to keep it here.", art = songs.firstOrNull()?.thumbnailUrl)
 }
 
@@ -99,6 +99,7 @@ fun LikedScreen(nav: TvNav) {
 fun LocalPlaylistScreen(nav: TvNav, id: String) {
     val lists by LibraryStore.playlists.collectAsState()
     val list = lists.firstOrNull { it.id == id }
-    val songs = remember(list) { list?.songs?.map { it.toSong() }.orEmpty() }
+    val hideExplicit = com.opentune.data.settings.AppSettings.library.collectAsState().value.hideExplicit
+    val songs = remember(list, hideExplicit) { com.opentune.data.ContentFilter.allowed(list?.songs?.map { it.toSong() }.orEmpty(), hideExplicit) }
     SongListPage(nav, list?.name ?: "Playlist", songCount(songs.size), songs, list?.name ?: "Playlist", "This playlist is empty.", art = songs.firstOrNull()?.thumbnailUrl)
 }

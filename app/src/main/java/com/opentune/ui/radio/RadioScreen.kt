@@ -173,9 +173,14 @@ fun RadioScreen(contentPadding: PaddingValues, actions: SongActions, onBack: () 
         }
     }
 
-    fun play(station: Radio.Station) {
+    // The whole list being shown goes in the queue, starting at the station tapped,
+    // so the player's next and previous buttons move between stations.
+    fun play(list: List<Radio.Station>, station: Radio.Station) {
+        val stations = list.distinctBy { it.uuid }.ifEmpty { listOf(station) }
+        val start = stations.indexOfFirst { it.uuid == station.uuid }.coerceAtLeast(0)
+        Radio.queue(stations)
         Radio.played(station)
-        actions.playAll(listOf(station.toSong()), 0, false, "Radio")
+        actions.playAll(stations.map { it.toSong() }, start, false, "Radio")
     }
 
     if (adding) {
@@ -245,12 +250,12 @@ fun RadioScreen(contentPadding: PaddingValues, actions: SongActions, onBack: () 
                 }
             }
             if (favourites.isNotEmpty()) {
-                items(favourites, key = { "f:${it.uuid}" }) { StationRow(it, actions.currentVideoId == it.id, ::play) }
+                items(favourites, key = { "f:${it.uuid}" }) { StationRow(it, actions.currentVideoId == it.id, { s -> play(favourites, s) }) }
             }
             val others = recent.filterNot { r -> favourites.any { it.uuid == r.uuid } }
             if (others.isNotEmpty()) {
                 item { SectionHeader("Recently played") }
-                items(others, key = { "r:${it.uuid}" }) { StationRow(it, actions.currentVideoId == it.id, ::play) }
+                items(others, key = { "r:${it.uuid}" }) { StationRow(it, actions.currentVideoId == it.id, { s -> play(others, s) }) }
             }
             item { MissingStation(onAdd = { adding = true }, onSuggest = suggest) }
         } else if (query.isBlank() && view == RadioView.NearYou) {
@@ -305,6 +310,7 @@ fun RadioScreen(contentPadding: PaddingValues, actions: SongActions, onBack: () 
                 }
                 is Near.Failed -> item { ErrorState(n.message, onRetry = { attempt++ }) }
                 is Near.Done -> {
+                    val around = n.stations.map { it.station } + n.area
                     if (n.stations.isEmpty() && n.area.isEmpty()) {
                         item {
                             MessageState(
@@ -319,13 +325,13 @@ fun RadioScreen(contentPadding: PaddingValues, actions: SongActions, onBack: () 
                         val reach = Radio.formatDistance(n.stations.maxOf { it.distanceKm }).removePrefix("Under ")
                         item { SectionHeader("Live near you", subtitle = com.opentune.i18n.Tr.f("{0} stations within {1}", n.stations.size, reach)) }
                         items(n.stations, key = { "n:${it.station.uuid}" }) {
-                            StationRow(it.station, actions.currentVideoId == it.station.id, ::play, details = it.station.nearbyDetails(it.distanceKm))
+                            StationRow(it.station, actions.currentVideoId == it.station.id, { s -> play(around, s) }, details = it.station.nearbyDetails(it.distanceKm))
                         }
                     }
                     if (n.area.isNotEmpty()) {
                         item { SectionHeader(n.areaName?.let { com.opentune.i18n.Tr.f("More in {0}", it) } ?: com.opentune.i18n.Tr.t("More around you"), subtitle = "Listed for your area, without a map location") }
                         items(n.area, key = { "a:${it.uuid}" }) {
-                            StationRow(it, actions.currentVideoId == it.id, ::play, details = it.nearbyDetails(null))
+                            StationRow(it, actions.currentVideoId == it.id, { s -> play(around, s) }, details = it.nearbyDetails(null))
                         }
                     }
                     item { MissingStation(onAdd = { adding = true }, onSuggest = suggest) }
@@ -337,7 +343,7 @@ fun RadioScreen(contentPadding: PaddingValues, actions: SongActions, onBack: () 
                 is Load.Failed -> item { ErrorState(l.message, onRetry = { attempt++ }) }
                 is Load.Done -> {
                     if (l.stations.isEmpty()) item { MessageState(ImageVector.vectorResource(AppIcons.Radio), "No stations found") }
-                    items(l.stations, key = { it.uuid }) { StationRow(it, actions.currentVideoId == it.id, ::play) }
+                    items(l.stations, key = { it.uuid }) { StationRow(it, actions.currentVideoId == it.id, { s -> play(l.stations, s) }) }
                 }
             }
         }

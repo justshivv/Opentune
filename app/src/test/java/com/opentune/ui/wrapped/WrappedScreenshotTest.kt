@@ -145,7 +145,7 @@ class WrappedScreenshotTest {
 
     /** How long after a page comes in it has settled. */
     private fun settled(slide: Slide) = when (slide) {
-        Slide.TOP_ARTIST -> 4_600L
+        Slide.TOP_ARTIST -> 500L + 2 * TEASE_MS + 2_400
         Slide.TOP_SONG -> 5_000L
         Slide.INTRO, Slide.MINUTES, Slide.GENRES -> 3_400L
         else -> 3_000L
@@ -167,7 +167,7 @@ class WrappedScreenshotTest {
             var at = 0L
             fun until(ms: Long) { compose.mainClock.advanceTimeBy(ms - at); at = ms }
             when (slide) {
-                Slide.TOP_ARTIST -> { until(900); save("$folder/${"%02d".format(i)}-teaser"); until(3_100); save("$folder/${"%02d".format(i)}-burst") }
+                Slide.TOP_ARTIST -> { until(900); save("$folder/${"%02d".format(i)}-teaser"); until(500L + 2 * TEASE_MS + 900); save("$folder/${"%02d".format(i)}-burst") }
                 Slide.TOP_SONG -> { until(1_300); save("$folder/${"%02d".format(i)}-card"); until(2_650); save("$folder/${"%02d".format(i)}-flip") }
                 Slide.INTRO -> { until(1_400); save("$folder/${"%02d".format(i)}-landing") }
                 else -> Unit
@@ -239,7 +239,7 @@ class WrappedScreenshotTest {
         // The artist lands with a thud and a scatter of specks 250ms after it.
         val artist = by.getValue(Slide.TOP_ARTIST)
         val thud = artist.first { it.second == Cue.THUD }.first
-        assertNear(500 + 2 * 850, thud)
+        assertNear(500 + 2 * TEASE_MS, thud)
         assertNear(thud.toInt() + 250, artist.first { it.second == Cue.SPARKLE }.first)
         // The song's card turns over with a rise into a click.
         assertNear(2_300, by.getValue(Slide.TOP_SONG).first { it.second == Cue.RISE }.first)

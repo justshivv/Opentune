@@ -30,6 +30,8 @@ internal object NativeAudio {
         fd: Int, endpoint: Int, feedbackEndpoint: Int, maxPacket: Int, feedbackPacket: Int,
         highSpeed: Boolean, packetsPerMs: Int, frameBytes: Int, rate: Int, ringMs: Int,
     ): Long
+    /** The speed the kernel reports for [fd] (2 full, 3 high, 5 super); 0 when it won't say. */
+    @JvmStatic external fun usbSpeed(fd: Int): Int
     @JvmStatic external fun usbWrite(handle: Long, buffer: ByteBuffer, offset: Int, frames: Int): Int
     @JvmStatic external fun usbPlay(handle: Long, on: Boolean)
     @JvmStatic external fun usbFlush(handle: Long)

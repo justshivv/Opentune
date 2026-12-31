@@ -3,7 +3,10 @@ package com.opentune.playback
 import com.opentune.data.library.SongRef
 import com.opentune.data.model.QueueTier
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class QueueStoreTest {
@@ -14,6 +17,30 @@ class QueueStoreTest {
     fun aShortQueueIsKeptWhole() {
         val saved = QueueStore.Saved(songs(50), index = 30, positionMs = 1_000)
         assertSame(saved, QueueStore.trimmed(saved, max = 200))
+    }
+
+    @Test
+    fun anAlbumRunsOnAfterARestartWhereItDidBefore() {
+        // An album shuffled while its third song played: turning shuffle off puts 4 after it again.
+        val saved = QueueStore.Saved(songs(5), index = 0, positionMs = 0, shuffle = true, mixed = true, places = listOf(3, 1, 4, null, null))
+        fun runsOn(from: Int, to: Int) = placeAfterRestart(saved, to) == placeAfterRestart(saved, from)!! + 1
+        assertTrue(runsOn(0, 2))
+        assertFalse(runsOn(0, 1))
+        // No place kept: shuffled, they run on from nothing.
+        assertFalse(runsOn(2, 3))
+        assertFalse(runsOn(3, 4))
+        // In the list's own order they need none.
+        assertNull(placeAfterRestart(saved.copy(shuffle = false, places = null), 1))
+        // Cut, each keeps its own.
+        val long = QueueStore.Saved(songs(500), index = 300, positionMs = 0, places = List(500) { it })
+        assertEquals((280 until 480).toList(), QueueStore.trimmed(long, max = 200).places)
+    }
+
+    @Test
+    fun aLongQueueKeepsTheOrderBeforeShuffleOfTheSongsItKeeps() {
+        val saved = QueueStore.Saved(songs(500), index = 300, positionMs = 0, shuffle = true, mixed = true, order = List(500) { "id${499 - it}" })
+        val kept = QueueStore.trimmed(saved, max = 200)
+        assertEquals(kept.songs.map { it.videoId }.reversed(), kept.order)
     }
 
     @Test

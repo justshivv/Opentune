@@ -83,7 +83,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
 import androidx.compose.ui.unit.sp
 import com.materialkolor.PaletteStyle
-import com.materialkolor.rememberDynamicColorScheme
 import com.opentune.data.MusicRepository
 import com.opentune.data.library.LibraryStore
 import com.opentune.data.library.SavedList
@@ -301,7 +300,7 @@ private fun ArtistTint(photoUrl: String?, content: @Composable () -> Unit) {
     val seed = rememberArtworkSeed(photoUrl?.takeIf { ui.artistPageTint })?.takeIf { ui.artistPageTint }
     val dark = base.background.luminance() < 0.5f
     // Always built, so the composition keeps its shape when the seed arrives.
-    val accents = rememberDynamicColorScheme(seedColor = seed ?: base.primary, isDark = dark, isAmoled = false, style = PaletteStyle.TonalSpot)
+    val accents = com.opentune.ui.theme.rememberScheme(seed ?: base.primary, dark = dark, black = false, style = PaletteStyle.TonalSpot)
     val scheme = if (seed == null) base else {
         val page = Color(artistPageColor(seed.toArgb(), dark))
         fun lift(f: Float) = lerp(page, base.onSurface, f)

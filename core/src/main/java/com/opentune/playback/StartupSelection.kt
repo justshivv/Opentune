@@ -40,6 +40,10 @@ internal class StartupSelection(
      * or JioSaavn, and its FLAC is fetched once it plays.
      */
     private val losslessNow: () -> Boolean = { true },
+    /** Whether the connection was too slow for lossless lately. */
+    private val tooSlow: () -> Boolean = ExternalStreams::slowHold,
+    /** Whether all of a file is on the phone, so it plays whatever the connection does. */
+    private val keptWhole: (ExternalStreams.Rendition) -> Boolean = { false },
     private val cached: (String) -> ExternalStreams.Rendition? = ExternalStreams::cached,
 ) {
     private val mutex = Mutex()
@@ -53,7 +57,7 @@ internal class StartupSelection(
             // A stream picked by hand in Search starts the song whatever the quality setting.
             val now = losslessNow()
             val ready = picked(song.videoId)?.takeIf { it.mimeType == null && (now || !it.lossless) }
-                ?: if (now && (maximum() || losslessWanted())) cached(song.videoId)?.takeIf { it.mimeType == null && it.lossless } else null
+                ?: if (maximum() || losslessWanted()) cached(song.videoId)?.takeIf { it.mimeType == null && it.lossless && (now && !tooSlow() || keptWhole(it)) } else null
             // The song starts on YouTube only if JioSaavn has no match or is slower than the budget; the lookup itself
             // carries on (see ExternalStreams.findJioSaavn) and the upgrade switches to it when it answers.
             val rendition = ready ?: if (maximum() || saavnWanted()) try {
@@ -83,6 +87,41 @@ internal fun withoutStartup(uri: Uri): Uri = uri.buildUpon().clearQuery().apply 
     }
 }.build()
 internal fun youtubeFallbackUri(id: String, upgraded: Boolean = false): Uri = streamUri(id, upgraded).buildUpon().appendQueryParameter("fallback", "youtube").build()
+
+/**
+ * [uri] as a settled audio address: its startup token is gone and a plain
+ * YouTube address carries the `fallback=youtube` mark, so rebuilding the item
+ * plays that same stream instead of starting a new [StartupSelection].
+ */
+internal fun settledAudioUri(uri: Uri): Uri {
+    val direct = withoutStartup(uri)
+    if (videoIdOf(direct) == null) return direct
+    if (externalStreamKeyOf(direct) != null) return direct
+    if (direct.getQueryParameter("fallback") != null) return direct
+    return direct.buildUpon().appendQueryParameter("fallback", "youtube").build()
+}
+
+/**
+ * The audio address video mode should use for [id], given the [stashed] item
+ * that was playing, its [selected] stream (null while still choosing), and a
+ * [cached] external rendition as fallback. It never returns a startup-tagged
+ * URI, so switching to video keeps the same audio stream without another
+ * [StartupSelection] or its JioSaavn lookup wait.
+ */
+internal fun videoAudioUri(
+    id: String,
+    stashed: Uri?,
+    selected: Uri?,
+    cached: ExternalStreams.Rendition?,
+): Uri {
+    if (stashed != null) {
+        if (selected != null && externalStreamKeyOf(selected) != null) return settledAudioUri(selected)
+        cached?.let { return externalStreamUri(id, it.key) }
+        return settledAudioUri(selected ?: stashed)
+    }
+    cached?.let { return externalStreamUri(id, it.key) }
+    return settledAudioUri(trackUri(id))
+}
 
 
 

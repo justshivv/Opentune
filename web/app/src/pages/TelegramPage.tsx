@@ -10,16 +10,16 @@ import { detailButton } from '@/components/music/DetailHeader';
 import { playList, shuffleList } from '@/components/music/play';
 import { EmptyState, LoadError, stateStyles } from '@/components/music/States';
 import { TrackList } from '@/components/music/TrackList';
-import { isDesktop } from '@/desktop/desktop';
 import { trackOfSong, useHasTelegram, useTelegram, useTelegramLibrary } from '@/desktop/telegram';
 import type { QueueSource } from '@/playback/queue/timeline';
 import { PlainSkeleton } from '@/skeletons/PageSkeletons';
 import { seeAllGrid, seeAllTracks } from './pageStyles';
 
 /**
- * Songs from the listener's Telegram chats, in the desktop app (TelegramLibraryScreen on the
- * phone): every song, or by album or artist. They play like any other song: the queue, seeking
- * and Now Playing are the same; the main process serves the file as it downloads.
+ * Songs from the listener's Telegram chats (TelegramLibraryScreen on the phone), in the desktop
+ * app and in the browser: every song, or by album or artist. They play like any other song: the
+ * queue, seeking and Now Playing are the same; the desktop's main process serves the file as it
+ * downloads, the browser plays it once its own TDLib has fetched it.
  */
 
 type Section = 'songs' | 'albums' | 'artists';
@@ -35,14 +35,26 @@ const href = (section: Section, id?: string) => (id ? `/telegram/${section}/${en
 export default function TelegramPage() {
   const params = useParams();
   const has = useHasTelegram();
-  const info = useTelegram();
+  // Opening the page starts Telegram in the browser, if it was set up here.
+  const info = useTelegram({ start: true });
   const library = useTelegramLibrary();
   const section = params.section ?? 'songs';
 
-  if (!isDesktop) return <Navigate to="/home" replace />;
   if (!isSection(section)) return <Navigate to="/telegram" replace />;
+  if (has === null) return <PlainSkeleton />;
   if (!has) return <EmptyState title="Telegram isn’t in this version of NepTune" />;
   if (!info) return <PlainSkeleton />;
+  if (info.state.step === 'starting' || info.state.step === 'unavailable') {
+    return (
+      <>
+        <PageHeader title="Telegram" />
+        <EmptyState
+          title={info.state.step === 'unavailable' ? 'Telegram isn’t available' : info.download?.loading ? 'Downloading Telegram’s library…' : 'Connecting to Telegram…'}
+          detail={info.state.step === 'unavailable' ? info.state.reason : undefined}
+        />
+      </>
+    );
+  }
   if (info.state.step !== 'ready') {
     return (
       <>

@@ -56,4 +56,11 @@ class PcmWordsTest {
         assertEquals(listOf(C.ENCODING_PCM_24BIT, C.ENCODING_PCM_32BIT, C.ENCODING_PCM_FLOAT), BitPerfectUsb.carriers(C.ENCODING_PCM_24BIT))
         assertEquals(C.ENCODING_PCM_16BIT, BitPerfectUsb.carriers(C.ENCODING_PCM_16BIT).first())
     }
+
+    @Test fun theDirectDriverAsksForAWordThatHoldsAFloatCarrier() {
+        assertEquals(16, BitPerfectUsb.directBits(C.ENCODING_PCM_16BIT))
+        assertEquals(24, BitPerfectUsb.directBits(C.ENCODING_PCM_24BIT))
+        assertEquals(24, BitPerfectUsb.directBits(C.ENCODING_PCM_FLOAT))
+        assertEquals(32, BitPerfectUsb.directBits(C.ENCODING_PCM_32BIT))
+    }
 }

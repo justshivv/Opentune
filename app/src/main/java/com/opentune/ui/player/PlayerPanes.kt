@@ -136,6 +136,7 @@ fun QueuePane(
     shuffled: Boolean = false,
     /** Apple Music's words for what comes after the queue. */
     appleWords: Boolean = false,
+    repeatMode: Int = Player.REPEAT_MODE_OFF,
     /** Empties Up Next, the song playing keeps on. */
     onClearUpNext: () -> Unit = {},
 ) {
@@ -268,10 +269,12 @@ fun QueuePane(
             Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(ImageVector.vectorResource(AppIcons.AllInclusive), null, Modifier.size(24.dp), tint = MaterialTheme.colorScheme.onSurface)
                 Column(Modifier.weight(1f).padding(start = 14.dp)) {
-                    Text(if (appleWords && autoplay && !shuffle && !shuffled && !smartShuffle) "AutoPlay" else "Up next",
+                    Text(if (appleWords && autoplay && repeatMode == Player.REPEAT_MODE_OFF && !shuffle && !shuffled && !smartShuffle) "AutoPlay" else "Up next",
                         style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     Text(
                         when {
+                            repeatMode == Player.REPEAT_MODE_ONE -> "This song will repeat"
+                            repeatMode == Player.REPEAT_MODE_ALL -> "The queue will repeat"
                             shuffle -> "Shuffled · turn shuffle off to reorder"
                             shuffled -> "Shuffled · drag to change the order"
                             smartShuffle -> "Smart shuffle · similar songs are marked with a sparkle"
@@ -686,7 +689,7 @@ private fun TrackingLine(
                 // the box above is its room, and only the room is reported on.
                 .layout { measurable, constraints ->
                     val placeable = measurable.measure(constraints.copy(maxWidth = androidx.compose.ui.unit.Constraints.Infinity))
-                    layout(minOf(placeable.width, constraints.maxWidth), placeable.height) { placeable.placeRelative(0, 0) }
+                    layout(minOf(placeable.width, constraints.maxWidth), placeable.height) { placeable.placeRelative(if (rtl) constraints.maxWidth - placeable.width else 0, 0) }
                 }
                 .onSizeChanged { full = it.width.toFloat() }
                 .graphicsLayer { translationX = -scroll.floatValue },

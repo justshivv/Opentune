@@ -25,11 +25,11 @@
             </LinearLayout>
             <LinearLayout android:layout_width="match_parent" android:layout_height="48dp" android:orientation="horizontal" android:gravity="center">
                 <ImageButton android:id="@+id/widget_previous" style="@style/WidgetButton" android:background="@drawable/widget_glass_button"
-                    android:src="@drawable/ic_widget_previous" android:contentDescription="@string/widget_previous" />
+                    android:src="@drawable/symbol_skip_previous_rounded" android:tint="#FFFFFFFF" tools:ignore="UseAppTint" android:contentDescription="@string/widget_previous" />
                 <ImageButton android:id="@+id/widget_play" style="@style/WidgetButton" android:layout_marginStart="12dp" android:layout_marginEnd="12dp" android:padding="8dp"
-                    android:background="@drawable/widget_glass_button" android:src="@drawable/ic_widget_play" android:contentDescription="@string/widget_play" />
+                    android:background="@drawable/widget_glass_button" android:src="@drawable/symbol_play_arrow_rounded" android:tint="#FFFFFFFF" tools:ignore="UseAppTint" android:contentDescription="@string/widget_play" />
                 <ImageButton android:id="@+id/widget_next" style="@style/WidgetButton" android:background="@drawable/widget_glass_button"
-                    android:src="@drawable/ic_widget_next" android:contentDescription="@string/widget_next" />
+                    android:src="@drawable/symbol_skip_next_rounded" android:tint="#FFFFFFFF" tools:ignore="UseAppTint" android:contentDescription="@string/widget_next" />
             </LinearLayout>
         </LinearLayout>
     </FrameLayout>

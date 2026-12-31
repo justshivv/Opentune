@@ -132,10 +132,18 @@ export function validateParams(method: string, value: unknown): void {
     case 'desktop.update':
     case 'desktop.checkUpdate':
     case 'desktop.installUpdate':
+    case 'desktop.localApiState':
+    case 'desktop.localApiRegenerateToken':
+    case 'desktop.localApiCopyToken':
       return;
     case 'desktop.setAutoUpdate':
+    case 'desktop.localApiSetEnabled':
     case 'lastfm.setScrobbling':
       if (typeof params.enabled !== 'boolean') fail('enabled must be true or false');
+      return;
+    case 'desktop.localApiSetPort':
+      if (params.port === undefined) fail('port is missing');
+      integer(params.port, 'port', 1024, 65535);
       return;
     case 'lastfm.setKeys':
       // Last.fm's keys are 32 hex characters; empty forgets them.

@@ -2,21 +2,68 @@ import { createPlaylist } from '@/data/music/api';
 import { CONNECT_PLAYLIST_TITLE, isConnectPlaylistTitle } from '@/data/music/library';
 import { getSignedInnertube } from '@/playback/youtube/innertube';
 import { ConnectGroup } from './group';
+import { ConnectInvite } from './invite';
 
 /**
- * Keeps the group's secret in the person's YouTube account, as
- * ConnectAccountSync.kt does on the phone: in the description of a private,
- * empty playlist named [TITLE], so every device signed in to it joins by itself.
+ * Lets every device signed in to the person's YouTube account join their group by
+ * itself, as ConnectAccountSync.kt does on the phone: the description of a private,
+ * empty playlist named [TITLE] keeps the group's account invite. Not the secret: a
+ * device that finds the invite knocks, and a device of the group lets it in. Playlists
+ * from before kept the secret itself (`v1`); those are still read, and the invite
+ * replaces the secret.
  */
 export const TITLE = CONNECT_PLAYLIST_TITLE;
-const PREFIX = 'opentune-connect:v1:';
+const PREFIX = 'opentune-connect:v2:';
+/** The invite's bytes, and after a colon which of the account's invites it is (none: the first). */
+const INVITE = /opentune-connect:v2:([A-Za-z0-9_-]{43})(?::([0-9]{1,6}))?/;
 const SECRET = /opentune-connect:v1:([A-Za-z0-9_-]{43})/;
+/**
+ * Groups left because their secret got out (their tags, which say nothing of the secret): their devices that
+ * come back follow without telling anyone under them, and don't change them again. Older versions read only
+ * the lines above, and ignore this one. As ConnectAccountSync.kt.
+ */
+const LEFT_PREFIX = 'opentune-connect:left:';
+const LEFT = /opentune-connect:left:([0-9a-f]{32}(?:,[0-9a-f]{32}){0,7})/;
+const TAG = /^[0-9a-f]{32}$/;
+/**
+ * The tag of the group whose invite it is, on a line of its own (older versions read only the invite's line):
+ * a device that knows that group was left doesn't knock there, and a device of a group left behind can't lead
+ * the others back into it through the account.
+ */
+const GROUP_PREFIX = 'opentune-connect:group:';
+const GROUP = /opentune-connect:group:([0-9a-f]{32})/;
+/** How many left groups the account names (the newest). */
+export const MAX_LEFT = 8;
 
-export const description = (group: ConnectGroup) =>
-  `Lets your NepTune devices find each other. Keep it private; deleting it only stops them joining by themselves.\n${PREFIX}${group.encoded}`;
+/** What the account keeps: the invite (and which), or (from before invites) the group's secret itself, each base64url. */
+export type Kept = { invite: string; epoch: number; left: string[]; group?: string } | { secret: string };
 
-/** The secret in any text from the playlist's page, or null. */
-export const secretIn = (text: string): string | null => SECRET.exec(text)?.[1] ?? null;
+export async function description(group: ConnectGroup, epoch = 0, left: string[] = []): Promise<string> {
+  const named = left.filter((t, i) => TAG.test(t) && left.indexOf(t) === i).slice(-MAX_LEFT);
+  return `Lets your NepTune devices find each other. Keep it private; deleting it only stops them joining by themselves.\n${PREFIX}${(await ConnectInvite.forAccount(group, epoch)).bare}${epoch > 0 ? `:${epoch}` : ''}`
+    + `\n${GROUP_PREFIX}${group.tag}`
+    + (named.length ? `\n${LEFT_PREFIX}${named.join(',')}` : '');
+}
+
+/** What any text from the playlist's page keeps, or null. */
+export function keptIn(text: string): Kept | null {
+  const m = INVITE.exec(text);
+  if (m) {
+    const group = GROUP.exec(text)?.[1];
+    return { invite: m[1]!, epoch: Number(m[2] ?? 0), left: LEFT.exec(text)?.[1]?.split(',') ?? [], ...(group ? { group } : {}) };
+  }
+  const secret = SECRET.exec(text)?.[1];
+  return secret ? { secret } : null;
+}
+
+/**
+ * What a browser does on finding a secret from before invites ([kept], which a device not updated yet
+ * writes back) where its own group is [mine] (made first if it had none), as ConnectAccountSync.afterOldSecret:
+ * its own group's invite goes back in the account, and whether this group's secret was in the account in the
+ * clear (to be changed). The secret found is never joined: it was in the clear, and may be one left because of
+ * that, written back by a device that missed the change.
+ */
+export const afterOldSecret = (mine: string, kept: string) => ({ write: mine, seen: mine === kept });
 
 type Json = Record<string, unknown>;
 const textOf = (v: unknown): string => {
@@ -51,26 +98,27 @@ async function find(): Promise<string | null> {
   return pick(page.data);
 }
 
-/** The group kept in the account (its secret), or null when there's none yet. */
-export async function readSecret(): Promise<string | null> {
+/** What the account keeps, or null when there's nothing yet. */
+export async function read(): Promise<Kept | null> {
   const id = await find();
   if (!id) return null;
   const yt = await getSignedInnertube();
   const page = await yt.actions.execute('/browse', { browseId: id.startsWith('VL') ? id : `VL${id}`, client: 'YTMUSIC' });
-  return secretIn(JSON.stringify(page.data));
+  return keptIn(JSON.stringify(page.data));
 }
 
-/** Puts [group] in the account: the playlist made if it isn't there, its description changed if it is. */
-export async function write(group: ConnectGroup): Promise<void> {
+/** Puts [group]'s invite in the account: the playlist made if it isn't there, its description changed if it is. */
+export async function write(group: ConnectGroup, epoch = 0, left: string[] = []): Promise<void> {
   const id = await find();
+  const text = await description(group, epoch, left);
   if (!id) {
-    await createPlaylist(TITLE, [], description(group));
+    await createPlaylist(TITLE, [], text);
     return;
   }
   const yt = await getSignedInnertube();
   await yt.actions.execute('/browse/edit_playlist', {
     playlistId: id.replace(/^VL/, ''),
-    actions: [{ action: 'ACTION_SET_PLAYLIST_DESCRIPTION', playlistDescription: description(group) }],
+    actions: [{ action: 'ACTION_SET_PLAYLIST_DESCRIPTION', playlistDescription: text }],
     client: 'YTMUSIC',
   });
 }

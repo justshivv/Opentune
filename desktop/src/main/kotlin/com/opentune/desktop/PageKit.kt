@@ -267,7 +267,7 @@ internal fun PageSearchField(
                 keyboardOptions = KeyboardOptions(imeAction = if (onEnter != null) ImeAction.Done else ImeAction.Search),
                 keyboardActions = KeyboardActions(onDone = { onEnter?.invoke() }),
                 modifier = Modifier.fillMaxWidth().then(if (focus != null) Modifier.focusRequester(focus) else Modifier)
-                    .onFocusChanged { focused = it.isFocused }
+                    .typing().onFocusChanged { focused = it.isFocused }
                     .onPreviewKeyEvent { e ->
                         val enter = e.type == KeyEventType.KeyDown && (e.key == Key.Enter || e.key == Key.NumPadEnter)
                         if (enter && onEnter != null) { onEnter(); true } else false

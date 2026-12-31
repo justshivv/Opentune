@@ -143,7 +143,11 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 ?.let { com.opentune.ui.player.qualityStatusLabel(it, player.audioFormat.value, false) }
         }
         com.opentune.data.connect.Connect.attach(player)
-        viewModelScope.launch { player.connect() }
+        viewModelScope.launch {
+            // Starting the player held up a new install's first screens: there, in a quiet moment of the welcome.
+            com.opentune.data.Welcome.awaitQuiet()
+            player.connect()
+        }
         viewModelScope.launch { watchLyrics() }
         viewModelScope.launch {
             combine(player.currentSong, player.queue, player.upNext) { current, queue, next ->
@@ -178,14 +182,24 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             }
         }
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-            // Reading the cookie starts the WebView engine: off the main thread, and not at app start.
+            // Reading the cookie starts the WebView engine: off the main thread, and not at app
+            // start, so neither under the opening nor while a new install's Home first loads.
+            val welcomed = AppSettings.ui.value.welcome == com.opentune.data.settings.WelcomeState.DUE
+            com.opentune.data.Welcome.awaitDone()
+            com.opentune.data.OpeningGate.holding.first { !it }
+            if (welcomed) kotlinx.coroutines.delay(5_000)
             com.opentune.ui.spotify.SpotifyConnection.refresh()
-            com.opentune.ui.spotify.SpotifyConnection.syncPlaylists()
-            player.currentSong.distinctUntilChangedBy { it?.videoId }.collectLatest { song ->
+            com.opentune.ui.spotify.SpotifyConnection.syncIfDue()
+        }
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            // Again when one of these is switched on mid-song, not only from the next song.
+            combine(player.currentSong, AppSettings.ui) { song, ui ->
+                song to listOf(ui.albumCovers, ui.animatedCovers, ui.spotifyCanvas, ui.animatedCoversWifiOnly, ui.reduceAnimation)
+            }.distinctUntilChangedBy { (song, looks) -> song?.videoId to looks }.collectLatest { (song) ->
                 if (song == null || !com.opentune.data.covers.AlbumCovers.wants(song)) return@collectLatest
                 val ui = AppSettings.ui.value
                 // Clips are only fetched where they may play: motion allowed, and off mobile data when asked.
-                val moving = !ui.reduceAnimation && !(ui.animatedCoversWifiOnly && AppSettings.onMeteredNetwork())
+                val moving = !ui.reduceAnimation && !(ui.animatedCoversWifiOnly && AppSettings.offWifi())
                 val motion = moving && ui.animatedCovers
                 if (!ui.albumCovers && !motion && !(moving && ui.spotifyCanvas)) return@collectLatest
                 // A sharper cover found for this song before: straight away once it's shown to load,
@@ -208,8 +222,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                             if (warmArtwork(it)) betterCover.value = song.videoId to it
                         }
                     }
-                    if (motion && duration > 0) launch {
-                        com.opentune.data.covers.AppleMotionArt.forSong(song, duration)?.let { motionFound.value = song.videoId to it }
+                    if (motion) launch {
+                        // Waits as the Canvas below does: a song slow to start still gets its clip.
+                        val ms = if (duration > 0) duration else player.durationOf.first { (id, ms) -> id == song.videoId && ms > 0 }.second
+                        com.opentune.data.covers.AppleMotionArt.forSong(song, ms)?.let { motionFound.value = song.videoId to it }
                     }
                     if (moving && ui.spotifyCanvas) launch {
                         // Canvas waits for the length without the cap above: on a
@@ -350,15 +366,19 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    /** In someone else's room, picking a song sends it to the room rather than playing it here. */
-    private fun toRoom(song: Song?): Boolean = song != null && Together.room.value?.following == true && Together.suggest(song)
+    /**
+     * In someone else's room, picking a song sends it to the room rather than playing it here,
+     * and while the room is reconnecting it's kept to send, with a note saying so.
+     */
+    private fun toRoom(song: Song?): Boolean = song != null && Together.room.value?.guest == true && Together.suggest(song)
 
     /** With "Play on the device you control" on (see [Connect.sendPicks]): [send] puts it on the device playing; false otherwise. */
     private inline fun remotePick(send: () -> Boolean): Boolean = Connect.sendPicks.value && send()
 
     fun play(song: Song, source: String? = null) { if (!toRoom(song) && !remotePick { Connect.playOnRemote(listOf(song), 0) }) player.play(song, source) }
     /** Plays [song] as its music video from the start; in a room, as a song suggested to the host. */
-    fun playVideo(song: Song, source: String? = null): Boolean = !toRoom(song) && player.playVideo(song, source)
+    fun playVideo(song: Song, source: String? = null): Boolean =
+        !toRoom(song) && !remotePick { Connect.playOnRemote(listOf(song), 0) } && player.playVideo(song, source)
     fun playAll(songs: List<Song>, startIndex: Int = 0, shuffle: Boolean = false, source: String? = null, fromList: Boolean = true) {
         if (toRoom(songs.getOrNull(if (shuffle) 0 else startIndex))) return
         val remote = remotePick { if (shuffle) Connect.playOnRemote(songs.shuffled(), 0) else Connect.playOnRemote(songs, startIndex) }

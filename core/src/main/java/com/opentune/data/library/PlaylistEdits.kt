@@ -140,20 +140,24 @@ object PlaylistMerge {
      * [local] brought up to date with [remote], for changes made on YouTube
      * Music itself (another app, the website):
      *
-     *  - songs there that aren't here are added at the end, in its order;
+     *  - songs there that aren't here are added, each at its place there;
      *  - songs here that were on YouTube Music (they have a set-video-id) and
-     *    no longer are have been removed there, so they go here too;
+     *    no longer are have been removed there, so they go here too, once
+     *    [gone] agrees (see [MissingSongs]);
      *  - songs here it never had (not sent yet, or a file on this phone)
      *    stay;
      *  - the name, and who can see it, follow YouTube Music.
      *
-     * The order here is kept: moves made elsewhere aren't followed.
+     * The order is YouTube Music's, so a playlist reads here as it does there; moves made here
+     * have been sent by then. A song it doesn't have stays after the one it followed here.
+     * Without [follow] the order here is kept: just after a change was sent, YouTube Music can
+     * still answer with the order from before it.
      *
      * An empty answer for a playlist that has songs on YouTube Music is not
      * believed. It is far more likely a page that didn't load properly than
      * every song removed, and believing it would empty the playlist here.
      */
-    fun pull(local: LocalPlaylist, remote: RemotePlaylist): LocalPlaylist {
+    fun pull(local: LocalPlaylist, remote: RemotePlaylist, follow: Boolean = true, gone: (String) -> Boolean = { true }): LocalPlaylist {
         val there = LinkedHashMap<String, String?>()
         val fresh = LinkedHashMap<String, Song>()
         remote.songs.forEach {
@@ -172,7 +176,7 @@ object PlaylistMerge {
                         com.opentune.data.model.fullerArtist(s.artist, it.artist)
                     } ?: s.artist,
                 )
-                s.setVideoId != null -> null
+                s.setVideoId != null -> if (gone(s.videoId)) null else s
                 else -> s
             }
         }
@@ -180,9 +184,45 @@ object PlaylistMerge {
         val added = remote.songs.filter { have.add(it.videoId) }.map { SongRef.of(it).copy(setVideoId = it.setVideoId) }
         return local.copy(
             name = remote.title.ifBlank { local.name },
-            songs = kept + added,
+            songs = if (follow) inOrderOf(there.keys, kept, added) else kept + added,
             privacy = remote.privacy ?: local.privacy,
         )
+    }
+
+    /** [kept] and [added] in the order of [ids]; a song of [kept] not among them goes after the one it followed. */
+    private fun inOrderOf(ids: Collection<String>, kept: List<SongRef>, added: List<SongRef>): List<SongRef> {
+        val byId = (kept + added).groupBy { it.videoId }
+        // The songs only here, by the one of YouTube Music's before them (null: at the top).
+        val after = HashMap<String?, MutableList<SongRef>>()
+        var last: String? = null
+        for (s in kept) if (s.videoId in ids) last = s.videoId else after.getOrPut(last) { mutableListOf() } += s
+        return after[null].orEmpty() + ids.flatMap { id -> byId[id].orEmpty() + after[id].orEmpty() }
+    }
+}
+
+/**
+ * Songs of a linked playlist that YouTube Music's answer came without. One answer isn't
+ * believed: right after a song is added, or when a page is cut short, YouTube Music can
+ * answer without songs that are there, and they were deleted here for it. A song goes
+ * once an answer at least [WAIT_MS] later is still without it.
+ */
+internal class MissingSongs(private val now: () -> Long = System::currentTimeMillis) {
+    private val since = HashMap<Pair<String, String>, Long>()
+
+    /** [songs] are there in the answer for [playlist]: whatever was missing of them isn't. */
+    fun seen(playlist: String, songs: Collection<String>) = songs.forEach { since.remove(playlist to it) }
+
+    /** Whether [song], not in the answer for [playlist], has been missing long enough to be gone. */
+    fun gone(playlist: String, song: String): Boolean {
+        val at = now()
+        val first = since.getOrPut(playlist to song) { at }
+        if (at - first < WAIT_MS) return false
+        since.remove(playlist to song)
+        return true
+    }
+
+    companion object {
+        const val WAIT_MS = 10 * 60_000L
     }
 }
 

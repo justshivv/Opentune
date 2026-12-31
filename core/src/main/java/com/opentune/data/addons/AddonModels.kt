@@ -17,7 +17,9 @@ class AddonStreamException(val reason: AddonStreamError) : IllegalArgumentExcept
 /** HTTP add-on wire protocol; no downloaded code is evaluated. */
 data class AddonManifest(val id: String, val name: String, val version: String,
     val downloads: Boolean = true, val outputRequired: Boolean = false,
-    val defaults: Map<String, String> = emptyMap(), val qualities: List<String> = emptyList()) {
+    val defaults: Map<String, String> = emptyMap(), val qualities: List<String> = emptyList(),
+    /** The add-on asked to be told which app is calling ("identifyClient"); no other add-on is told. */
+    val identifyClient: Boolean = false) {
     fun parameters(tier: String): Map<String, String> = defaults + ("quality" to matchTier(tier, qualities))
 }
 data class AddonTrack(val id: String, val title: String, val artist: String, val album: String?,
@@ -27,7 +29,10 @@ data class AddonStream(val url: String, val codec: String, val transport: String
     /** The add-on's id for the track and the tier it was asked at: what a new link for the same file is asked with. */
     val trackId: String = "", val tier: String = "") {
     val lossless get() = codec in setOf("flac", "alac", "pcm", "wav")
+    /** Dolby audio (AC-3, E-AC-3, Atmos): lossy, played only when the listener turned it on (see [DolbyAudio]). */
+    val dolby get() = DolbyAudio.isDolby(codec)
     val mimeType get() = when (transport) { "hls" -> "application/x-mpegURL"; "dash" -> "application/dash+xml"; else -> null }
+    // No extension for Dolby: it's for streaming, and downloads keep to lossless files.
     val extension get() = when (codec) { "flac" -> "flac"; "alac", "aac" -> "m4a"; "mp3" -> "mp3"; "opus" -> "ogg"; "pcm", "wav" -> "wav"; else -> null }
 }
 private fun JSONObject.text(key: String): String = opt(key)?.takeUnless { it == JSONObject.NULL }?.toString().orEmpty()
@@ -79,7 +84,8 @@ object AddonProtocol {
             } }
         } }
         return AddonManifest(id, root.text("name").ifBlank { id }.take(120), root.text("version").take(40),
-            flag(root.opt("allowDownloads")) ?: true, flag(root.opt("checkValidLossless")) ?: false, defaults, qualities)
+            flag(root.opt("allowDownloads")) ?: true, flag(root.opt("checkValidLossless")) ?: false, defaults, qualities,
+            flag(root.opt("identifyClient")) ?: false)
     }
     fun search(text: String): List<AddonTrack> {
         val tracks = JSONObject(text).optJSONArray("tracks") ?: error("The add-on returned an invalid search response.")
@@ -117,8 +123,8 @@ object AddonProtocol {
         return AddonStream(address, codec, transport, bits?.takeIf { it in 8..32 }, rate?.let { if (it < 1000) (it * 1000).toInt() else it.toInt() }?.takeIf { it in 8000..768000 }, bitrate?.let { if (it > 3000) (it / 1000).toInt() else it.toInt() })
     }
 
-    private val AUDIO_CODECS = setOf("flac", "alac", "wav", "pcm", "aac", "mp3", "opus")
-    private fun normalizedCodec(value: String): String = value.trim().lowercase(Locale.ROOT)
+    private val AUDIO_CODECS = setOf("flac", "alac", "wav", "pcm", "aac", "mp3", "opus") + DolbyAudio.CODECS
+    private fun normalizedCodec(value: String): String = DolbyAudio.codecOf(value) ?: value.trim().lowercase(Locale.ROOT)
         .substringBefore(';').trim().removePrefix("audio/").removePrefix("x-")
         .let { if (it == "mpeg") "mp3" else it }
 
@@ -131,11 +137,14 @@ object AddonProtocol {
         }
         // Use a concrete file extension before a vague lossless claim; never treat an MP3 as FLAC.
         url(address).pathSegments.last().substringAfterLast('.', "").lowercase(Locale.ROOT)
-            .takeIf { it in AUDIO_CODECS }?.let { return it }
+            .let { DolbyAudio.codecOf(it) ?: it }.takeIf { it in AUDIO_CODECS }?.let { return it }
         for (key in listOf("quality", "streamQuality", "audioQuality", "format")) {
             val label = r.text(key).trim().lowercase(Locale.ROOT).replace('_', ' ').replace('-', ' ')
             if (Regex("^(?:hi res\\s+)?(?:flac|lossless)\\b").containsMatchIn(label)) return "flac"
             if (Regex("^alac\\b").containsMatchIn(label)) return "alac"
+            // A Dolby label is a hint only: the first bytes are read before the file is taken.
+            if (Regex("\\b(?:dolby atmos|atmos)\\b").containsMatchIn(label)) return "eac3-joc"
+            if (Regex("\\b(?:dolby digital plus|ddp|e ac 3|eac3)\\b").containsMatchIn(label)) return "eac3"
         }
         return ""
     }

@@ -53,4 +53,14 @@ class PerformanceProfileTest {
         assertFalse(u.stillBackdrops)
         assertTrue(u.animatedCoversWifiOnly)
     }
+
+    @Test fun batterySaverRestsTheWaveformAndGivesItBack() {
+        val ui = InterfaceSettings(seekbarWaveform = true, coverGlow = true)
+        val saver = performanceApplied(ui, PlaybackSettings(), PerformanceProfile.BATTERY_SAVER)
+        assertFalse(saver.first.seekbarWaveform)
+        assertFalse(saver.first.coverGlow)
+        val (back, _) = performanceApplied(saver.first, saver.second, PerformanceProfile.PERFORMANCE)
+        assertTrue(back.seekbarWaveform)
+        assertTrue(back.coverGlow)
+    }
 }

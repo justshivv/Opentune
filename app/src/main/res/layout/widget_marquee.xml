@@ -34,7 +34,7 @@
                         android:layout_marginStart="3dp" android:textColor="#99141417" android:textSize="10sp" tools:text="5:29" />
                     <TextView android:importantForAccessibility="no" android:layout_width="0dp" android:layout_height="1dp" android:layout_weight="1" />
                     <ImageButton android:id="@+id/widget_play" android:layout_width="38dp" android:layout_height="38dp" android:padding="9dp" android:scaleType="fitCenter"
-                        android:background="@drawable/widget_marquee_play" android:src="@drawable/ic_widget_play" android:contentDescription="@string/widget_play" />
+                        android:background="@drawable/widget_marquee_play" android:src="@drawable/symbol_play_arrow_rounded" android:tint="#FFFFFFFF" tools:ignore="UseAppTint" android:contentDescription="@string/widget_play" />
                 </LinearLayout>
             </LinearLayout>
         </FrameLayout>

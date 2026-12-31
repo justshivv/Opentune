@@ -9,10 +9,11 @@ class SpotifySyncPillTest {
     private val idle = SpotifySync.Status()
 
     @Test fun saysWhatTheCheckIsDoingThenWhatItFound() {
-        assertEquals("Checking Spotify for changes…", spotifySyncLine(idle.copy(running = true, checking = true), false))
+        assertNull(spotifySyncLine(idle.copy(running = true, checking = true), false))
+        assertNull(spotifySyncLine(idle.copy(running = true), false))
         assertEquals("Updating Gym · 2 of 3", spotifySyncLine(idle.copy(running = true, current = "Gym", index = 2, count = 3), false))
         assertEquals("Updating Gym", spotifySyncLine(idle.copy(running = true, current = "Gym", index = 1, count = 1), false))
-        assertEquals("Up to date with Spotify", spotifySyncLine(idle, true))
+        assertNull(spotifySyncLine(idle, true))
         assertEquals("1 playlist updated", spotifySyncLine(idle.copy(changed = 1), true))
         assertEquals("4 playlists updated", spotifySyncLine(idle.copy(changed = 4), true))
     }

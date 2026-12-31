@@ -1,4 +1,4 @@
-import { newPrivateKey, publicKeyOf, RoomCode, RoomKey } from './crypto';
+import { AdmitKem, fromBase64, newPrivateKey, publicKeyOf, RoomCode, RoomKey, toBase64 } from './crypto';
 import { RelayPool, signedEvent, type NostrEvent } from './nostr';
 
 /*
@@ -10,16 +10,23 @@ import { RelayPool, signedEvent, type NostrEvent } from './nostr';
  */
 
 export const KIND = 21420;
+/**
+ * The relays every pool connects to, the ones least likely to be out of reach first, as
+ * Together.RELAYS in the app (which says why this order): only where a browser starts, as each then
+ * ranks them by what it meets itself. The same ones as in the app.
+ */
 export const RELAYS = [
   'wss://relay.primal.net',
   'wss://relay.snort.social',
-  'wss://relay.damus.io',
-  'wss://nos.lol',
-  'wss://nostr.mom',
-  'wss://relay.nostr.net',
-  'wss://nostr-pub.wellorder.net',
   'wss://offchain.pub',
+  'wss://nos.lol',
+  'wss://relay.damus.io',
+  'wss://nostr.mom',
+  'wss://nostr-pub.wellorder.net',
 ];
+
+/** For Connect and pairing, which offchain.pub no longer passes on for free: as Together.CONNECT_RELAYS in the app. */
+export const CONNECT_RELAYS = RELAYS.filter((url) => url !== 'wss://offchain.pub');
 
 /** A song as a room passes it around: enough for another device to play it. */
 export interface RoomTrack {
@@ -41,7 +48,8 @@ type State = {
   pos?: number; at?: number; next?: RoomTrack[]; members?: Member[]; open?: boolean;
 };
 type Msg =
-  | { t: 'hello'; name: string }
+  /** [kem]: the guest's ML-KEM key, base64 (see AdmitKem). */
+  | { t: 'hello'; name: string; kem?: string }
   | { t: 'here'; name: string }
   | { t: 'bye' }
   | State
@@ -51,7 +59,7 @@ type Msg =
   | { t: 'ask'; action: string; pos?: number; track?: RoomTrack | null }
   | { t: 'chat'; text: string }
   | { t: 'pending'; to: string; host: string }
-  | { t: 'admit'; to: string; key: string; epoch: number; host: string }
+  | { t: 'admit'; to: string; key: string; epoch: number; host: string; ct?: string }
   | { t: 'deny'; to: string; removed?: boolean; host?: string }
   | { t: 'voice'; id: string; seq: number; last?: boolean; live?: boolean };
 
@@ -111,6 +119,12 @@ export interface RoomPlayer {
 export interface Transport {
   start(): void;
   publish(event: NostrEvent): boolean;
+  /** Sends [event] only to those of [relays] it may go to now; to every relay when none of them is open. */
+  publishTo?(event: NostrEvent, relays: string[]): boolean;
+  /** The relays this browser hears on now (open, subscribed), in the pool's order. */
+  hearing?(): string[];
+  /** The relays an event may go to now (open, not refusing), the most dependable first. */
+  reachable?(): string[];
   close(): void;
 }
 export type TransportFactory = (filter: Record<string, unknown>, onEvent: (e: NostrEvent) => void, onConnected: (n: number) => void) => Transport;
@@ -119,6 +133,8 @@ const relays: TransportFactory = (filter, onEvent, onConnected) => new RelayPool
 export type Control = { kind: 'toggle' } | { kind: 'next' } | { kind: 'previous' } | { kind: 'seek'; ms: number };
 
 const HEARTBEAT_MS = 2_000;
+/** The same with nobody else in the room; whoever comes in is sent the state at once. As in the app. */
+const EMPTY_HEARTBEAT_MS = 10_000;
 const REQUEST_TIMEOUT_MS = 30_000;
 const HERE_MS = 10_000;
 const MEMBER_TIMEOUT_MS = 45_000;
@@ -152,6 +168,13 @@ export class RoomSession {
   private readonly requests = new Map<string, Seen>();
   private readonly members = new Map<string, Seen>();
   private readonly dropped = new Map<string, string>();
+  /** The ML-KEM key each guest knocked with, to let it in under (see RoomKey.wrapFor). */
+  private readonly kems = new Map<string, Uint8Array>();
+  /** This browser's, sent with its knock; made on first use. */
+  private ownKem: AdmitKem | null = null;
+  private get kem(): AdmitKem {
+    return (this.ownKem ??= AdmitKem.generate());
+  }
   private pool: Transport | null = null;
   private timers: ReturnType<typeof setInterval>[] = [];
   private sending: Promise<void> = Promise.resolve();
@@ -284,7 +307,7 @@ export class RoomSession {
       const now = Date.now();
       const sent = this.lastSent;
       const jumped = !!sent?.track && Math.abs(this.player.positionMs() - targetPosition(sent, now, 0)) > 2_000;
-      if (jumped || now - this.lastSentLocal > HEARTBEAT_MS) this.sendState();
+      if (jumped || now - this.lastSentLocal > (this.members.size ? HEARTBEAT_MS : EMPTY_HEARTBEAT_MS)) this.sendState();
       let changed = false;
       for (const [id, r] of this.requests) if (now - r.lastSeen > REQUEST_TIMEOUT_MS) { this.requests.delete(id); changed = true; }
       if (changed) this.update({ requests: this.requestList() });
@@ -316,8 +339,10 @@ export class RoomSession {
   }
 
   private async admit(id: string) {
-    const wrapped = await this.roomKey?.wrapFor(this.key, id).catch(() => null);
-    if (wrapped) this.send({ t: 'admit', to: id, key: wrapped, epoch: this.epoch, host: this.myName });
+    const wrapped = await this.roomKey?.wrapFor(this.key, id, this.kems.get(id)).catch(() => null);
+    if (wrapped) {
+      this.send({ t: 'admit', to: id, key: wrapped.key, epoch: this.epoch, host: this.myName, ...(wrapped.ciphertext ? { ct: wrapped.ciphertext } : {}) });
+    }
   }
 
   private async letIn(id: string, name: string, now: number) {
@@ -405,6 +430,14 @@ export class RoomSession {
     switch (msg.t) {
       case 'hello': {
         const name = String(msg.name ?? 'Someone').slice(0, 30);
+        if (typeof msg.kem === 'string') {
+          try {
+            const k = fromBase64(msg.kem);
+            if (k.length === AdmitKem.PUBLIC_SIZE) this.kems.set(from, k);
+          } catch {
+            /* Not a key: let in under ECDH alone. */
+          }
+        }
         if (member) {
           await this.admit(from);
           this.sendState();
@@ -478,7 +511,7 @@ export class RoomSession {
       const now = Date.now();
       const listed = !!this.roomKey && !!this.last?.members?.some((m) => m.id === this.me);
       if (this.view.relays > 0) {
-        if (!listed || this.view.phase === 'lost') this.send({ t: 'hello', name: this.myName });
+        if (!listed || this.view.phase === 'lost') this.send({ t: 'hello', name: this.myName, kem: toBase64(this.kem.publicKey) });
         else if (now - this.lastHere >= HERE_MS) {
           this.send({ t: 'here', name: this.myName });
           this.lastHere = now;
@@ -517,7 +550,7 @@ export class RoomSession {
         break;
       case 'admit':
         if (msg.to === this.me && (!this.hostKey || from === this.hostKey) && msg.epoch >= this.epoch) {
-          const k = await RoomKey.unwrap(msg.key, this.key, from, this.code.tag);
+          const k = await RoomKey.unwrap(msg.key, this.key, from, this.code.tag, typeof msg.ct === 'string' ? msg.ct : undefined, this.kem);
           if (!k) return;
           this.hostKey = from;
           this.roomKey = k;

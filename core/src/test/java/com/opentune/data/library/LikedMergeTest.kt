@@ -74,4 +74,23 @@ class LikedMergeTest {
         val merged = keepLikedEdits(local("a", "b"), local("new", "b"), local("remote", "a", "b"))
         assertEquals(listOf("new", "remote", "b"), merged.map { it.videoId })
     }
+
+    @Test fun aSongLikedLongAgoElsewhereLandsAmongItsTimeNotOnTop() {
+        // The account's list, newest first: "new" known here, "old-pc" liked on the computer before "older".
+        val times = likedTimes(listOf("new", "old-pc", "older"), mapOf("new" to 5_000L, "older" to 1_000L), now = 9_000L)
+        assertEquals(1_001L, times["old-pc"])
+        assertEquals(setOf("old-pc"), times.keys)
+    }
+
+    @Test fun songsOlderThanAnyKnownGoUnderTheOldestInOrder() {
+        val times = likedTimes(listOf("known", "a", "b"), mapOf("known" to 1_000L), now = 9_000L)
+        assertTrue(times.getValue("a") > times.getValue("b"))
+        assertTrue(times.getValue("a") < 1_000L)
+    }
+
+    @Test fun aFirstSyncKeepsTheAccountsOrderUnderNow() {
+        val times = likedTimes(listOf("a", "b", "c"), emptyMap(), now = 9_000L)
+        assertTrue(times.getValue("a") > times.getValue("b") && times.getValue("b") > times.getValue("c"))
+        assertTrue(times.getValue("a") <= 9_000L)
+    }
 }

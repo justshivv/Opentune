@@ -1,14 +1,19 @@
 package com.opentune.playback
 
+import androidx.media3.common.Player
+
 /** A loaded stream may be playable even when a seamless two-player handoff is not. */
 internal enum class UpgradeBridgeResult { COMPLETED, READY_FOR_REPLACEMENT, UNAVAILABLE, ABORTED }
 
 /** Only overlap audio when very close. A small offset still upgrades, with separate fades. */
 internal enum class UpgradeAlignment { BLEND, SHORT_FADE, SEEK }
 
-/** Bound the entire alignment attempt, not each seek; a buffered stream can still replace. */
+/**
+ * Bound the entire alignment attempt, not each seek. Nothing is heard of it (the one being lined up is
+ * silent), so it has time for a few seeks on a slow phone or Bluetooth.
+ */
 internal suspend fun boundedUpgradeAlignment(
-    timeoutMs: Long = 1_200L,
+    timeoutMs: Long = 5_000L,
     align: suspend () -> UpgradeAlignment,
 ): UpgradeAlignment = kotlinx.coroutines.withTimeoutOrNull(timeoutMs) { align() } ?: UpgradeAlignment.SEEK
 
@@ -16,6 +21,62 @@ internal fun upgradeAlignment(driftMs: Long): UpgradeAlignment = when (driftMs) 
     in -20L..20L -> UpgradeAlignment.BLEND
     in -250L..250L -> UpgradeAlignment.SHORT_FADE
     else -> UpgradeAlignment.SEEK
+}
+
+/**
+ * Moves the silent follower into step with the leader, in at most [tries] seeks. [drift] waits for the
+ * follower to be sounding and says how far ahead it is, null when it isn't playing; [seek] moves it to
+ * the leader's place plus a lead. The lead covers the time a seek takes to sound, so what's measured
+ * after a seek corrects it. What's measured before the first one ([sought] false) is only how far the
+ * song went on while the follower loaded: taken for the seek's time, it put the follower seconds ahead.
+ */
+internal suspend fun alignFollower(
+    tries: Int,
+    firstLeadMs: Long,
+    sought: Boolean,
+    drift: suspend () -> Long?,
+    seek: (leadMs: Long) -> Unit,
+): UpgradeAlignment {
+    var lead = firstLeadMs
+    var landed = sought
+    repeat(tries) {
+        val off = drift() ?: return UpgradeAlignment.SEEK
+        val alignment = upgradeAlignment(off)
+        if (alignment != UpgradeAlignment.SEEK) return alignment
+        if (landed) lead = (lead - off).coerceIn(0L, 2_000L)
+        seek(lead)
+        landed = true
+    }
+    return drift()?.let(::upgradeAlignment) ?: UpgradeAlignment.SEEK
+}
+
+/**
+ * Counts how often a better stream ran dry for a moment while it played, told of each of the player's
+ * states ([state]). Buffering the app or the listener caused doesn't count: a start, a seek ([moved]),
+ * the player prepared again, or a stop within [settleMs] of playing on from one of those.
+ */
+internal class ShortStalls(private val most: Int, private val withinMs: Long, private val settleMs: Long, private val clock: () -> Long) {
+    private var stream: String? = null
+    private var stops = emptyList<Long>()
+    private var movedAt = 0L
+    private var last = Player.STATE_IDLE
+    private var dry = false
+
+    fun moved() { movedAt = clock(); dry = false }
+
+    fun clear() { stops = emptyList() }
+
+    /** [stream] is the better stream playing, null for none to count. True once it has run dry too often to stay on. */
+    fun state(now: Int, playing: Boolean, stream: String?): Boolean {
+        if (now == Player.STATE_READY && !dry) moved()
+        dry = now == Player.STATE_BUFFERING && last == Player.STATE_READY && playing && clock() - movedAt > settleMs
+        last = now
+        if (!dry || stream == null) return false
+        val at = clock()
+        stops = (if (stream == this.stream) stops.filter { at - it < withinMs } else emptyList()) + at
+        this.stream = stream
+        return stops.size >= most
+    }
 }
 
 internal suspend fun performUpgradeHandoff(

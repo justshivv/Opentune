@@ -25,19 +25,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.QueueMusic
-import androidx.compose.material.icons.rounded.Devices
-import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.FavoriteBorder
-import androidx.compose.material.icons.rounded.Lyrics
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Repeat
-import androidx.compose.material.icons.rounded.RepeatOne
-import androidx.compose.material.icons.rounded.Shuffle
-import androidx.compose.material.icons.rounded.SkipNext
-import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -85,6 +72,7 @@ import com.opentune.data.model.Song
 import com.opentune.i18n.Tr
 import com.opentune.playback.MeasuredBitrate
 import com.opentune.playback.dolbyName
+import com.opentune.ui.theme.AppIcons
 
 /*
  * Now Playing, made for a weak TV box: nothing on it moves on its own. The cover, the song and
@@ -256,26 +244,26 @@ private fun Controls(
     Box(Modifier.fillMaxWidth()) {
         // Where the music plays, at the left: the one control about the devices, not the song.
         TvIconButton(
-            Icons.Rounded.Devices, "Play on", onDevices, Modifier.align(Alignment.CenterStart),
+            AppIcons.Devices, "Play on", onDevices, Modifier.align(Alignment.CenterStart),
             active = pane == Pane.Devices, focusKey = "np:devices",
         )
         Row(Modifier.align(Alignment.Center), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(TvSpace.M)) {
-            TvIconButton(Icons.Rounded.Shuffle, "Shuffle", p::toggleShuffle, active = shuffle, focusKey = "np:shuffle")
-            TvIconButton(Icons.Rounded.SkipPrevious, "Previous", p::skipPrevious, focusKey = "np:previous")
+            TvIconButton(AppIcons.Shuffle, "Shuffle", p::toggleShuffle, active = shuffle, focusKey = "np:shuffle")
+            TvIconButton(AppIcons.SkipPrevious, "Previous", p::skipPrevious, focusKey = "np:previous")
             PlayPause(p, playFocus)
-            TvIconButton(Icons.Rounded.SkipNext, "Next", p::skipNext, focusKey = "np:next")
+            TvIconButton(AppIcons.SkipNext, "Next", p::skipNext, focusKey = "np:next")
             TvIconButton(
-                if (repeat == REPEAT_ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
+                if (repeat == REPEAT_ONE) AppIcons.RepeatOne else AppIcons.Repeat,
                 if (repeat == REPEAT_ONE) "Repeat one" else "Repeat", p::cycleRepeat, active = repeat != REPEAT_OFF, focusKey = "np:repeat",
             )
         }
         Row(Modifier.align(Alignment.CenterEnd), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(TvSpace.M)) {
             TvIconButton(
-                if (liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, if (liked) "Unlike" else "Like",
+                if (liked) AppIcons.Favorite else AppIcons.FavoriteBorder, if (liked) "Unlike" else "Like",
                 { p.toggleLike(song) }, active = liked, activeTint = TvColors.Like, focusKey = "np:like",
             )
-            TvIconButton(Icons.Rounded.Lyrics, "Lyrics", onLyrics, active = pane == Pane.Lyrics, focusKey = "np:lyrics")
-            TvIconButton(Icons.AutoMirrored.Rounded.QueueMusic, "Queue", onQueue, active = pane == Pane.Queue, focusRequester = queueButton, focusKey = "np:queue")
+            TvIconButton(AppIcons.Lyrics, "Lyrics", onLyrics, active = pane == Pane.Lyrics, focusKey = "np:lyrics")
+            TvIconButton(AppIcons.QueueMusic, "Queue", onQueue, active = pane == Pane.Queue, focusRequester = queueButton, focusKey = "np:queue")
         }
     }
 }
@@ -285,7 +273,7 @@ private fun Controls(
 private fun PlayPause(p: TvPlayer, focus: FocusRequester) {
     val playing by p.isPlaying.collectAsState()
     TvIconButton(
-        if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (playing) "Pause" else "Play",
+        if (playing) AppIcons.Pause else AppIcons.PlayArrow, if (playing) "Pause" else "Play",
         p::togglePlayPause, primary = true, focusRequester = focus, focusKey = "np:play", entryFocus = true,
     )
 }

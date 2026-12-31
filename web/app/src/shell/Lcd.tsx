@@ -12,6 +12,7 @@ import { sizedArtwork } from '@/lib/artwork';
 import type { Track } from '@/data/music/types';
 import { usePlayer } from '@/state/player';
 import { useUi } from '@/state/ui';
+import { telegramFetchText, useTelegramFetch } from '@/telegram/host';
 import { useHasVideo } from '@/state/video';
 import { albumPageFor, artistPageFor } from './nowPlayingLinks';
 import { useScrubber } from './useScrubber';
@@ -104,6 +105,8 @@ export function Lcd() {
     return entry && entry.videoId === s.nowPlaying?.videoId ? entry : null;
   });
   const video = useHasVideo(nowPlaying?.videoId);
+  // A Telegram song in the browser downloads whole before it plays: how far it's got, under its name.
+  const fetching = useTelegramFetch((s) => (s.videoId !== null && s.videoId === nowPlaying?.videoId ? s : null));
   const context = useTrackContextMenu(
     track ??
       (nowPlaying
@@ -187,7 +190,15 @@ export function Lcd() {
           </span>
         ) : (
           <span className="truncate type-callout-medium text-secondary">
-            {artist ? <Credits videoId={videoId} line={artist} artists={track?.artists ?? []} /> : status === 'loading' ? 'Loading…' : ''}
+            {fetching ? (
+              <span aria-live="polite">{telegramFetchText(fetching)}</span>
+            ) : artist ? (
+              <Credits videoId={videoId} line={artist} artists={track?.artists ?? []} />
+            ) : status === 'loading' ? (
+              'Loading…'
+            ) : (
+              ''
+            )}
           </span>
         )}
       </div>

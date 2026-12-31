@@ -147,19 +147,26 @@ class LossyHoldBackTest {
         assertTrue(control.shouldContinueLoading(at(30, 30, loading = 0)))
     }
 
-    @Test fun savingAFlacIsFetchedHalfAMinuteAheadAndAQuarterWhilePaused() {
-        val control = saver({ true }, flac = "a")
-        assertTrue(control.shouldContinueLoading(at(30, 29, loading = 0)))
-        assertFalse(control.shouldContinueLoading(at(30, 30, loading = 0)))
+    @Test fun savingAFlacIsFetchedTwoMinutesAheadTooAndAQuarterOfAMinuteWhilePaused() {
+        val control = LossyHoldBack(wantsMore, 60_000_000L, 120_000_000L, flac = { it.mediaId == "a" }, playing = { "a" }, saving = { true }) { false }
+        assertTrue(control.shouldContinueLoading(at(30, 119, loading = 0)))
+        assertFalse(control.shouldContinueLoading(at(30, 120, loading = 0)))
+        assertFalse("a minute while it may be skipped", control.shouldContinueLoading(at(5, 60, loading = 0)))
+        assertTrue("on again with a minute and a half left", control.shouldContinueLoading(at(61, 89, loading = 0)))
         assertFalse(control.shouldContinueLoading(at(30, 15, loading = 0, playing = false)))
     }
 
     /** The next song's opening is still fetched in time to start it, or blend into it. */
-    @Test fun savingTheNextSongGetsItsFirstSeconds() {
+    @Test fun savingTheNextSongGetsItsFirstSecondsUntilTheTwoMinutesReachIntoIt() {
         val control = saver({ true })
-        // 20 s of a left, 25 s buffered: 5 s of b.
-        assertTrue(control.shouldContinueLoading(at(-20, 25, loading = 1)))
-        assertFalse(control.shouldContinueLoading(at(-20, 30, loading = 1)))
+        // 150 s of a left, 155 s buffered: 5 s of b.
+        assertTrue(control.shouldContinueLoading(at(-150, 155, loading = 1)))
+        assertFalse(control.shouldContinueLoading(at(-150, 160, loading = 1)))
+        // 20 s of a left: b too, up to two minutes in all.
+        assertTrue("on from its first seconds", control.shouldContinueLoading(at(-20, 30, loading = 1)))
+        assertTrue(control.shouldContinueLoading(at(-20, 79, loading = 1)))
+        assertFalse("a minute of it at most: it may be skipped", control.shouldContinueLoading(at(-20, 80, loading = 1)))
+        assertFalse(control.shouldContinueLoading(at(-70, 120, loading = 1)))
         assertTrue(control.shouldContinuePreloading(PlayerId.UNSET, streamed, androidx.media3.exoplayer.source.MediaSource.MediaPeriodId(1), 5_000_000L))
         assertFalse(control.shouldContinuePreloading(PlayerId.UNSET, streamed, androidx.media3.exoplayer.source.MediaSource.MediaPeriodId(1), 10_000_000L))
     }
@@ -170,7 +177,7 @@ class LossyHoldBackTest {
         assertTrue(control.shouldContinueLoading(at(-20, 100, loading = 1)))
         assertTrue(control.shouldContinuePreloading(PlayerId.UNSET, streamed, androidx.media3.exoplayer.source.MediaSource.MediaPeriodId(1), 60_000_000L))
         // A YouTube song ahead still gets only its first seconds.
-        assertFalse(saver({ true }, whole = { true }).shouldContinueLoading(at(-20, 100, loading = 1)))
+        assertFalse(saver({ true }, whole = { true }).shouldContinueLoading(at(-150, 160, loading = 1)))
     }
 
     @Test fun songsOnThePhoneAreNeverHeldForData() {
@@ -209,5 +216,60 @@ class LossyHoldBackTest {
         assertEquals(1, holds)
         control.shouldContinuePreloading(PlayerId.UNSET, streamed, androidx.media3.exoplayer.source.MediaSource.MediaPeriodId(1), 10_000_000L)
         assertEquals(2, holds)
+    }
+
+    // ---- Music video buffering -------------------------------------------------------
+
+    /** A one-song timeline whose item is [uri], as the player passes for a video item or its picture side. */
+    private fun videoTimeline(uri: android.net.Uri) = object : Timeline() {
+        val item = androidx.media3.common.MediaItem.Builder().setMediaId("a").setUri(uri).build()
+        override fun getWindowCount() = 1
+        override fun getWindow(windowIndex: Int, window: Window, defaultPositionProjectionUs: Long): Window =
+            window.set(windowIndex, item, null, C.TIME_UNSET, C.TIME_UNSET, C.TIME_UNSET, true, false, null, 0L, 200_000_000L, windowIndex, windowIndex, 0L)
+        override fun getPeriodCount() = 1
+        override fun getPeriod(periodIndex: Int, period: Period, setIds: Boolean): Period =
+            period.set(periodIndex, periodIndex, periodIndex, 200_000_000L, 0L)
+        override fun getIndexOfPeriod(uid: Any) = uid as? Int ?: C.INDEX_UNSET
+        override fun getUidOfPeriod(periodIndex: Int): Any = periodIndex
+    }
+
+    /** The main player's base load control, with its 15 minute time window and 48 MB byte target. */
+    private fun baseLoadControl() = androidx.media3.exoplayer.DefaultLoadControl.Builder()
+        .setBufferDurationsMsForStreaming(30_000, 15 * 60 * 1000, 500, 2_000)
+        .setTargetBufferBytes(48 * 1024 * 1024)
+        .setPrioritizeTimeOverSizeThresholds(true)
+        .build()
+
+    @Test fun aMusicVideoIsFetchedOnlyHalfAMinuteAhead() {
+        for (uri in listOf(videoOnlyUri("a"), videoStreamUri("a"))) {
+            val control = LossyHoldBack(baseLoadControl(), 60_000_000L) { false }
+            control.onPrepared(PlayerId.UNSET)
+            val video = videoTimeline(uri)
+            // Under the cap, the base load control still decides.
+            assertTrue(control.shouldContinueLoading(at(30, 29, loading = 0, timeline = video)))
+            // At the cap it stops, regardless of what the base control would allow.
+            assertFalse(control.shouldContinueLoading(at(30, 30, loading = 0, timeline = video)))
+            assertFalse(control.shouldContinueLoading(at(30, 120, loading = 0, timeline = video)))
+            // Once the buffer falls under the resume gap, fetching carries on.
+            assertTrue(control.shouldContinueLoading(at(30, 14, loading = 0, timeline = video)))
+            control.onStopped(PlayerId.UNSET)
+            control.onReleased(PlayerId.UNSET)
+        }
+    }
+
+    @Test fun audioSongsAreNotHeldToTheVideoCap() {
+        val control = LossyHoldBack(wantsMore, 60_000_000L) { false }
+        // At two minutes buffered, past the video cap, audio still follows the base control's answer.
+        assertTrue(control.shouldContinueLoading(at(30, 120, loading = 0, timeline = streamed)))
+    }
+
+    @Test fun savingDataASongThatJustStartedIsFetchedOnlyAMinuteAhead() {
+        val control = LossyHoldBack(wantsMore, 60_000_000L, saving = { true }) { false }
+        assertTrue(control.shouldContinueLoading(at(5, 59, loading = 0)))
+        assertFalse(control.shouldContinueLoading(at(5, 60, loading = 0)))
+        // Half a minute in it's likely to be heard through: two minutes ahead, as before.
+        assertTrue(control.shouldContinueLoading(at(31, 34, loading = 0)))
+        assertTrue(control.shouldContinueLoading(at(31, 119, loading = 0)))
+        assertFalse(control.shouldContinueLoading(at(31, 120, loading = 0)))
     }
 }

@@ -127,9 +127,22 @@ private enum class Tab(val route: String, val label: String, val iconRes: Int, v
 
 private const val SEARCH_ROUTE = "search"
 
+/**
+ * Whether the dock slides away on [route]: everywhere except the dock's own
+ * pages (Home, Radio, Podcasts, Library) and Search, which keep it.
+ */
+internal fun dockSlidesAwayOn(route: String?): Boolean =
+    route != null && route != SEARCH_ROUTE && Tab.entries.none { it.route == route }
+
+
+/** Mount chunks on a launch, in order: the root and its collectors, the pages, the chrome around them, the floating hosts. A stage at or past [MOUNT_HOSTS] is the whole app; every non-launch mount passes that. */
+internal const val MOUNT_ROOT = 1
+internal const val MOUNT_PAGES = 2
+internal const val MOUNT_CHROME = 3
+internal const val MOUNT_HOSTS = 4
 
 @Composable
-fun AppRoot(vm: PlayerViewModel) {
+fun AppRoot(vm: PlayerViewModel, mountStage: Int = Int.MAX_VALUE) {
     val nav = rememberNavController()
     // Pages opened by a tap, each once however fast the taps come (see PageOpener).
     val pages = remember(nav) { PageOpener({ nav.currentBackStackEntry?.id }, { nav.navigate(it) }) }
@@ -144,6 +157,11 @@ fun AppRoot(vm: PlayerViewModel) {
     // The docked player folded into its strip, on screens wide enough for one.
     var paneCollapsed by rememberSaveable { mutableStateOf(false) }
     var playerCovers by remember { mutableStateOf(false) }
+    // Pictures under the full player freeze while it covers
+    // their page and resume from the same pose under it.
+    LaunchedEffect(playerCovers) {
+        com.opentune.playback.PlaybackRequests.publishPageCovered(playerCovers)
+    }
     val haze = rememberHazeState()
     val uiScope = rememberCoroutineScope()
     val artistLookup = remember { java.util.concurrent.atomic.AtomicReference<kotlinx.coroutines.Job?>(null) }
@@ -200,7 +218,6 @@ fun AppRoot(vm: PlayerViewModel) {
     // is rarely started afresh.
     val appContext = androidx.compose.ui.platform.LocalContext.current
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current
-    val leaveFocusGuard = com.opentune.ui.components.rememberLeaveFocusGuard()
     var update by remember { mutableStateOf<com.opentune.data.UpdateCheck.Release?>(null) }
     LaunchedEffect(lifecycle) {
         lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
@@ -221,8 +238,9 @@ fun AppRoot(vm: PlayerViewModel) {
     }
     // After an update, once: what's changed.
     var whatsNew by remember { mutableStateOf<List<Pair<String, List<com.opentune.ui.components.WhatsNew.Note>>>>(emptyList()) }
+    LaunchedEffect(Unit) { com.opentune.data.library.AiShieldStore.init(appContext) }
     LaunchedEffect(Unit) { whatsNew = com.opentune.ui.components.WhatsNew.due(appContext, com.opentune.BuildConfig.VERSION_NAME) }
-    if (whatsNew.isNotEmpty() && update == null) {
+    if (mountStage >= MOUNT_HOSTS && whatsNew.isNotEmpty() && update == null) {
         com.opentune.ui.components.WhatsNewSheet(whatsNew, com.opentune.BuildConfig.VERSION_NAME, onDismiss = { whatsNew = emptyList() })
     }
     // Once a month each, after some days of use, a GitHub star or Discord invitation,
@@ -245,8 +263,11 @@ fun AppRoot(vm: PlayerViewModel) {
             invite?.let { com.opentune.ui.components.InviteCard(it, onDismiss = { askStar = false }) }
         }
     }
-    if (update == null) com.opentune.ui.connect.AccountSyncAsk()
-    update?.let { r ->
+    if (mountStage >= MOUNT_HOSTS && update == null) com.opentune.ui.connect.AccountSyncAsk()
+    if (mountStage >= MOUNT_HOSTS && update == null) com.opentune.ui.connect.AddonSyncAsk()
+    if (mountStage >= MOUNT_HOSTS) com.opentune.ui.connect.AddonArrivals()
+    if (mountStage >= MOUNT_HOSTS) com.opentune.ui.library.DownloadNoticeAsk()
+    if (mountStage >= MOUNT_HOSTS) update?.let { r ->
         com.opentune.ui.settings.UpdateDialog(
             r,
             onDismiss = { update = null },
@@ -256,14 +277,13 @@ fun AppRoot(vm: PlayerViewModel) {
     // An AerTune add link (opentune://add-source?url=...): the install sheet floats over
     // whatever page is showing — in the app, wherever the listener is.
     var addSourceLink by remember { mutableStateOf<String?>(null) }
-    addSourceLink?.let { link ->
+    if (mountStage >= MOUNT_HOSTS) addSourceLink?.let { link ->
         com.opentune.ui.settings.AddSourceSheet(link, onClose = { addSourceLink = null })
     }
 
-    // The opening animation, once per launch: the app comes forward out of
-    // the mark as the screen dives into it.
-    var opening by remember { mutableStateOf(!com.opentune.ui.components.Opening.played && chromeUi.openingAnimation && !chromeUi.reduceAnimation) }
-    var dive by remember { androidx.compose.runtime.mutableFloatStateOf(if (opening) 0f else 1f) }
+    // One opening reveal owns the launch, over the whole app; the app
+    // stands at rest under it and never rescales itself.
+    LaunchedEffect(Unit) { com.opentune.ui.components.Opening.played = true }
     val entry by nav.currentBackStackEntryAsState()
     val route = entry?.destination?.route
     var tab by rememberSaveable { mutableStateOf(Tab.HOME) }
@@ -294,6 +314,7 @@ fun AppRoot(vm: PlayerViewModel) {
     }
     LaunchedEffect(playbackError) { playbackError?.let { com.opentune.data.Pills.error(it) } }
     LaunchedEffect(Unit) { com.opentune.data.together.Together.notices.collect { com.opentune.data.Pills.info(it) } }
+    com.opentune.ui.cast.CastHandOffDialog()
     LaunchedEffect(Unit) { com.opentune.cast.Cast.messages.collect { com.opentune.data.Pills.info(it) } }
     // A newer pill cuts the one showing short, so a run of swipes doesn't queue up notes.
     LaunchedEffect(Unit) { com.opentune.ui.components.QueueNotices.messages.collect { com.opentune.data.Pills.done(it) } }
@@ -315,18 +336,19 @@ fun AppRoot(vm: PlayerViewModel) {
             playSong = { song, source -> vm.play(song, source) },
         )
     }
+    // Opened only on a video that plays here: in someone's room it's a suggestion to the host.
+    val openVideo: (com.opentune.data.model.Song, String) -> Unit = remember(vm) { { song, source ->
+        if (vm.playVideo(song, source)) {
+            if (!com.opentune.data.settings.AppSettings.ui.value.reduceAnimation) com.opentune.ui.components.PlayerMorph.openSheet()
+            playerOpen = true
+        }
+    } }
     val openItem: (ShelfItem) -> Unit = remember(nav, vm) { { item ->
         val browseId = item.browseId
         when {
             browseId != null -> nav.openBrowse(browseId)
             // A music video or live performance plays as a video, with the player open on it.
-            item.video -> item.toSong()?.let { song ->
-                // Opened only on a video that plays here: in someone's room it's a suggestion to the host.
-                if (vm.playVideo(song, "Home")) {
-                    if (!com.opentune.data.settings.AppSettings.ui.value.reduceAnimation) com.opentune.ui.components.PlayerMorph.openSheet()
-                    playerOpen = true
-                }
-            }
+            item.video -> item.toSong()?.let { song -> openVideo(song, "Home") }
             else -> item.toSong()?.let { vm.play(it, "Home") }
         }
     } }
@@ -345,7 +367,7 @@ fun AppRoot(vm: PlayerViewModel) {
             playNext = { id -> withSongs(id) { songs -> songs.asReversed().forEach(vm::playNext); com.opentune.data.Pills.done(com.opentune.i18n.Tr.f("{0} songs play next", songs.size)) } },
             addToQueue = { id -> withSongs(id) { songs -> songs.forEach(vm::addToQueue); com.opentune.data.Pills.done(com.opentune.i18n.Tr.f("{0} songs added to the queue", songs.size)) } },
             downloadAll = { id -> withCollection(id) { c ->
-                c.songs.forEach { com.opentune.data.download.Downloads.enqueue(appContext.applicationContext, it) }
+                com.opentune.data.download.Downloads.enqueueAll(appContext.applicationContext, c.songs)
                 // Kept as a list, so Downloads shows it under Playlists with its name and cover.
                 com.opentune.ui.library.DownloadedListInfo(c.browseId, c.title, c.subtitle, c.thumbnailUrl?.takeIf { it.isNotBlank() }).keepWhole(c.songs)
                 com.opentune.data.Pills.done(com.opentune.i18n.Tr.f("Downloading {0} songs", c.songs.size))
@@ -451,8 +473,15 @@ fun AppRoot(vm: PlayerViewModel) {
         )
     }
     // Links opened from outside: a song plays with its radio, anything else opens its page.
+    // The pages chunk mounts the NavHost, so a link that lands while the opening
+    // is still mounting the root (a second intent mid-opening, say) waits here,
+    // unconsumed, instead of navigating a graph that has not composed yet —
+    // which throws. Crossing into the pages chunk re-runs the effect on the
+    // same waiting link; later chunks do not, the gate key stays true.
     val incoming by Links.incoming.collectAsState()
-    LaunchedEffect(incoming) {
+    val pagesMounted = mountStage >= MOUNT_PAGES
+    LaunchedEffect(incoming, pagesMounted) {
+        if (!pagesMounted) return@LaunchedEffect
         when (val link = incoming) {
             is LinkTarget.Song -> {
                 vm.player.connected.first { it }
@@ -501,6 +530,7 @@ fun AppRoot(vm: PlayerViewModel) {
             is LinkTarget.TvRemote -> { playerOpen = false; com.opentune.ui.remote.RemoteCodes.pending.value = link.code; nav.navigate("tv-remote") { launchSingleTop = true } }
             is LinkTarget.Recognize -> { playerOpen = false; nav.navigate("recognize?listen=true") { launchSingleTop = true } }
             is LinkTarget.Player -> playerOpen = true
+            is LinkTarget.Downloads -> { playerOpen = false; nav.navigate("downloads") { launchSingleTop = true } }
             is LinkTarget.Search -> {
                 playerOpen = false
                 nav.navigate(SEARCH_ROUTE) { launchSingleTop = true }
@@ -520,7 +550,7 @@ fun AppRoot(vm: PlayerViewModel) {
                 vm.player.connected.first { it }
                 // As for Liked: straight after a cold start the downloads may not be read yet.
                 kotlinx.coroutines.withTimeoutOrNull(5_000) { com.opentune.data.download.Downloads.ready.first { it } }
-                val ready = com.opentune.data.download.Downloads.doneNow().map { it.song.toSong() }
+                val ready = com.opentune.data.download.Downloads.doneNow().filterNot { com.opentune.data.download.isSpoken(it) }.map { it.song.toSong() }
                 if (ready.isNotEmpty()) { vm.playAll(ready, 0, true, "Downloads"); playerOpen = true }
                 else com.opentune.data.Pills.info(com.opentune.i18n.Tr.t("No downloaded songs yet"))
             }
@@ -545,8 +575,7 @@ fun AppRoot(vm: PlayerViewModel) {
     val chromeVisible = chromeRoute && !playerCovers
     // With the Dock slides away setting on, pages that are destinations
     // in themselves lose the dock and Search to the mini player.
-    val dockAway = chromeUi.dockSlidesAway && (route == "liked" || route == "playlist/{id}" || route == "collection/{id}" ||
-            route == "artist/{id}" || route == "artist-items/{id}?params={params}&title={title}" || route == "settings?page={page}" || route == "history")
+    val dockAway = chromeUi.dockSlidesAway && dockSlidesAwayOn(route)
     // The window's size class picks the chrome. A fold or unfold only changes
     // what's around the pages: the NavHost and the player keep their place in
     // the tree, so neither starts over (the activity handles the size change
@@ -555,6 +584,14 @@ fun AppRoot(vm: PlayerViewModel) {
     val layout = appLayout(window.width.value.toInt(), window.height.value.toInt(), song != null, paneCollapsed, chromeUi.wideLayout, chromeUi.sidePlayer)
     // Docked beside the page, the player is never also opened over it.
     val sheetOpen = playerOpen && !layout.sidePlayer
+    val pullingPlayer by remember {
+        androidx.compose.runtime.derivedStateOf {
+            com.opentune.ui.components.PlayerMorph.pulling > 0f || com.opentune.ui.components.PlayerMorph.sheetAt > 0f
+        }
+    }
+    val leaveFocusGuard = com.opentune.ui.components.rememberLeaveFocusGuard(
+        covered = (sheetOpen && song != null) || pullingPlayer,
+    )
     com.opentune.ui.theme.SystemBars(if (sheetOpen) androidx.compose.ui.graphics.Color.Black else MaterialTheme.colorScheme.background)
     val currentLayout by androidx.compose.runtime.rememberUpdatedState(layout)
     LaunchedEffect(playerOpen) {
@@ -636,8 +673,14 @@ fun AppRoot(vm: PlayerViewModel) {
         // back to the tab would open Search instead. They and anything opened from them end the list.
         return stack.drop(at + 1).takeWhile { it.destination.route != SEARCH_ROUTE && it.destination.route?.startsWith("recognize") != true }.mapNotNull { e ->
             val template = e.destination.route ?: return@mapNotNull null
-            filledRoute(template, { name -> e.arguments?.get(name) }, Uri::encode)
+            // An invite is answered once, when its link is opened, not each time its page comes back.
+            filledRoute(template, { name -> e.arguments?.get(name).takeIf { name != "join" } }, Uri::encode)
         }
+    }
+    // A second tap on a page's back arrow while the page is on its way out went back twice, past Home
+    // to an empty screen. The page coming in only counts as here once it's in.
+    val goBack: () -> Unit = remember(nav) {
+        { if (nav.currentBackStackEntry?.lifecycle?.currentState?.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) == true) nav.popBackStack() }
     }
     val selectTab: (Int) -> Unit = { i ->
         // A tab chosen is somewhere new, not a way back to the player.
@@ -687,7 +730,8 @@ fun AppRoot(vm: PlayerViewModel) {
     // The tab pages' top-right pill (their own buttons and the account), held by the shell so it
     // stays put as the tabs change; each tab's root page says which buttons go in it.
     val tabPills = remember { com.opentune.ui.components.TabPillRegistry() }
-    val onTabRoot = dockTabs.any { it.route == route }
+    // Explore has no dock tab, but its header keeps the pill's room, so the pill stands there too.
+    val onTabRoot = dockTabs.any { it.route == route } || route == Tab.EXPLORE.route
 
     // Back on the first page while music plays: the app shrinks up into a pill at the
     // top, towards the notification's player, and goes to the background. Coming
@@ -719,11 +763,6 @@ fun AppRoot(vm: PlayerViewModel) {
     ) {
         com.opentune.ui.components.ConnectionBanner(
             Modifier.fillMaxSize().graphicsLayer {
-                if (dive < 1f) {
-                    val s = 1.14f - 0.14f * (1f - (1f - dive) * (1f - dive))
-                    scaleX = s
-                    scaleY = s
-                }
                 val p = leave.value
                 if (p > 0f) {
                     // Shrinking toward the top centre, cropped down to a pill as it goes.
@@ -772,300 +811,304 @@ fun AppRoot(vm: PlayerViewModel) {
                 ) {
                     // Round the pages, so an album or playlist page can grow out of its cover.
                     androidx.compose.animation.SharedTransitionLayout(Modifier.fillMaxSize()) {
-                    CompositionLocalProvider(com.opentune.ui.components.LocalSharedPages provides this, LocalPageBleed provides pageBleed) {
-                    val covers = com.opentune.ui.components.CoverMorph
-                    NavHost(
-                        navController = nav,
-                        startDestination = Tab.HOME.route,
-                        modifier = Modifier.fillMaxSize(),
-                        // The first appearance is no navigation: the opening page is simply
-                        // there, as if it had always been — it never flies in.
-                        enterTransition = {
-                            when {
-                                initialState.destination.route == targetState.destination.route -> androidx.compose.animation.EnterTransition.None
-                                covers.opens(targetState.id) -> PageMotion.growIn
-                                else -> PageMotion.enter(chromeUi.pageTransition, chromeUi.reduceAnimation)
-                            }
-                        },
-                        exitTransition = {
-                            when {
-                                initialState.destination.route == targetState.destination.route -> androidx.compose.animation.ExitTransition.None
-                                covers.opens(targetState.id) -> PageMotion.recede
-                                else -> PageMotion.exit(chromeUi.pageTransition, chromeUi.reduceAnimation)
-                            }
-                        },
-                        popEnterTransition = {
-                            when {
-                                initialState.destination.route == targetState.destination.route -> androidx.compose.animation.EnterTransition.None
-                                covers.closesInto(initialState.id, targetState.id) -> PageMotion.comeForward
-                                else -> PageMotion.popEnter(chromeUi.pageTransition, chromeUi.reduceAnimation)
-                            }
-                        },
-                        popExitTransition = {
-                            when {
-                                initialState.destination.route == targetState.destination.route -> androidx.compose.animation.ExitTransition.None
-                                covers.closesInto(initialState.id, targetState.id) -> PageMotion.growOut
-                                else -> PageMotion.popExit(chromeUi.pageTransition, chromeUi.reduceAnimation)
-                            }
-                        },
-                    ) {
-                        page(Tab.HOME.route) {
-                            HomeScreen(
-                                contentPadding = content,
-                                actions = actions,
-                                onItemClick = openItem,
-                                onOpenSettings = { pages.open("settings") },
-                                onRecognize = { pages.open("recognize") },
-                                covered = playerCovers,
-                                onOpenSpeedDial = { pages.open("speed-dial") },
-                            )
-                        }
-                        page("speed-dial") {
-                            com.opentune.ui.home.SpeedDialScreen(content, onItemClick = openItem, onBack = { nav.popBackStack() })
-                        }
-                        page(Tab.EXPLORE.route) {
-                            ExploreScreen(content, onMoodClick = openMood, onItemClick = openItem, onOpenSettings = { pages.open("settings") })
-                        }
-                        page(Tab.RADIO.route) {
-                            com.opentune.ui.radio.RadioMixesScreen(
-                                content,
-                                onItemClick = openItem,
-                                onOpenLiked = { pages.open("liked") },
-                                onOpenStations = { pages.open("radio") },
-                                onSignIn = { pages.open("login") },
-                                onOpenSettings = { pages.open("settings") },
-                            )
-                        }
-                        page(Tab.PODCASTS.route) {
-                            com.opentune.ui.podcasts.PodcastsScreen(content, actions, onOpenShow = { id -> pages.open("podcast/${Uri.encode(id)}") }, onOpenSettings = { pages.open("settings") },
-                                onOpenAudiobooks = { pages.open("audiobooks") }, onOpenLibrary = { pages.open("podcasts/library") })
-                        }
-                        page("podcasts/library") {
-                            com.opentune.ui.podcasts.PodcastLibraryScreen(content, actions, onBack = { nav.popBackStack() }, onOpenShow = { id -> pages.open("podcast/${Uri.encode(id)}") })
-                        }
-                        page("audiobooks") {
-                            com.opentune.ui.podcasts.AudiobooksScreen(content, onBack = { nav.popBackStack() }, onOpenBook = { id -> pages.open("audiobook/${Uri.encode(id)}") })
-                        }
-                        page("audiobook/{id}", listOf(navArgument("id") { type = NavType.StringType })) { e ->
-                            com.opentune.ui.podcasts.AudiobookScreen(e.arguments?.getString("id").orEmpty(), content, actions, onBack = { nav.popBackStack() })
-                        }
-                        page("podcast/{id}", listOf(navArgument("id") { type = NavType.StringType })) { e ->
-                            com.opentune.ui.podcasts.PodcastShowScreen(
-                                e.arguments?.getString("id").orEmpty(),
-                                content,
-                                actions,
-                                onBack = { nav.popBackStack() },
-                                onOpenShow = { id -> pages.open("podcast/${Uri.encode(id)}") },
-                            )
-                        }
-                        page(Tab.LIBRARY.route) {
-                            LibraryScreen(contentPadding = content, actions = actions, nav = libraryNav)
-                        }
-                        page(SEARCH_ROUTE) {
-                            SearchScreen(
-                                contentPadding = content,
-                                currentVideoId = song?.videoId,
-                                isPlaying = isPlaying,
-                                onPlay = { vm.play(it, "Search") },
-                                onPlayNext = vm::playNext,
-                                onAddToQueue = vm::addToQueue,
-                                onBrowse = { item: BrowseItem -> nav.openBrowse(item.browseId, item.type) },
-                                onRecognize = { pages.open("recognize") },
-                                onOpenList = { list ->
-                                    list.playlistId?.let { pages.open("playlist/${Uri.encode(it)}") } ?: list.browseId?.let { nav.openBrowse(it) }
-                                },
-                                explore = {
-                                    ExploreScreen(content, onMoodClick = openMood, onItemClick = openItem, showHeader = false)
-                                },
-                            )
-                        }
-                        page("settings?page={page}", listOf(navArgument("page") { type = NavType.StringType; nullable = true; defaultValue = null })) { e ->
-                            SettingsScreen(
-                                startPage = e.arguments?.getString("page"),
-                                contentPadding = content,
-                                onBack = { nav.popBackStack() },
-                                onOpenEqualizer = { pages.open("equalizer") },
-                                onOpenReplay = { pages.open("replay") },
-                                onOpenWrapped = { pages.open("wrapped") },
-                                onSignIn = { pages.open("login") },
-                                onOpenDownloads = { pages.open("downloads") },
-                                onOpenSpotify = { pages.open("import") },
-                                onOpenDevices = { pages.open("devices") },
-                                onOpenDiscord = { pages.open("discord-login") },
-                                onOpenConnect = { pages.open("connect") },
-                                onOpenTelegram = { pages.open("telegram") },
-                            )
-                        }
-                        page("discord-login") { entry ->
-                            LaunchedEffect(entry.id) {
-                                appContext.startActivity(com.opentune.ui.account.SignInActivity.intent(appContext, discord = true))
-                                if (nav.currentBackStackEntry == entry) nav.popBackStack()
-                            }
-                        }
-                        page("devices") {
-                            com.opentune.ui.settings.LinkDeviceScreen(
-                                content,
-                                onBack = { nav.popBackStack() },
-                                onSignIn = { pages.open("login") },
-                                onTogether = { pages.open("together") },
-                                onRemote = { pages.open("tv-remote") },
-                                onConnect = { pages.open("connect") },
-                            )
-                        }
-                        page(
-                            "connect?join={join}",
-                            arguments = listOf(androidx.navigation.navArgument("join") { nullable = true; defaultValue = null }),
-                        ) { entry ->
-                            com.opentune.ui.connect.ConnectScreen(content, entry.arguments?.getString("join"), onBack = { nav.popBackStack() })
-                        }
-                        page("tv-remote") {
-                            com.opentune.ui.remote.TvRemoteScreen(content, onBack = { nav.popBackStack() })
-                        }
-                        page("login") { entry ->
-                            LaunchedEffect(entry.id) {
-                                appContext.startActivity(com.opentune.ui.account.SignInActivity.intent(appContext))
-                                if (nav.currentBackStackEntry == entry) nav.popBackStack()
-                            }
-                        }
-                        page("downloads") { DownloadsScreen(content, actions, onBack = { nav.popBackStack() }, onOpenList = { id -> pages.open("downloaded/${Uri.encode(id)}") }) }
-                        page("downloaded/{id}", listOf(navArgument("id") { type = NavType.StringType })) { e ->
-                            com.opentune.ui.library.DownloadedListScreen(e.arguments?.getString("id").orEmpty(), content, actions, onBack = { nav.popBackStack() },
-                                onOpenOnline = { nav.openBrowse(it) }, onOpenPage = { pages.open(it) })
-                        }
-                        page("liked") {
-                            LikedScreen(content, actions, onBack = { nav.popBackStack() })
-                        }
-                        page("smart/{id}", listOf(navArgument("id") { type = NavType.StringType })) { e ->
-                            val id = e.arguments?.getString("id").orEmpty()
-                            // Only while it's the page showing: one deleted from its editor leaves on its own
-                            // once uncovered, and mustn't take the editor still sliding away with it.
-                            com.opentune.ui.library.SmartPlaylistScreen(id, content, actions, onBack = { if (nav.currentBackStackEntry == e) nav.popBackStack() },
-                                onEdit = { pages.open("smart-edit?id=${Uri.encode(id)}") },
-                                onOpenPlaylist = { copy -> pages.open("playlist/${Uri.encode(copy)}") })
-                        }
-                        page("smart-edit?id={id}", listOf(navArgument("id") { type = NavType.StringType; nullable = true; defaultValue = null })) { e ->
-                            val editing = e.arguments?.getString("id")
-                            com.opentune.ui.library.SmartPlaylistEditor(editing, content, onBack = { nav.popBackStack() }, onSaved = { saved ->
-                                nav.popBackStack()
-                                // A new one opens; an edited one is already under the editor.
-                                if (editing == null) nav.navigate("smart/${Uri.encode(saved)}")
-                            })
-                        }
-                        page("playlist/{id}", listOf(navArgument("id") { type = NavType.StringType }), grows = true) { e ->
-                            Box(Modifier.fillMaxSize().coverMorphPage(e.id).pageBleedPadding(pageBleed)) {
-                                LocalPlaylistScreen(e.arguments?.getString("id").orEmpty(), content, actions, onBack = { nav.popBackStack() })
-                            }
-                        }
-                        page("equalizer") { EqualizerScreen(content, onBack = { nav.popBackStack() }) }
-                        page("local") { LocalMusicScreen(content, actions, onBack = { nav.popBackStack() }) }
-                        page("history") { com.opentune.ui.library.ListeningHistoryScreen(content, actions, onBack = { nav.popBackStack() }) }
-                        page("profile") { com.opentune.ui.library.ListeningProfileScreen(content, onBack = { nav.popBackStack() }) }
-                        page("replay") { ReplayScreen(content, actions, onBack = { nav.popBackStack() }, onOpenWrapped = { pages.open("wrapped") }) }
-                        page("wrapped") { WrappedScreen(actions, onBack = { nav.popBackStack() }, player = vm.player) }
-                        page("recognize?listen={listen}", listOf(navArgument("listen") { type = NavType.BoolType; defaultValue = false })) { e ->
-                            com.opentune.ui.recognize.RecognizeScreen(
-                                content, onPlay = { vm.play(it, "Found by listening") }, onBack = { nav.popBackStack() },
-                                listenAtOnce = e.arguments?.getBoolean("listen") == true,
-                            )
-                        }
-                        page(
-                            "import?link={link}",
-                            listOf(navArgument("link") { type = NavType.StringType; nullable = true; defaultValue = null }),
-                        ) { e ->
-                            com.opentune.ui.spotify.ImportScreen(
-                                content,
-                                actions,
-                                initialLink = e.arguments?.getString("link"),
-                                onBack = { nav.popBackStack() },
-                                onOpenPlaylist = { id -> pages.open("playlist/${Uri.encode(id)}") },
-                                onOpenExportify = { appContext.startActivity(android.content.Intent(appContext, com.opentune.ui.spotify.ExportifyActivity::class.java)) },
-                            )
-                        }
-                        page("radio") { com.opentune.ui.radio.RadioScreen(content, actions, onBack = { nav.popBackStack() }) }
-                        page(
-                            "together?code={code}",
-                            arguments = listOf(androidx.navigation.navArgument("code") { nullable = true; defaultValue = null }),
-                        ) { entry ->
-                            com.opentune.ui.together.TogetherScreen(content, entry.arguments?.getString("code"), onBack = { nav.popBackStack() })
-                        }
-                        page("server") { ServerScreen(content, actions, serverNav, onBack = { nav.popBackStack() }) }
-                        page("telegram") {
-                            com.opentune.ui.telegram.TelegramScreen(content, onBack = { nav.popBackStack() },
-                                onPickChats = { pages.open("telegram/chats") }, onOpenLibrary = { pages.open("telegram/library") })
-                        }
-                        page("telegram/chats") { com.opentune.ui.telegram.TelegramChatPicker(content, onBack = { nav.popBackStack() }) }
-                        page("telegram/library") { com.opentune.ui.telegram.TelegramLibraryScreen(content, actions, telegramNav, onBack = { nav.popBackStack() }) }
-                        page("telegram/album/{id}", listOf(navArgument("id") { type = NavType.StringType })) { e ->
-                            com.opentune.ui.telegram.TelegramAlbumScreen(e.arguments?.getString("id").orEmpty(), content, actions, telegramNav, onBack = { nav.popBackStack() })
-                        }
-                        page("telegram/artist/{id}", listOf(navArgument("id") { type = NavType.StringType })) { e ->
-                            com.opentune.ui.telegram.TelegramArtistScreen(e.arguments?.getString("id").orEmpty(), content, actions, telegramNav, onBack = { nav.popBackStack() })
-                        }
-                        page("server/artists") { ServerArtistsScreen(content, serverNav, onBack = { nav.popBackStack() }) }
-                        page("server/album/{id}", listOf(navArgument("id") { type = NavType.StringType })) { e ->
-                            ServerAlbumScreen(e.arguments?.getString("id").orEmpty(), content, actions, onBack = { nav.popBackStack() }, onArtist = serverNav.artist)
-                        }
-                        page("server/artist/{id}", listOf(navArgument("id") { type = NavType.StringType })) { e ->
-                            ServerArtistScreen(e.arguments?.getString("id").orEmpty(), content, serverNav, onBack = { nav.popBackStack() })
-                        }
-                        page("server/playlist/{id}", listOf(navArgument("id") { type = NavType.StringType })) { e ->
-                            ServerPlaylistScreen(e.arguments?.getString("id").orEmpty(), content, actions, onBack = { nav.popBackStack() })
-                        }
-                        page("collection/{id}", listOf(navArgument("id") { type = NavType.StringType }), grows = true) { e ->
-                            Box(Modifier.fillMaxSize().coverMorphPage(e.id).pageBleedPadding(pageBleed)) {
-                                CollectionScreen(e.arguments?.getString("id").orEmpty(), content, actions, onBack = { nav.popBackStack() })
-                            }
-                        }
-                        page("artist/{id}", listOf(navArgument("id") { type = NavType.StringType })) { e ->
-                            ArtistScreen(
-                                e.arguments?.getString("id").orEmpty(), content, actions,
-                                onBack = { nav.popBackStack() },
-                                onItemClick = openItem,
-                                onShowAll = { shelf ->
-                                    shelf.moreBrowseId?.let { id ->
-                                        pages.open("artist-items/${Uri.encode(id)}?params=${Uri.encode(shelf.moreParams.orEmpty())}&title=${Uri.encode(shelf.title)}")
+                        CompositionLocalProvider(com.opentune.ui.components.LocalSharedPages provides this, LocalPageBleed provides pageBleed) {
+                            val covers = com.opentune.ui.components.CoverMorph
+                            if (mountStage >= MOUNT_PAGES) NavHost(
+                                navController = nav,
+                                startDestination = Tab.HOME.route,
+                                modifier = Modifier.fillMaxSize(),
+                                // The first appearance is no navigation: the opening page is simply
+                                // there, as if it had always been — it never flies in.
+                                enterTransition = {
+                                    when {
+                                        initialState.destination.route == targetState.destination.route -> androidx.compose.animation.EnterTransition.None
+                                        covers.opens(targetState.id) -> PageMotion.growIn
+                                        else -> PageMotion.enter(chromeUi.pageTransition, chromeUi.reduceAnimation)
                                     }
                                 },
-                            )
+                                exitTransition = {
+                                    when {
+                                        initialState.destination.route == targetState.destination.route -> androidx.compose.animation.ExitTransition.None
+                                        covers.opens(targetState.id) -> PageMotion.recede
+                                        else -> PageMotion.exit(chromeUi.pageTransition, chromeUi.reduceAnimation)
+                                    }
+                                },
+                                popEnterTransition = {
+                                    when {
+                                        initialState.destination.route == targetState.destination.route -> androidx.compose.animation.EnterTransition.None
+                                        covers.closesInto(initialState.id, targetState.id) -> PageMotion.comeForward
+                                        else -> PageMotion.popEnter(chromeUi.pageTransition, chromeUi.reduceAnimation)
+                                    }
+                                },
+                                popExitTransition = {
+                                    when {
+                                        initialState.destination.route == targetState.destination.route -> androidx.compose.animation.ExitTransition.None
+                                        covers.closesInto(initialState.id, targetState.id) -> PageMotion.growOut
+                                        else -> PageMotion.popExit(chromeUi.pageTransition, chromeUi.reduceAnimation)
+                                    }
+                                },
+                            ) {
+                                page(Tab.HOME.route) {
+                                    HomeScreen(
+                                        contentPadding = content,
+                                        actions = actions,
+                                        onItemClick = openItem,
+                                        onOpenSettings = { pages.open("settings") },
+                                        onRecognize = { pages.open("recognize") },
+                                        covered = playerCovers,
+                                        onOpenSpeedDial = { pages.open("speed-dial") },
+                                        onOpenDownloads = libraryNav.downloads,
+                                    )
+                                }
+                                page("speed-dial") {
+                                    com.opentune.ui.home.SpeedDialScreen(content, onItemClick = openItem, onBack = goBack)
+                                }
+                                page(Tab.EXPLORE.route) {
+                                    ExploreScreen(content, onMoodClick = openMood, onItemClick = openItem, onOpenSettings = { pages.open("settings") })
+                                }
+                                page(Tab.RADIO.route) {
+                                    com.opentune.ui.radio.RadioMixesScreen(
+                                        content,
+                                        onItemClick = openItem,
+                                        onOpenLiked = { pages.open("liked") },
+                                        onOpenStations = { pages.open("radio") },
+                                        onSignIn = { pages.open("login") },
+                                        onOpenSettings = { pages.open("settings") },
+                                    )
+                                }
+                                page(Tab.PODCASTS.route) {
+                                    com.opentune.ui.podcasts.PodcastsScreen(content, actions, onOpenShow = { id -> pages.open("podcast/${Uri.encode(id)}") }, onOpenSettings = { pages.open("settings") },
+                                        onOpenAudiobooks = { pages.open("audiobooks") }, onOpenLibrary = { pages.open("podcasts/library") })
+                                }
+                                page("podcasts/library") {
+                                    com.opentune.ui.podcasts.PodcastLibraryScreen(content, actions, onBack = goBack, onOpenShow = { id -> pages.open("podcast/${Uri.encode(id)}") })
+                                }
+                                page("audiobooks") {
+                                    com.opentune.ui.podcasts.AudiobooksScreen(content, onBack = goBack, onOpenBook = { id -> pages.open("audiobook/${Uri.encode(id)}") })
+                                }
+                                page("audiobook/{id}", listOf(navArgument("id") { type = NavType.StringType })) { e ->
+                                    com.opentune.ui.podcasts.AudiobookScreen(e.arguments?.getString("id").orEmpty(), content, actions, onBack = goBack)
+                                }
+                                page("podcast/{id}", listOf(navArgument("id") { type = NavType.StringType })) { e ->
+                                    com.opentune.ui.podcasts.PodcastShowScreen(
+                                        e.arguments?.getString("id").orEmpty(),
+                                        content,
+                                        actions,
+                                        onBack = goBack,
+                                        onOpenShow = { id -> pages.open("podcast/${Uri.encode(id)}") },
+                                    )
+                                }
+                                page(Tab.LIBRARY.route) {
+                                    LibraryScreen(contentPadding = content, actions = actions, nav = libraryNav)
+                                }
+                                page(SEARCH_ROUTE) {
+                                    SearchScreen(
+                                        contentPadding = content,
+                                        currentVideoId = song?.videoId,
+                                        isPlaying = isPlaying,
+                                        // A video result opens as its video, as on Home: it used to play over a still picture.
+                                        onPlay = { if (it.isVideo) openVideo(it, "Search") else vm.play(it, "Search") },
+                                        onPlayNext = vm::playNext,
+                                        onAddToQueue = vm::addToQueue,
+                                        onBrowse = { item: BrowseItem -> nav.openBrowse(item.browseId, item.type) },
+                                        onRecognize = { pages.open("recognize") },
+                                        onOpenList = { list ->
+                                            list.playlistId?.let { pages.open("playlist/${Uri.encode(it)}") } ?: list.browseId?.let { nav.openBrowse(it) }
+                                        },
+                                        explore = {
+                                            ExploreScreen(content, onMoodClick = openMood, onItemClick = openItem, showHeader = false)
+                                        },
+                                    )
+                                }
+                                page("settings?page={page}", listOf(navArgument("page") { type = NavType.StringType; nullable = true; defaultValue = null })) { e ->
+                                    SettingsScreen(
+                                        startPage = e.arguments?.getString("page"),
+                                        contentPadding = content,
+                                        onBack = goBack,
+                                        onOpenEqualizer = { pages.open("equalizer") },
+                                        onOpenReplay = { pages.open("replay") },
+                                        onOpenWrapped = { pages.open("wrapped") },
+                                        onSignIn = { pages.open("login") },
+                                        onOpenDownloads = { pages.open("downloads") },
+                                        onOpenSpotify = { pages.open("import") },
+                                        onOpenDevices = { pages.open("devices") },
+                                        onOpenDiscord = { pages.open("discord-login") },
+                                        onOpenConnect = { pages.open("connect") },
+                                        onOpenTelegram = { pages.open("telegram") },
+                                    )
+                                }
+                                page("discord-login") { entry ->
+                                    LaunchedEffect(entry.id) {
+                                        appContext.startActivity(com.opentune.ui.account.SignInActivity.intent(appContext, discord = true))
+                                        if (nav.currentBackStackEntry == entry) nav.popBackStack()
+                                    }
+                                }
+                                page("devices") {
+                                    com.opentune.ui.settings.LinkDeviceScreen(
+                                        content,
+                                        onBack = goBack,
+                                        onSignIn = { pages.open("login") },
+                                        onTogether = { pages.open("together") },
+                                        onRemote = { pages.open("tv-remote") },
+                                        onConnect = { pages.open("connect") },
+                                    )
+                                }
+                                page(
+                                    "connect?join={join}",
+                                    arguments = listOf(androidx.navigation.navArgument("join") { nullable = true; defaultValue = null }),
+                                ) { entry ->
+                                    val joining = remember(entry) { entry.arguments?.getString("join").takeIf { entry.savedStateHandle.get<Boolean>("joined") != true } }
+                                    LaunchedEffect(entry) { entry.savedStateHandle["joined"] = true }
+                                    com.opentune.ui.connect.ConnectScreen(content, joining, onBack = goBack)
+                                }
+                                page("tv-remote") {
+                                    com.opentune.ui.remote.TvRemoteScreen(content, onBack = goBack)
+                                }
+                                page("login") { entry ->
+                                    LaunchedEffect(entry.id) {
+                                        appContext.startActivity(com.opentune.ui.account.SignInActivity.intent(appContext))
+                                        if (nav.currentBackStackEntry == entry) nav.popBackStack()
+                                    }
+                                }
+                                page("downloads") { DownloadsScreen(content, actions, onBack = goBack, onOpenList = { id -> pages.open("downloaded/${Uri.encode(id)}") }) }
+                                page("downloaded/{id}", listOf(navArgument("id") { type = NavType.StringType })) { e ->
+                                    com.opentune.ui.library.DownloadedListScreen(e.arguments?.getString("id").orEmpty(), content, actions, onBack = goBack,
+                                        onOpenOnline = { nav.openBrowse(it) }, onOpenPage = { pages.open(it) })
+                                }
+                                page("liked") {
+                                    LikedScreen(content, actions, onBack = goBack)
+                                }
+                                page("smart/{id}", listOf(navArgument("id") { type = NavType.StringType })) { e ->
+                                    val id = e.arguments?.getString("id").orEmpty()
+                                    // Only while it's the page showing: one deleted from its editor leaves on its own
+                                    // once uncovered, and mustn't take the editor still sliding away with it.
+                                    com.opentune.ui.library.SmartPlaylistScreen(id, content, actions, onBack = { if (nav.currentBackStackEntry == e) nav.popBackStack() },
+                                        onEdit = { pages.open("smart-edit?id=${Uri.encode(id)}") },
+                                        onOpenPlaylist = { copy -> pages.open("playlist/${Uri.encode(copy)}") })
+                                }
+                                page("smart-edit?id={id}", listOf(navArgument("id") { type = NavType.StringType; nullable = true; defaultValue = null })) { e ->
+                                    val editing = e.arguments?.getString("id")
+                                    com.opentune.ui.library.SmartPlaylistEditor(editing, content, onBack = goBack, onSaved = { saved ->
+                                        nav.popBackStack()
+                                        // A new one opens; an edited one is already under the editor.
+                                        if (editing == null) nav.navigate("smart/${Uri.encode(saved)}")
+                                    })
+                                }
+                                page("playlist/{id}", listOf(navArgument("id") { type = NavType.StringType }), grows = true) { e ->
+                                    Box(Modifier.fillMaxSize().coverMorphPage(e.id).pageBleedPadding(pageBleed)) {
+                                        LocalPlaylistScreen(e.arguments?.getString("id").orEmpty(), content, actions, onBack = goBack)
+                                    }
+                                }
+                                page("equalizer") { EqualizerScreen(content, onBack = goBack) }
+                                page("local") { LocalMusicScreen(content, actions, onBack = goBack) }
+                                page("history") { com.opentune.ui.library.ListeningHistoryScreen(content, actions, onBack = goBack) }
+                                page("profile") { com.opentune.ui.library.ListeningProfileScreen(content, onBack = goBack) }
+                                page("replay") { ReplayScreen(content, actions, onBack = goBack, onOpenWrapped = { pages.open("wrapped") }) }
+                                page("wrapped") { WrappedScreen(actions, onBack = goBack, player = vm.player) }
+                                page("recognize?listen={listen}", listOf(navArgument("listen") { type = NavType.BoolType; defaultValue = false })) { e ->
+                                    com.opentune.ui.recognize.RecognizeScreen(
+                                        content, onPlay = { vm.play(it, "Found by listening") }, onBack = goBack,
+                                        listenAtOnce = e.arguments?.getBoolean("listen") == true,
+                                    )
+                                }
+                                page(
+                                    "import?link={link}",
+                                    listOf(navArgument("link") { type = NavType.StringType; nullable = true; defaultValue = null }),
+                                ) { e ->
+                                    com.opentune.ui.spotify.ImportScreen(
+                                        content,
+                                        actions,
+                                        initialLink = e.arguments?.getString("link"),
+                                        onBack = goBack,
+                                        onOpenPlaylist = { id -> pages.open("playlist/${Uri.encode(id)}") },
+                                        onOpenExportify = { appContext.startActivity(android.content.Intent(appContext, com.opentune.ui.spotify.ExportifyActivity::class.java)) },
+                                    )
+                                }
+                                page("radio") { com.opentune.ui.radio.RadioScreen(content, actions, onBack = goBack) }
+                                page(
+                                    "together?code={code}",
+                                    arguments = listOf(androidx.navigation.navArgument("code") { nullable = true; defaultValue = null }),
+                                ) { entry ->
+                                    com.opentune.ui.together.TogetherScreen(content, entry.arguments?.getString("code"), onBack = goBack)
+                                }
+                                page("server") { ServerScreen(content, actions, serverNav, onBack = goBack) }
+                                page("telegram") {
+                                    com.opentune.ui.telegram.TelegramScreen(content, onBack = goBack,
+                                        onPickChats = { pages.open("telegram/chats") }, onOpenLibrary = { pages.open("telegram/library") })
+                                }
+                                page("telegram/chats") { com.opentune.ui.telegram.TelegramChatPicker(content, onBack = goBack) }
+                                page("telegram/library") { com.opentune.ui.telegram.TelegramLibraryScreen(content, actions, telegramNav, onBack = goBack) }
+                                page("telegram/album/{id}", listOf(navArgument("id") { type = NavType.StringType })) { e ->
+                                    com.opentune.ui.telegram.TelegramAlbumScreen(e.arguments?.getString("id").orEmpty(), content, actions, telegramNav, onBack = goBack)
+                                }
+                                page("telegram/artist/{id}", listOf(navArgument("id") { type = NavType.StringType })) { e ->
+                                    com.opentune.ui.telegram.TelegramArtistScreen(e.arguments?.getString("id").orEmpty(), content, actions, telegramNav, onBack = goBack)
+                                }
+                                page("server/artists") { ServerArtistsScreen(content, serverNav, onBack = goBack) }
+                                page("server/album/{id}", listOf(navArgument("id") { type = NavType.StringType })) { e ->
+                                    ServerAlbumScreen(e.arguments?.getString("id").orEmpty(), content, actions, onBack = goBack, onArtist = serverNav.artist)
+                                }
+                                page("server/artist/{id}", listOf(navArgument("id") { type = NavType.StringType })) { e ->
+                                    ServerArtistScreen(e.arguments?.getString("id").orEmpty(), content, serverNav, onBack = goBack)
+                                }
+                                page("server/playlist/{id}", listOf(navArgument("id") { type = NavType.StringType })) { e ->
+                                    ServerPlaylistScreen(e.arguments?.getString("id").orEmpty(), content, actions, onBack = goBack)
+                                }
+                                page("collection/{id}", listOf(navArgument("id") { type = NavType.StringType }), grows = true) { e ->
+                                    Box(Modifier.fillMaxSize().coverMorphPage(e.id).pageBleedPadding(pageBleed)) {
+                                        CollectionScreen(e.arguments?.getString("id").orEmpty(), content, actions, onBack = goBack)
+                                    }
+                                }
+                                page("artist/{id}", listOf(navArgument("id") { type = NavType.StringType })) { e ->
+                                    ArtistScreen(
+                                        e.arguments?.getString("id").orEmpty(), content, actions,
+                                        onBack = goBack,
+                                        onItemClick = openItem,
+                                        onShowAll = { shelf ->
+                                            shelf.moreBrowseId?.let { id ->
+                                                pages.open("artist-items/${Uri.encode(id)}?params=${Uri.encode(shelf.moreParams.orEmpty())}&title=${Uri.encode(shelf.title)}")
+                                            }
+                                        },
+                                    )
+                                }
+                                page(
+                                    "artist-items/{id}?params={params}&title={title}",
+                                    listOf(
+                                        navArgument("id") { type = NavType.StringType },
+                                        navArgument("params") { type = NavType.StringType; defaultValue = "" },
+                                        navArgument("title") { type = NavType.StringType; defaultValue = "" },
+                                    ),
+                                ) { e ->
+                                    val args = e.arguments
+                                    com.opentune.ui.browse.ArtistItemsScreen(
+                                        title = args?.getString("title").orEmpty(),
+                                        browseId = args?.getString("id").orEmpty(),
+                                        params = args?.getString("params")?.takeIf { it.isNotEmpty() },
+                                        contentPadding = content,
+                                        onBack = goBack,
+                                        onItemClick = openItem,
+                                    )
+                                }
+                                page(
+                                    "mood/{id}?params={params}&title={title}",
+                                    listOf(
+                                        navArgument("id") { type = NavType.StringType },
+                                        navArgument("params") { type = NavType.StringType; defaultValue = "" },
+                                        navArgument("title") { type = NavType.StringType; defaultValue = "" },
+                                    ),
+                                ) { e ->
+                                    val args = e.arguments
+                                    MoodScreen(
+                                        title = args?.getString("title").orEmpty(),
+                                        browseId = args?.getString("id").orEmpty(),
+                                        params = args?.getString("params")?.takeIf { it.isNotEmpty() },
+                                        contentPadding = content,
+                                        onBack = goBack,
+                                        onItemClick = openItem,
+                                    )
+                                }
+                            }
                         }
-                        page(
-                            "artist-items/{id}?params={params}&title={title}",
-                            listOf(
-                                navArgument("id") { type = NavType.StringType },
-                                navArgument("params") { type = NavType.StringType; defaultValue = "" },
-                                navArgument("title") { type = NavType.StringType; defaultValue = "" },
-                            ),
-                        ) { e ->
-                            val args = e.arguments
-                            com.opentune.ui.browse.ArtistItemsScreen(
-                                title = args?.getString("title").orEmpty(),
-                                browseId = args?.getString("id").orEmpty(),
-                                params = args?.getString("params")?.takeIf { it.isNotEmpty() },
-                                contentPadding = content,
-                                onBack = { nav.popBackStack() },
-                                onItemClick = openItem,
-                            )
-                        }
-                        page(
-                            "mood/{id}?params={params}&title={title}",
-                            listOf(
-                                navArgument("id") { type = NavType.StringType },
-                                navArgument("params") { type = NavType.StringType; defaultValue = "" },
-                                navArgument("title") { type = NavType.StringType; defaultValue = "" },
-                            ),
-                        ) { e ->
-                            val args = e.arguments
-                            MoodScreen(
-                                title = args?.getString("title").orEmpty(),
-                                browseId = args?.getString("id").orEmpty(),
-                                params = args?.getString("params")?.takeIf { it.isNotEmpty() },
-                                contentPadding = content,
-                                onBack = { nav.popBackStack() },
-                                onItemClick = openItem,
-                            )
-                        }
-                    }
-                    }
                     }
                 }
             }
@@ -1073,33 +1116,16 @@ fun AppRoot(vm: PlayerViewModel) {
             // Pages blur and fade as they pass under the status bar. Pages on
             // GlassPage (Liked and the playlist pages) draw their own strip
             // under their top bar instead — here it would blur the bar itself.
-            if (chromeRoute && route != "liked" && route != "playlist/{id}" && route != "collection/{id}") com.opentune.ui.components.TopEdgeFrost(Modifier.align(Alignment.TopCenter))
+            if (mountStage >= MOUNT_CHROME && chromeRoute && route != "liked" && route != "playlist/{id}" && route != "collection/{id}") com.opentune.ui.components.TopEdgeFrost(Modifier.align(Alignment.TopCenter))
 
             // Solid system bars (Settings): the navigation bar's backdrop on
             // every page, the status bar's too except on GlassPage pages,
             // which draw their own inside the page (see GlassPage).
-            if (chromeRoute) com.opentune.ui.theme.SystemBarBackdrops(top = route != "liked" && route != "playlist/{id}" && route != "collection/{id}", bottom = true)
-
-            // The tab pill, top right of the page's box and over the pages, outside the recorded
-            // layer so its glass can sample them as they scroll under it. On a tab's root only:
-            // a page of its own (an album, Settings) has its own top bar, and the pill fades away.
-            if (chromeVisible) CompositionLocalProvider(
-                LocalBackdrop provides backdrop.takeIf { sampled },
-                com.opentune.ui.components.LocalAccountMenu provides accountMenu,
-            ) {
-                com.opentune.ui.components.TabPillBar(
-                    tabPills,
-                    page = entry?.id,
-                    visible = onTabRoot,
-                    onOpenSettings = { pages.open("settings") },
-                    reduceMotion = chromeUi.reduceAnimation,
-                    modifier = Modifier.pageBleedPadding(pageBleed),
-                )
-            }
+            if (mountStage >= MOUNT_CHROME && chromeRoute) com.opentune.ui.theme.SystemBarBackdrops(top = route != "liked" && route != "playlist/{id}" && route != "collection/{id}", bottom = true)
 
             // Floating chrome: the mini player above the nav pill and search button.
             // It sits outside the recorded layer, so its Liquid Glass can sample it.
-            if (chromeVisible) CompositionLocalProvider(LocalBackdrop provides backdrop.takeIf { sampled }) {
+            if (mountStage >= MOUNT_CHROME && chromeVisible) CompositionLocalProvider(LocalBackdrop provides backdrop.takeIf { sampled }) {
                 val openPlayer: (Boolean) -> Unit = { _ ->
                     // The whole player grows out of the mini player, from wherever a pull left it.
                     if (!chromeUi.reduceAnimation) com.opentune.ui.components.PlayerMorph.openSheet()
@@ -1124,6 +1150,7 @@ fun AppRoot(vm: PlayerViewModel) {
                             motion = chromeUi.dockMotion,
                             lens = chromeUi.dockLens,
                             reduceMotion = chromeUi.reduceAnimation,
+                            hideLabels = chromeUi.hideDockLabels,
                         )
                     }
                 } else {
@@ -1159,9 +1186,29 @@ fun AppRoot(vm: PlayerViewModel) {
                 }
             }
 
+            // The tab pill, top right of the page's box and over the pages, outside the recorded
+            // layer so its glass can sample them as they scroll under it. On a tab's root only:
+            // a page of its own (an album, Settings) has its own top bar, and the pill fades away.
+            // It stands after the floating chrome so the grown account card and its dim
+            // cover the dock and mini player too, as the card's dialog once did.
+            if (mountStage >= MOUNT_CHROME && chromeVisible) CompositionLocalProvider(
+                LocalBackdrop provides backdrop.takeIf { sampled },
+                com.opentune.ui.components.LocalAccountMenu provides accountMenu,
+            ) {
+                com.opentune.ui.components.TabPillBar(
+                    tabPills,
+                    page = entry?.id,
+                    visible = onTabRoot,
+                    onOpenSettings = { pages.open("settings") },
+                    reduceMotion = chromeUi.reduceAnimation,
+                    modifier = Modifier.pageBleedPadding(pageBleed),
+                )
+            }
+
+
             // Expanded windows: the player itself, docked on the end edge while a
             // song is loaded. It folds into the strip above, and back.
-            androidx.compose.animation.AnimatedVisibility(
+            if (mountStage >= MOUNT_CHROME) androidx.compose.animation.AnimatedVisibility(
                 visible = layout.nowPlaying == NowPlaying.PANE && chromeRoute,
                 enter = if (chromeUi.reduceAnimation) fadeIn(tween(160)) else slideInHorizontally(tween(420, easing = androidx.compose.animation.core.CubicBezierEasing(0.2f, 0f, 0f, 1f))) { it } + fadeIn(tween(220)),
                 exit = if (chromeUi.reduceAnimation) fadeOut(tween(120)) else slideOutHorizontally(tween(320, easing = androidx.compose.animation.core.FastOutLinearInEasing)) { it } + fadeOut(tween(260)),
@@ -1174,6 +1221,7 @@ fun AppRoot(vm: PlayerViewModel) {
                         onTogether = { nav.navigate("together") },
                         onEqualizer = { nav.navigate("equalizer") },
                         onDevices = { nav.navigate("connect") },
+                        onAudioEffects = { nav.navigate("settings?page=audio-effects") },
                         docked = true,
                     )
                 }
@@ -1205,9 +1253,12 @@ fun AppRoot(vm: PlayerViewModel) {
                     onTogether = { fromPlayer { nav.navigate("together") } },
                     onEqualizer = { fromPlayer { nav.navigate("equalizer") } },
                     onDevices = { fromPlayer { nav.navigate("connect") } },
+                    onAudioEffects = { fromPlayer { nav.navigate("settings?page=audio-effects") } },
                 )
             }
-            if (sheetMorph) {
+            // The player and the floating hosts mount last: the page
+            // and chrome under the shell come first.
+            if (mountStage >= MOUNT_HOSTS && sheetMorph) {
                 // Out of the mini player as one card, and back into it.
                 var sheetSettled by remember { mutableStateOf(false) }
                 com.opentune.ui.components.PlayerSheet(
@@ -1222,7 +1273,7 @@ fun AppRoot(vm: PlayerViewModel) {
                 ) {
                     playerSheet(sheetSettled)
                 }
-            } else {
+            } else if (mountStage >= MOUNT_HOSTS) {
                 // Motion reduced (what turns the card off): the player fades in and out.
                 AnimatedVisibility(
                     visible = sheetOpen && song != null,
@@ -1235,7 +1286,7 @@ fun AppRoot(vm: PlayerViewModel) {
             // Notes about what was just done float in over everything, the player included.
             val notificationTheme by com.opentune.data.settings.AppSettings.theme.collectAsState()
             // Keep one host alive across player transitions, but use the visible screen's palette.
-            com.opentune.ui.theme.PlayerTheme(
+            if (mountStage >= MOUNT_HOSTS) com.opentune.ui.theme.PlayerTheme(
                 seed = com.opentune.ui.theme.rememberArtworkSeed(song?.thumbnailUrl),
                 settings = notificationTheme,
                 neutral = chromeUi.playerStyle == com.opentune.data.settings.PlayerStyle.APPLE_MUSIC,
@@ -1248,11 +1299,8 @@ fun AppRoot(vm: PlayerViewModel) {
                 com.opentune.ui.components.TipAnchors.pagesCovered = sheetOpen && song != null
                 com.opentune.ui.components.TipAnchors.playerShown = (sheetOpen || layout.sidePlayer) && song != null
             }
-            TipHost(chromeUi.reduceAnimation)
+            if (mountStage >= MOUNT_HOSTS) TipHost(chromeUi.reduceAnimation)
         }
-    }
-    if (opening) {
-        com.opentune.ui.components.OpeningReveal(onDive = { dive = it }, onDone = { opening = false; dive = 1f })
     }
 }
 

@@ -38,6 +38,8 @@ sealed interface LinkTarget {
     data object Player : LinkTarget
     /** The app icon's shortcuts (see [LauncherShortcuts]). */
     data object ShuffleLiked : LinkTarget
+    /** From the notification of what's downloading. */
+    data object Downloads : LinkTarget
     data object ShuffleDownloads : LinkTarget
     data object Search : LinkTarget
 }
@@ -124,6 +126,7 @@ object Links {
         when (intent.action) {
             ACTION_SHUFFLE_LIKED -> { _incoming.value = LinkTarget.ShuffleLiked; return }
             ACTION_SHUFFLE_DOWNLOADS -> { _incoming.value = LinkTarget.ShuffleDownloads; return }
+            com.opentune.data.AppHooks.ACTION_OPEN_DOWNLOADS -> { _incoming.value = LinkTarget.Downloads; return }
             ACTION_SEARCH -> { _incoming.value = LinkTarget.Search; return }
         }
         if (intent.action == MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH) {
@@ -148,6 +151,8 @@ object Links {
         }
         if (text != null && com.opentune.data.remote.ScannedCode.of(text) == com.opentune.data.remote.ScannedCode.REMOTE) return LinkTarget.TvRemote(text.trim())
         com.opentune.data.connect.ConnectGroup.parse(text)?.let { return LinkTarget.Connect(it.encoded) }
+        // An invite link rides as itself: the screen knocks with it.
+        com.opentune.data.connect.ConnectInvite.parse(text)?.let { return LinkTarget.Connect(it.appLink) }
         com.opentune.data.together.RoomCode.find(text)?.let { return LinkTarget.Together(it.raw) }
         if (text != null && com.opentune.data.spotify.Spotify.looksLikeSpotify(text)) return LinkTarget.SpotifyImport(text)
         parse(text)?.let { return it }

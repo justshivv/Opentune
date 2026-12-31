@@ -34,12 +34,14 @@ import kotlinx.coroutines.withContext
 /**
  * Brings an Amazon Music "Request your data" archive over: the playlists,
  * liked songs, followed artists and listening history in it, each song found
- * on YouTube Music by its name and the artist who sings it — a playlist row
- * Amazon names no singer for by its length too, while a play with nobody named
- * waits on the review list rather than take a slowed or covered take of it. A
- * playlist already kept in step with Spotify is left whole, since its songs
- * follow Spotify rather than an import. Runs on its own scope, so leaving the
- * page doesn't stop it; progress is a flow so the page can show where it is.
+ * on YouTube Music by its name and the artist who sings it — and, for a saved
+ * song Amazon names no singer for, by its length when Amazon gives one. A
+ * playlist row carries no length in the export, so one with no singer is
+ * matched by title alone, while a play with nobody named waits on the review
+ * list rather than take a slowed or covered take of it. A playlist already
+ * kept in step with Spotify is left whole, since its songs follow Spotify
+ * rather than an import. Runs on its own scope, so leaving the page doesn't
+ * stop it; progress is a flow so the page can show where it is.
  */
 object AmazonMusicImport {
     private const val TAG = "AmazonMusicImport"
@@ -197,10 +199,10 @@ object AmazonMusicImport {
     }
 
     /**
-     * The YouTube Music song for an Amazon track. With no artist named (a
-     * history row), only a song of that title and Amazon's length will do, so a
-     * cover or a live take isn't taken for it — and when Amazon didn't record a
-     * length either, only a song of exactly that name.
+     * The YouTube Music song for an Amazon track. With no artist named, only a
+     * song of that title and Amazon's length will do when the track has a
+     * length, so a cover or a live take isn't taken for it; when Amazon didn't
+     * record a length either (a playlist row), only a song of exactly that name.
      */
     private suspend fun match(track: AmazonMusicBackup.Track): Song? {
         val singerless = track.artist.isNullOrBlank()

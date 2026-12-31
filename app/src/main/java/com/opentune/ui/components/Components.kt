@@ -83,6 +83,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.drawWithContent
 import coil3.compose.AsyncImage
 import coil3.compose.AsyncImagePainter
+import com.opentune.data.OpeningGate
 import com.opentune.data.model.BrowseType
 import com.opentune.data.model.CARD_ART_PX
 import com.opentune.data.model.ROW_ART_PX
@@ -167,6 +168,25 @@ fun ExplicitBadge(modifier: Modifier = Modifier, color: Color = MaterialTheme.co
     }
 }
 
+/**
+ * The machine-made mark: a small "AI" pill in front of a subtitle, in the
+ * explicit badge's own dress. Read out as "Machine-made".
+ */
+@Composable
+fun AiBadge(modifier: Modifier = Modifier, color: Color = MaterialTheme.colorScheme.onSurfaceVariant) {
+    Box(
+        modifier
+            .height(15.dp)
+            .clip(RoundedCornerShape(3.dp))
+            .background(color.copy(alpha = 0.22f))
+            .padding(horizontal = 4.dp)
+            .semantics { contentDescription = "Machine-made" },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text("AI", color = color, fontSize = 10.sp, lineHeight = 10.sp, fontWeight = FontWeight.Bold, style = LocalTextStyle.current.copy(platformStyle = PlatformTextStyle(includeFontPadding = false)))
+    }
+}
+
 /** A one-line subtitle with the explicit mark in front when [explicit]. */
 @Composable
 fun SubtitleLine(
@@ -176,13 +196,18 @@ fun SubtitleLine(
     style: TextStyle = MaterialTheme.typography.bodyMedium,
     color: Color = MaterialTheme.colorScheme.onSurfaceVariant,
     textAlign: TextAlign? = null,
+    machineMade: Boolean = false,
 ) {
-    if (!explicit) {
+    if (!explicit && !machineMade) {
         Text(text, modifier, maxLines = 1, overflow = TextOverflow.Ellipsis, style = style, color = color, textAlign = textAlign)
         return
     }
     Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = if (textAlign == TextAlign.Center) Arrangement.Center else Arrangement.Start) {
-        ExplicitBadge(color = color)
+        if (explicit) ExplicitBadge(color = color)
+        if (machineMade) {
+            if (explicit) Spacer(Modifier.width(6.dp))
+            AiBadge(color = color)
+        }
         if (text.isNotBlank()) {
             Spacer(Modifier.width(6.dp))
             Text(text, Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis, style = style, color = color)
@@ -324,8 +349,8 @@ fun SongListItem(
     val view = androidx.compose.ui.platform.LocalView.current
     val haptics = rememberHaptics()
     val hasMenu = onPlayNext != null || onAddToQueue != null || LocalSongMenu.current != null
-    val download by remember(song.videoId) { Downloads.entry(song.videoId) }
-        .collectAsState(Downloads.entryNow(song.videoId))
+    val download by remember(song) { Downloads.entry(song) }
+        .collectAsState(Downloads.copyOf(song))
     if (menuOpen) SongMenuSheet(song, onDismiss = { menuOpen = false }, end = onRemoveFromPlaylist?.let { remove ->
         { close -> MenuRow(ImageVector.vectorResource(AppIcons.RemoveCircleOutline), "Remove from this playlist") { close(); remove() } }
     })
@@ -391,7 +416,9 @@ fun SongListItem(
                 if (liquid == null) leading() else Box(Modifier.liquidSource(liquid), contentAlignment = Alignment.Center) { leading() }
             } else {
                 Box(Modifier.size(52.dp).liquidSource(liquid)) {
-                    Artwork(song.thumbnailUrl.artworkAt(ROW_ART_PX), Modifier.fillMaxSize())
+                    val cover = download?.takeIf { it.state == DownloadState.DONE }?.song?.thumbnailUrl
+                        ?.let(Downloads::artForArtwork)
+                    Artwork(cover ?: song.thumbnailUrl.artworkAt(ROW_ART_PX), Modifier.fillMaxSize())
                     ListenedBar(song.videoId, Modifier.align(Alignment.BottomCenter))
                     if (isCurrent) {
                         Box(
@@ -447,6 +474,18 @@ fun SongListItem(
 /** The row as it shows lifted out over its long-press menu. */
 @Composable
 internal fun SongPreview(song: Song) {
+    val playback by AppSettings.playback.collectAsState()
+    val markedByYouTube by com.opentune.data.library.AiShieldStore.marked.collectAsState()
+    val hiddenChannels by com.opentune.data.library.AiShieldStore.hidden.collectAsState()
+    val allowed by com.opentune.data.library.AiShieldStore.allowed.collectAsState()
+    val machineMade = playback.aiShield == "MARK" && com.opentune.data.library.AiShield.judge(
+        song.title,
+        song.artist,
+        markedByYouTube = song.videoId in markedByYouTube,
+        hiddenChannels = hiddenChannels,
+        allowed = allowed,
+        videoId = song.videoId,
+    ) != com.opentune.data.library.AiVerdict.CLEAN
     Row(
         Modifier.fillMaxSize().padding(start = 14.dp, end = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -455,7 +494,7 @@ internal fun SongPreview(song: Song) {
         Artwork(song.thumbnailUrl.artworkAt(ROW_ART_PX), Modifier.size(52.dp))
         Column(Modifier.weight(1f)) {
             Text(song.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
-            SubtitleLine(listOfNotNull(song.artist.takeIf { it.isNotBlank() }, song.durationText).joinToString(" • "), explicit = song.isExplicit == true)
+            SubtitleLine(listOfNotNull(song.artist.takeIf { it.isNotBlank() }, song.durationText).joinToString(" • "), explicit = song.isExplicit == true, machineMade = machineMade)
         }
         Icon(ImageVector.vectorResource(AppIcons.MoreVert), null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
@@ -679,7 +718,8 @@ fun <T> Shelf(
 /** Three bars bouncing out of phase; still when paused. */
 @Composable
 fun NowPlayingBars(playing: Boolean, color: Color, modifier: Modifier = Modifier) {
-    if (playing) {
+    val ui by com.opentune.data.settings.AppSettings.ui.collectAsState()
+    if (playing && !ui.liteMode && !ui.reduceAnimation) {
         val transition = rememberInfiniteTransition(label = "bars")
         val heights = listOf(0, 180, 360).map { delay ->
             transition.animateFloat(
@@ -694,8 +734,8 @@ fun NowPlayingBars(playing: Boolean, color: Color, modifier: Modifier = Modifier
         }
         Bars(color, modifier) { i -> heights[i].value }
     } else {
-        // Paused: still bars, and no animation asking for frames.
-        Bars(color, modifier) { 0.3f }
+        // Still bars, and no animation asking for frames; uneven while playing, so it still shows.
+        Bars(color, modifier) { i -> if (playing) listOf(0.55f, 1f, 0.75f)[i] else 0.3f }
     }
 }
 
@@ -728,7 +768,9 @@ fun Placeholder(modifier: Modifier = Modifier, shape: Shape = MaterialTheme.shap
     val screenPx = with(LocalDensity.current) { androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp.toPx() }
     var left by remember { mutableFloatStateOf(0f) }
     // Only here to redraw every frame; the band's place comes from the shared clock.
-    val tick = if (ui.reduceAnimation) null else rememberInfiniteTransition(label = "skeleton")
+    // Still while the opening plays: its frames belong to the mark.
+    val openingHold by OpeningGate.holding.collectAsState()
+    val tick = if (ui.reduceAnimation || openingHold) null else rememberInfiniteTransition(label = "skeleton")
         .animateFloat(0f, 1f, infiniteRepeatable(tween(SHIMMER_MS.toInt(), easing = LinearEasing)), label = "tick")
     Box(
         modifier

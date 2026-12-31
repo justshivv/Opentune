@@ -26,19 +26,21 @@ internal suspend fun mergeLikedSongs(
             local.filterNot { it.videoId in removedThere }).distinctBy { it.videoId }
     // Give every song that has no like time one, so the library's order
     // can be read off the times and no merge can scramble it again. The
-    // account's list is itself in like order, so its songs take times a
-    // step apart under this moment, in that order; local songs the
-    // account doesn't have keep their own order just above it — they
-    // were liked here. A song already stamped keeps its time: stamping
-    // it again on a later sync would move a song that didn't move.
+    // account's list is itself in like order, so each of its songs is
+    // stamped just above the one liked before it there (see likedTimes):
+    // a song liked weeks ago on the computer lands among the songs of
+    // weeks ago, not on top as if liked at this sync. Local songs the
+    // account doesn't have keep their own order just above this moment:
+    // they were liked here. A song already stamped keeps its time:
+    // stamping it again on a later sync would move a song that didn't move.
     val now = System.currentTimeMillis()
-    val remoteIndex = HashMap<String, Int>()
-    remote.forEachIndexed { i, s -> remoteIndex.putIfAbsent(s.videoId, i) }
-    val localOnly = songs.filter { it.likedAt == 0L && it.videoId !in remoteIndex }
+    val known = songs.filter { it.likedAt != 0L }.associate { it.videoId to it.likedAt }
+    val remoteTimes = likedTimes(remote.map { it.videoId }, known, now)
+    val localOnly = songs.filter { it.likedAt == 0L && it.videoId !in remoteTimes }
     val stamped = songs.map { ref ->
         when {
             ref.likedAt != 0L -> ref
-            ref.videoId in remoteIndex -> ref.copy(likedAt = now - remoteIndex.getValue(ref.videoId))
+            ref.videoId in remoteTimes -> ref.copy(likedAt = remoteTimes.getValue(ref.videoId))
             else -> ref.copy(likedAt = now + (localOnly.size - localOnly.indexOf(ref)))
         }
     }
@@ -56,6 +58,29 @@ internal suspend fun mergeLikedSongs(
     val shared = refreshed.mapTo(HashSet()) { it.videoId }.intersect(remoteIds + pushedLikes - pushedUnlikes)
     // Remember unsuccessful unlikes too, so the next run can still remove them remotely.
     return LikedMergeResult(refreshed, shared + (removedHere - pushedUnlikes))
+}
+
+/**
+ * Like times for the songs of the account's list [order] (newest first) that have none in
+ * [known]: each one millisecond above the nearest song liked before it there, and songs
+ * older than any known one just under the oldest known (or under [now], on a first sync),
+ * so the account's order holds among the times already given.
+ */
+internal fun likedTimes(order: List<String>, known: Map<String, Long>, now: Long): Map<String, Long> {
+    val ids = order.distinct()
+    val floorStart = (ids.mapNotNull { known[it] }.minOrNull() ?: now) - ids.size
+    val out = HashMap<String, Long>()
+    var floor: Long? = null
+    var older = 0
+    for (id in ids.asReversed()) {
+        val time = known[id]
+        if (time != null) { floor = time; continue }
+        older++
+        val t = floor?.plus(1) ?: (floorStart + older)
+        out[id] = t
+        floor = t
+    }
+    return out
 }
 
 /** Preserve heart taps made while the remote list or writes were in flight. */

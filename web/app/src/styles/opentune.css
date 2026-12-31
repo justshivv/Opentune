@@ -396,9 +396,11 @@
 [data-tint='dark'] .ot-detail-text { text-shadow: 0 1px 18px rgb(0 0 0 / .3); }
 
 /* Album and playlist pages: Back at the top left, and a frosted strip with the cover, title and
-   Play once the title has scrolled under it (DetailHeader's DetailBar). */
-.ot-detail-bar { position: sticky; top: var(--title-bar-height); z-index: calc(var(--z-default) + 5); display: flex; align-items: center; gap: 12px; height: 56px; margin-bottom: -56px; padding-inline: var(--body-gutter); }
-.ot-detail-bar::before { content: ''; position: absolute; inset: 0; z-index: -1; opacity: 0; background: color-mix(in srgb, var(--page-tint, var(--pageBG)) 80%, transparent); -webkit-backdrop-filter: blur(24px) saturate(1.6); backdrop-filter: blur(24px) saturate(1.6); box-shadow: inset 0 -.5px 0 var(--labelDivider); transition: opacity .25s ease; }
+   Play once the title has scrolled under it (DetailHeader's DetailBar). #scrollable-page already
+   pads its top by the title bar, and Chromium measures sticky offsets from inside that padding, so
+   top is 0 here; the strip reaches up under the title bar so rows don't show through it. */
+.ot-detail-bar { position: sticky; top: 0; z-index: calc(var(--z-default) + 5); display: flex; align-items: center; gap: 12px; height: 56px; margin-bottom: -56px; padding-inline: var(--body-gutter); }
+.ot-detail-bar::before { content: ''; position: absolute; inset: calc(-1 * var(--title-bar-height)) 0 0; z-index: -1; opacity: 0; background: color-mix(in srgb, var(--page-tint, var(--pageBG)) 80%, transparent); -webkit-backdrop-filter: blur(24px) saturate(1.6); backdrop-filter: blur(24px) saturate(1.6); box-shadow: inset 0 -.5px 0 var(--labelDivider); transition: opacity .25s ease; }
 .ot-detail-bar[data-stuck]::before { opacity: 1; }
 .ot-detail-back { display: grid; place-items: center; width: 36px; height: 36px; flex-shrink: 0; border-radius: 999px; color: var(--systemPrimary); background: var(--systemQuinary); border: .75px solid var(--systemQuaternary); -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px); transition: background-color .2s ease, scale .2s var(--ot-ease-emph); }
 .ot-detail-back:hover { background: var(--systemQuaternary); }

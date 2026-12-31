@@ -14,6 +14,10 @@ val appVersionName = Regex("""versionName = "([^"]+)"""").find(appBuild)!!.group
 val appVersionCode = Regex("""versionCode = (\d+)""").find(appBuild)!!.groupValues[1].toInt()
 
 android {
+    packaging {
+        // BouncyCastle (ML-KEM, via :shared) and jspecify both carry this OSGi manifest; neither is needed in an APK.
+        resources.excludes += "META-INF/versions/9/OSGI-INF/MANIFEST.MF"
+    }
     lint {
         // AGP 8.10's lint can't follow the class hierarchy of classes Kotlin 2.4 compiles, so it
         // reports every Activity and Service in the manifests as not extending one. Off until the
@@ -92,7 +96,6 @@ dependencies {
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.animation:animation")
     implementation("androidx.compose.material3:material3")
-    implementation("androidx.compose.material:material-icons-extended")
     // Cover colours: the quantizer that finds an image's main colours.
     implementation("com.materialkolor:material-kolor:4.0.0")
     implementation("androidx.activity:activity-compose:1.9.3")

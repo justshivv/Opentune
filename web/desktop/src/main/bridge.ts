@@ -21,11 +21,12 @@ import type { DiscordPresence } from './discord.ts';
 import { DESKTOP_LYRIC_ORIGINS, extraLyricHeaders, isDesktopLyricOrigin, withGranted, type GrantState } from './grants.ts';
 import { PairingError, PairingReceiver, linkOf } from './pairing.ts';
 import type { LastFm } from './lastfm.ts';
+import type { LocalApiService } from './localApi.ts';
 import type { SpotifySession } from './spotify.ts';
 import type { Updater } from './updates.ts';
 import type { JsonStore } from './store.ts';
 import type { Telegram } from './telegram/telegram.ts';
-import { isTelegramMethod, validateTelegramParams } from './telegram/validate.ts';
+import { isTelegramMethod, validateTelegramParams } from '@opentune/shared/telegram/validate';
 import type { Vault } from './vault.ts';
 import type { YouTubeSession } from './youtube.ts';
 
@@ -36,7 +37,7 @@ import type { YouTubeSession } from './youtube.ts';
  * tokens (presence goes through the Discord app on this computer instead).
  */
 
-const CAPABILITIES: Capability[] = ['yt', 'yt.auth', 'yt.stats', 'addon', 'lyrics', 'spotify', 'discord', 'discord.local', 'desktop.phone', 'desktop.vault', 'lastfm', 'desktop.update', 'telegram'];
+const CAPABILITIES: Capability[] = ['yt', 'yt.auth', 'yt.stats', 'addon', 'lyrics', 'spotify', 'discord', 'discord.local', 'desktop.phone', 'desktop.vault', 'lastfm', 'desktop.update', 'telegram', 'desktop.localApi'];
 const MAX_ERROR_MESSAGE = 500;
 const PASSED_THROUGH: readonly string[] = ['forbidden', 'unauthenticated', 'permission', 'network', 'protocol', 'unsupported'];
 
@@ -50,6 +51,7 @@ export interface BridgeDeps {
   grants: JsonStore<GrantState>;
   spotify: SpotifySession;
   lastfm: LastFm;
+  localApi: LocalApiService;
   updater: Updater;
   /** Telegram (telegram/telegram.ts); null leaves it out of the capabilities. */
   telegram: Telegram | null;
@@ -225,6 +227,16 @@ export class DesktopBridge {
       case 'desktop.chooseVault':
         if (params.choice !== 'plain' && params.choice !== 'session') throw coded('protocol', 'Malformed request: choice must be plain or session');
         return vault.choose(params.choice);
+      case 'desktop.localApiState':
+        return this.deps.localApi.state;
+      case 'desktop.localApiSetEnabled':
+        return this.deps.localApi.setEnabled(params.enabled === true);
+      case 'desktop.localApiSetPort':
+        return this.deps.localApi.setPort(Number(params.port));
+      case 'desktop.localApiRegenerateToken':
+        return this.deps.localApi.regenerateToken();
+      case 'desktop.localApiCopyToken':
+        return this.deps.localApi.copyToken();
       default:
         throw coded('unsupported', `${request.method} isn't available in the desktop app.`);
     }
@@ -234,63 +246,7 @@ export class DesktopBridge {
   private async telegram(method: string, params: Record<string, unknown>): Promise<unknown> {
     const tg = this.deps.telegram;
     if (!tg) throw coded('unsupported', 'Telegram isn’t available in this build.');
-    const session = tg.session;
-    switch (method) {
-      case 'telegram.state':
-        return tg.info();
-      case 'telegram.connect':
-        await session.connect(params.apiId as string, params.apiHash as string);
-        return tg.info();
-      case 'telegram.submitPhone':
-        session.submitPhone(params.phone as string);
-        return tg.info();
-      case 'telegram.submitCode':
-        session.submitCode(params.code as string);
-        return tg.info();
-      case 'telegram.submitPassword':
-        session.submitPassword(params.password as string);
-        return tg.info();
-      case 'telegram.resendCode':
-        session.resendCode();
-        return tg.info();
-      case 'telegram.useQr':
-        session.useQr();
-        return tg.info();
-      case 'telegram.usePhone':
-        session.usePhone();
-        return tg.info();
-      case 'telegram.dismissProblem':
-        session.dismissProblem();
-        return tg.info();
-      case 'telegram.signOut':
-        session.signOut(false);
-        return tg.info();
-      case 'telegram.forgetKeys':
-        session.signOut(true);
-        return tg.info();
-      case 'telegram.chats':
-        return tg.chats();
-      case 'telegram.setSources':
-        tg.setSources(params.chatIds as number[]);
-        return tg.info();
-      case 'telegram.sync':
-        void tg.syncNow(params.full === true);
-        return tg.info();
-      case 'telegram.library':
-        return tg.library();
-      case 'telegram.setCache':
-        tg.setCache({ limitMb: params.limitMb as number, clearAfterDays: params.clearAfterDays as number });
-        return tg.info();
-      case 'telegram.cacheSize':
-        return { bytes: await tg.cacheSize() };
-      case 'telegram.clearCache':
-        return { bytes: await tg.clearCache() };
-      case 'telegram.queue':
-        tg.onQueue(params.ids as string[], params.playing as string | null, params.next as string | null);
-        return {};
-      default:
-        throw coded('unsupported', `${method} isn't available in the desktop app.`);
-    }
+    return tg.call(method, params);
   }
 
   private setPhone(state: PhoneSignInState): PhoneSignInState {

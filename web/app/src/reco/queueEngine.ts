@@ -34,12 +34,8 @@ const SLACK = 0.15;
 const FATIGUE_PUSH = 0.35;
 /** How far back a song the listener always skips goes. */
 const SKIPPED_PUSH = 0.25;
-/** How far forward a song they keep playing comes. */
-const LOVED_PULL = 0.08;
 /** How much of its score a song can lose for following the one before it roughly. */
 const TRANSITION = 0.12;
-/** Rougher than this, a step is worth easing in a shuffle. */
-const JARRING = 0.55;
 
 const distinctBy = <T>(items: readonly T[], key: (t: T) => string): T[] => {
   const seen = new Set<string>();
@@ -198,12 +194,10 @@ function shuffledWith<T>(items: readonly T[], random: () => number): T[] {
 /**
  * A shuffled order for [songs] that doesn't bunch artists: each artist's songs
  * are spread evenly through the list from a random start, with a little jitter
- * so it doesn't feel like a pattern. With a [profile], what the listener does
- * with each song moves it: songs heard in the last few hours and songs they
- * usually skip go further back, songs they play again and again come a little
- * sooner. Then, where how the songs sound is known, a song that would jar after
- * the one before swaps with its neighbour when that flows better. Different
- * every time, by [random].
+ * so it doesn't feel like a pattern. With a [profile], songs heard in the last
+ * few hours and songs the listener usually skips go further back. Every other
+ * song is as likely to come early as the next. Different every time, by
+ * [random]. The phone's plain shuffle; its Smart Shuffle isn't here.
  */
 export function shuffle<T>(songs: readonly T[], random: () => number, profile: ListenerProfile | null, song: (item: T) => RecoSong): T[] {
   if (songs.length < 2) return [...songs];
@@ -211,7 +205,7 @@ export function shuffle<T>(songs: readonly T[], random: () => number, profile: L
     if (!profile) return 0;
     const id = song(item).videoId;
     const affinity = profile.songAffinity(id);
-    return profile.fatigue(id) * FATIGUE_PUSH + (affinity < 0 ? -affinity * SKIPPED_PUSH : -affinity * LOVED_PULL) - profile.repeats(id) * LOVED_PULL;
+    return profile.fatigue(id) * FATIGUE_PUSH + Math.max(0, -affinity) * SKIPPED_PUSH;
   };
   const groups = new Map<string, T[]>();
   for (const item of songs) {
@@ -233,36 +227,10 @@ export function shuffle<T>(songs: readonly T[], random: () => number, profile: L
       });
   }
   const key = (item: T) => artistOf(song(item));
-  const spread = spaced(
+  return spaced(
     placed.sort((a, b) => a[1] - b[1]).map(([item]) => item),
     key,
   );
-  return profile ? smoothed(spread, key, (item) => profile.traits(song(item).videoId)) : spread;
-}
-
-/**
- * [ordered] with jarring steps eased: where going from one song to the next is
- * rough (see roughness) and swapping the second with the one after it makes
- * the three flow better, without putting an artist next to itself, they swap.
- * One pass, so the order stays mostly as it was.
- */
-export function smoothed<T>(ordered: readonly T[], key: (item: T) => string, traits: (item: T) => SongTraits | null): T[] {
-  if (ordered.length < 3) return [...ordered];
-  const out = [...ordered];
-  const rough = (a: number, b: number) => (a < 0 || b >= out.length ? 0 : roughness(traits(out[a]!), traits(out[b]!)));
-  const sameArtist = (a: number, b: number) => a >= 0 && b < out.length && key(out[a]!) === key(out[b]!);
-  const swap = (i: number) => {
-    [out[i], out[i + 1]] = [out[i + 1]!, out[i]!];
-  };
-  for (let i = 1; i < out.length - 1; i++) {
-    if (rough(i - 1, i) < JARRING) continue;
-    const now = rough(i - 1, i) + rough(i, i + 1) + rough(i + 1, i + 2);
-    swap(i);
-    const swapped = rough(i - 1, i) + rough(i, i + 1) + rough(i + 1, i + 2);
-    const clash = sameArtist(i - 1, i) || sameArtist(i, i + 1) || sameArtist(i + 1, i + 2);
-    if (swapped >= now - 0.05 || clash) swap(i);
-  }
-  return out;
 }
 
 /** [ordered] with a song that would follow its own artist moved to the next place where it doesn't. */

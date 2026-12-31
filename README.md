@@ -26,13 +26,15 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/justshivv/Opentune/releases/latest"><b>Download</b></a>
+  <a href="#-download--install"><b>Download</b></a>
   &nbsp;·&nbsp;
   <a href="https://justshivv.github.io/Opentune/">Website</a>
   &nbsp;·&nbsp;
   <a href="https://justshivv.github.io/Opentune/player/">Web player</a>
   &nbsp;·&nbsp;
   <a href="docs/features.md">Features</a>
+  &nbsp;·&nbsp;
+  <a href="docs/audio-addons.md">Addons</a>
   &nbsp;·&nbsp;
   <a href="https://discord.gg/aqGA9ekG2H">Discord</a>
 </p>
@@ -41,14 +43,16 @@
 
 <table align="center">
   <tr>
-    <td align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/icons/platform-android-dark.svg"><img src="docs/icons/platform-android-light.svg" width="48" height="48" alt=""></picture><br><b>Android</b></td>
-    <td align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/icons/platform-androidtv-dark.svg"><img src="docs/icons/platform-androidtv-light.svg" width="48" height="48" alt=""></picture><br><b>Android TV</b></td>
-    <td align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/icons/platform-windows-dark.svg"><img src="docs/icons/platform-windows-light.svg" width="48" height="48" alt=""></picture><br><b>Windows</b></td>
-    <td align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/icons/platform-macos-dark.svg"><img src="docs/icons/platform-macos-light.svg" width="48" height="48" alt=""></picture><br><b>macOS</b></td>
-    <td align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/icons/platform-linux-dark.svg"><img src="docs/icons/platform-linux-light.svg" width="48" height="48" alt=""></picture><br><b>Linux</b></td>
-    <td align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/icons/platform-web-dark.svg"><img src="docs/icons/platform-web-light.svg" width="48" height="48" alt=""></picture><br><b>Web</b></td>
+    <td align="center"><a href="https://github.com/justshivv/Opentune/releases/latest"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/icons/platform-android-dark.svg"><img src="docs/icons/platform-android-light.svg" width="48" height="48" alt=""></picture><br><b>Android</b></a></td>
+    <td align="center"><a href="docs/install.md#android-tv"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/icons/platform-androidtv-dark.svg"><img src="docs/icons/platform-androidtv-light.svg" width="48" height="48" alt=""></picture><br><b>Android TV</b></a></td>
+    <td align="center"><a href="https://github.com/justshivv/Opentune/releases/latest"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/icons/platform-windows-dark.svg"><img src="docs/icons/platform-windows-light.svg" width="48" height="48" alt=""></picture><br><b>Windows</b></a></td>
+    <td align="center"><a href="https://github.com/justshivv/Opentune/releases/latest"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/icons/platform-macos-dark.svg"><img src="docs/icons/platform-macos-light.svg" width="48" height="48" alt=""></picture><br><b>macOS</b></a></td>
+    <td align="center"><a href="https://github.com/justshivv/Opentune/releases/latest"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/icons/platform-linux-dark.svg"><img src="docs/icons/platform-linux-light.svg" width="48" height="48" alt=""></picture><br><b>Linux</b></a></td>
+    <td align="center"><a href="https://justshivv.github.io/Opentune/player/"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/icons/platform-web-dark.svg"><img src="docs/icons/platform-web-light.svg" width="48" height="48" alt=""></picture><br><b>Web</b></a></td>
   </tr>
 </table>
+
+<p align="center"><sub>Plus an early <a href="docs/install.md#iphone-and-ipad">iOS build</a> via SideStore or AltStore.</sub></p>
 
 <h2 align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/icons/photo-library-dark.svg"><img src="docs/icons/photo-library-light.svg" width="38" height="38" align="absmiddle" alt=""></picture> Screenshots</h2>
 
@@ -76,7 +80,7 @@
 | **Live radio** | More than 50,000 stations from every corner of the world, with your local ones first |
 | **Podcasts & audiobooks** | Long listens that remember exactly where you stopped and pick up right there |
 | **Song recognition** | Hear a song you love? One tap and NepTune names it |
-| **Seven player layouts** | Full-screen artwork, vinyl, cassette, a glowing halo and more — seven looks, all in smooth Liquid Glass |
+| **Eight player layouts** | Full-screen artwork, vinyl, cassette, a glowing halo and more — eight looks, all in smooth Liquid Glass |
 | **Your library, imported** | Bring your Spotify and YouTube playlists with you, scrobble to Last.fm and ListenBrainz, and connect your own Subsonic server |
 | **Phone as TV remote** | Your phone becomes the remote for NepTune on your TV |
 
@@ -111,7 +115,7 @@ NepTune is extensible: connect an addon to add audio sources, including lossless
 ./gradlew testDebugUnitTest    # unit tests
 ```
 
-Requires JDK 17+ and Android SDK platform 37. Signing, CI and the project layout are covered in [docs/building.md](docs/building.md).
+Requires JDK 21 (or 17+), Android SDK platform 37, and Android NDK/CMake for TDLib. Signing, CI, web/desktop setup and the project layout are covered in [docs/building.md](docs/building.md).
 
 ## <picture><source media="(prefers-color-scheme: dark)" srcset="docs/icons/shield-dark.svg"><img src="docs/icons/shield-light.svg" width="38" height="38" align="absmiddle" alt=""></picture> Privacy
 
@@ -128,7 +132,7 @@ Support, requests and discussion are on [Discord](https://discord.gg/aqGA9ekG2H)
 ## <picture><source media="(prefers-color-scheme: dark)" srcset="docs/icons/handshake-dark.svg"><img src="docs/icons/handshake-light.svg" width="38" height="38" align="absmiddle" alt=""></picture> Contributing
 
 - **Report a bug** — open an [issue](https://github.com/justshivv/Opentune/issues) with your device, app version and what happened.
-- **Write code** — fork, branch, run `./gradlew testDebugUnitTest`, and open a pull request. Start with [docs/building.md](docs/building.md).
+- **Write code** — fork, branch from the active development branch, run `./gradlew testDebugUnitTest` (or the relevant `site/` / `web/` checks), keep formatting diffs minimal, and open a pull request. Start with [docs/building.md](docs/building.md).
 - **Translate** — NepTune ships in 36 languages; add yours via [docs/languages.md](docs/languages.md).
 
 ## <picture><source media="(prefers-color-scheme: dark)" srcset="docs/icons/gavel-dark.svg"><img src="docs/icons/gavel-light.svg" width="38" height="38" align="absmiddle" alt=""></picture> Disclaimer & Legal Notice

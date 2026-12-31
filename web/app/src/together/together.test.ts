@@ -1,6 +1,7 @@
 import { schnorr } from '@noble/curves/secp256k1.js';
 import { describe, expect, it } from 'vitest';
-import { fromHex, newPrivateKey, publicKeyOf, RoomCode, RoomKey, sha256, sharedSecret, toHex } from './crypto';
+import { AdmitKem, fromBase64, fromHex, newPrivateKey, publicKeyOf, RoomCode, RoomKey, sha256, sharedSecret, toHex } from './crypto';
+import phoneAdmit from './phoneAdmit.json';
 import { signedEvent, type NostrEvent } from './nostr';
 import { RoomSession, type RoomPlayer, type RoomTrack, type RoomView, type TransportFactory } from './session';
 
@@ -42,10 +43,31 @@ describe('keys', () => {
     const guest = newPrivateKey();
     const other = newPrivateKey();
     const key = await RoomKey.random('tag');
-    const wrapped = (await key.wrapFor(host, publicKeyOf(guest)))!;
+    const wrapped = (await key.wrapFor(host, publicKeyOf(guest)))!.key;
     const opened = await RoomKey.unwrap(wrapped, guest, publicKeyOf(host), 'tag');
     expect(await opened!.open(await key.seal('in the room'))).toBe('in the room');
     expect(await RoomKey.unwrap(wrapped, other, publicKeyOf(host), 'tag')).toBeNull();
+  });
+
+  it('with ML-KEM, the guest needs both keys', async () => {
+    const host = newPrivateKey();
+    const guest = newPrivateKey();
+    const kem = AdmitKem.generate();
+    const key = await RoomKey.random('tag');
+    const wrapped = (await key.wrapFor(host, publicKeyOf(guest), kem.publicKey))!;
+    expect(wrapped.ciphertext).toBeDefined();
+    const opened = await RoomKey.unwrap(wrapped.key, guest, publicKeyOf(host), 'tag', wrapped.ciphertext, kem);
+    expect(await opened!.open(await key.seal('in the room'))).toBe('in the room');
+    expect(await RoomKey.unwrap(wrapped.key, guest, publicKeyOf(host), 'tag')).toBeNull();
+    expect(await RoomKey.unwrap(wrapped.key, guest, publicKeyOf(host), 'tag', wrapped.ciphertext, AdmitKem.generate())).toBeNull();
+  });
+
+  it('opens what the phone sealed with ML-KEM', async () => {
+    const kem = AdmitKem.generate(fromBase64(phoneAdmit.seed));
+    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', kem.publicKey as BufferSource));
+    expect(toHex(digest)).toBe(phoneAdmit.kemPublicSha256);
+    const opened = await RoomKey.unwrap(phoneAdmit.key, fromBase64(phoneAdmit.guest), publicKeyOf(fromBase64(phoneAdmit.host)), phoneAdmit.tag, phoneAdmit.ct, kem);
+    expect(await opened!.open(phoneAdmit.sealed)).toBe('in the room');
   });
 
   it('signs events relays accept (NIP-01 id, BIP-340 signature)', async () => {
@@ -103,6 +125,32 @@ const until = async (check: () => boolean, ms = 8_000) => {
 };
 
 describe('a room', () => {
+  it('says little until someone comes in', async () => {
+    const code = await RoomCode.of(RoomCode.generate());
+    const inner = bus();
+    let sent = 0;
+    const counted: TransportFactory = (f, onEvent, onConnected) => {
+      const t = inner(f, onEvent, onConnected);
+      return { ...t, publish: (e) => { sent++; return t.publish(e); } };
+    };
+    const host = fakePlayer({ id: 'dQw4w9WgXcQ', title: 'Song', artist: 'Artist', thumb: null, length: '3:33', album: null });
+    const guest = fakePlayer();
+    let hostView: RoomView | null = null;
+    const hosting = new RoomSession(code, 'Host', true, host.player, (v) => (hostView = v), () => undefined, false, counted);
+    await hosting.start();
+    await until(() => sent > 0);
+    await new Promise((r) => setTimeout(r, 4_000));
+    expect(sent).toBe(1);
+    // Someone coming in has the song at once, and from then on hears the regular pace.
+    const joining = new RoomSession(code, 'Guest', false, guest.player, () => undefined, () => undefined, true, inner);
+    await joining.start();
+    await until(() => guest.s.track?.id === 'dQw4w9WgXcQ' && hostView?.members.length === 2, 5_000);
+    const before = sent;
+    await new Promise((r) => setTimeout(r, 5_500));
+    expect(sent - before).toBeGreaterThanOrEqual(2);
+    hosting.stop(true);
+    joining.stop(false);
+  }, 25_000);
   it('lets a guest knock, be let in and follow the host’s song', async () => {
     const code = await RoomCode.of(RoomCode.generate());
     const transport = bus();

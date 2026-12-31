@@ -4,6 +4,10 @@ import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.MimeTypes
 import androidx.media3.exoplayer.audio.AudioSink
+import com.opentune.data.settings.BitPerfectOutput
+import com.opentune.data.settings.EqualizerSettings
+import com.opentune.playback.BitPerfectUsb
+import com.opentune.playback.nativeout.NativeOutputProvider
 import java.lang.reflect.Proxy
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -77,6 +81,74 @@ class PrecisionAudioSinkTest {
         assertEquals(listOf<Short>(1, -2, 12345, -32768), shorts(d.received.single()).toList())
     }
 
+    @Test fun aDroppedMixerLeavesTheSignalUntouchedOncePlanned() {
+        val d = Delegate(takesFloat = false)
+        val dsp = DspAudioProcessor().apply {
+            params = DspParams(mixer = MixerParams(dry = 1f, rackSend = 0.5f))
+        }
+        val sink = PrecisionAudioSink(d.sink, dsp, floatWanted = { false })
+        sink.configure(config(C.ENCODING_PCM_16BIT))
+        // First buffer makes the plan: the mixer has nowhere to send, so it
+        // stands down and the chain is neutral.
+        assertTrue(sink.handleBuffer(pcm(8) { repeat(4) { putShort(100) } }, 0, 1))
+        assertTrue(dsp.passThroughReady)
+        val second = pcm(8) { putShort(1); putShort(-2); putShort(12345); putShort(-32768) }
+        assertTrue(sink.handleBuffer(second, 2_000, 1))
+        assertSame(second, d.buffers.last())
+        assertEquals(listOf<Short>(1, -2, 12345, -32768), shorts(d.received.last()).toList())
+    }
+
+    @Test fun aNeutralPlanLeavesWhenTheParamsStartAffecting() {
+        val d = Delegate(takesFloat = false)
+        val dsp = DspAudioProcessor().apply {
+            params = DspParams(mixer = MixerParams(dry = 1f, rackSend = 0.5f))
+        }
+        val sink = PrecisionAudioSink(d.sink, dsp, floatWanted = { false })
+        sink.configure(config(C.ENCODING_PCM_16BIT))
+        assertTrue(sink.handleBuffer(pcm(8) { repeat(4) { putShort(100) } }, 0, 1))
+        val untouched = pcm(8) { putShort(1); putShort(-2); putShort(12345); putShort(-32768) }
+        assertTrue(sink.handleBuffer(untouched, 2_000, 1))
+        assertSame(untouched, d.buffers.last())
+        // The plan was neutral for the old params; a new EQ boost must go
+        // through the chain, not inherit the old pass-through.
+        dsp.params = DspParams(
+            equalizer = EqualizerSettings(enabled = true, bands = List(15) { if (it == 0) 6f else 0f }),
+        )
+        val active = pcm(8) { repeat(4) { putShort(4_000) } }
+        assertTrue(sink.handleBuffer(active, 4_000, 1))
+        assertFalse(d.buffers.last() === active)
+        assertFalse(dsp.effectiveNeutral)
+    }
+
+    @Test fun aNeutralPlanWaitsForTheLimiterToLeaveBeforeBypassing() {
+        val d = Delegate(takesFloat = false)
+        val dsp = DspAudioProcessor().apply { params = DspParams(loudnessDb = 6f) }
+        val sink = PrecisionAudioSink(d.sink, dsp, floatWanted = { false })
+        sink.configure(config(C.ENCODING_PCM_16BIT))
+        // Enough frames for the lookahead limiter to be fully engaged.
+        assertTrue(sink.handleBuffer(pcm(256 * 4) { repeat(512) { putShort(1_200) } }, 0, 1))
+        assertFalse(dsp.effectiveNeutral)
+        assertFalse(dsp.passThroughReady)
+        // New params whose plan is neutral; the limiter leaves over its 4 ms
+        // lookahead, so the chain keeps running until the fade is done.
+        dsp.params = DspParams(mixer = MixerParams(dry = 1f, rackSend = 0.5f))
+        repeat(4) { k ->
+            val b = pcm(64 * 4) { repeat(128) { putShort(1_200) } }
+            assertTrue(sink.handleBuffer(b, 10_000L * (k + 1), 1))
+            assertFalse("buffer $k bypassed during the limiter's exit", d.buffers.last() === b)
+        }
+        assertTrue(dsp.effectiveNeutral)
+        // The boost glides away rather than dropping at once, so the chain stays a little longer than that.
+        var more = 0
+        while (!dsp.passThroughReady && more < 100) {
+            assertTrue(sink.handleBuffer(pcm(480 * 4) { repeat(960) { putShort(1_200) } }, 100_000L + 10_000L * more++, 1))
+        }
+        assertTrue("still running after ${more * 10} ms", dsp.passThroughReady)
+        val last = pcm(8) { putShort(1); putShort(-2); putShort(12345); putShort(-32768) }
+        assertTrue(sink.handleBuffer(last, 1_200_000, 1))
+        assertSame(last, d.buffers.last())
+    }
+
     @Test fun decodersAreOnlyAskedForFloatWhenTheOutputIsFloat() {
         val d = Delegate(takesFloat = false)
         assertEquals(AudioSink.SINK_FORMAT_SUPPORTED_WITH_TRANSCODING, PrecisionAudioSink(d.sink, DspAudioProcessor(), floatWanted = { false }).getFormatSupport(format(C.ENCODING_PCM_FLOAT)))
@@ -92,6 +164,75 @@ class PrecisionAudioSinkTest {
         sink.handleBuffer(pcm(6) { repeat(2) { put(0x00); put(0x00); put(0xC0.toByte()) } }, 0, 1)
         val f = ByteBuffer.wrap(d.received.single()).order(ByteOrder.nativeOrder())
         assertEquals(-0.5f, f.getFloat(), 0f)
+    }
+
+    @Test fun reusingTheSameFormatKeepsTheChainTheOutputAlreadyChose() {
+        val d = Delegate(takesFloat = false)
+        val calls = mutableListOf<Boolean>()
+        val oldHook = NativeOutputProvider.onBitPerfectDsp
+        val oldMode = NativeOutputProvider.mode
+        try {
+            NativeOutputProvider.mode = BitPerfectOutput.USB_DIRECT
+            NativeOutputProvider.onBitPerfectDsp = { calls += it }
+            val sink = PrecisionAudioSink(d.sink, DspAudioProcessor(), floatWanted = { false }, meterLevels = true)
+            sink.configure(config(C.ENCODING_PCM_24BIT))
+            assertEquals(listOf(true), calls)
+            // The output opened on Android's fallback instead.
+            calls.clear()
+            NativeOutputProvider.onBitPerfectDsp?.invoke(false)
+            calls.clear()
+            // Next track has the same format, so Media3 reuses the open output: keep false.
+            sink.configure(config(C.ENCODING_PCM_24BIT))
+            assertTrue(calls.isEmpty())
+            // A flush releases the output, so a new format predicts the mode again.
+            sink.flush()
+            sink.configure(config(C.ENCODING_PCM_24BIT))
+            assertEquals(listOf(true), calls)
+        } finally {
+            NativeOutputProvider.onBitPerfectDsp = oldHook
+            NativeOutputProvider.mode = oldMode
+        }
+    }
+
+    @Test fun mainSinkTracksTheDecodersIntegerDepth() {
+        val oldEncoding = BitPerfectUsb.sourceEncoding
+        val oldBits = BitPerfectUsb.sourceBits
+        try {
+            val sink = PrecisionAudioSink(Delegate(takesFloat = false).sink, DspAudioProcessor(), floatWanted = { false }, meterLevels = true)
+            sink.configure(config(C.ENCODING_PCM_24BIT))
+            assertEquals(24, BitPerfectUsb.sourceBits)
+            sink.configure(config(C.ENCODING_PCM_16BIT))
+            assertEquals(16, BitPerfectUsb.sourceBits)
+            assertEquals(C.ENCODING_PCM_16BIT, BitPerfectUsb.sourceEncoding)
+        } finally {
+            BitPerfectUsb.sourceEncoding = oldEncoding
+            BitPerfectUsb.sourceBits = oldBits
+        }
+    }
+
+    @Test fun floatCarrierUsesTheOfferedDepthAndDoesNotLeakItToTheNextTrack() {
+        val oldEncoding = BitPerfectUsb.sourceEncoding
+        val oldBits = BitPerfectUsb.sourceBits
+        try {
+            BitPerfectUsb.clearFloatSourceBits()
+            val sink = PrecisionAudioSink(Delegate(takesFloat = true).sink, DspAudioProcessor(), floatWanted = { true }, meterLevels = true)
+            BitPerfectUsb.offerFloatSourceBits(24)
+            sink.configure(config(C.ENCODING_PCM_FLOAT))
+            assertEquals(24, BitPerfectUsb.sourceBits)
+            // A renderer that offers no stream info (FFmpeg for Dolby) must not inherit 24.
+            sink.configure(config(C.ENCODING_PCM_FLOAT))
+            assertEquals(32, BitPerfectUsb.sourceBits)
+            // An integer carrier takes its depth from the encoding and consumes the offer.
+            BitPerfectUsb.offerFloatSourceBits(16)
+            sink.configure(config(C.ENCODING_PCM_24BIT))
+            assertEquals(24, BitPerfectUsb.sourceBits)
+            sink.configure(config(C.ENCODING_PCM_FLOAT))
+            assertEquals(32, BitPerfectUsb.sourceBits)
+        } finally {
+            BitPerfectUsb.clearFloatSourceBits()
+            BitPerfectUsb.sourceEncoding = oldEncoding
+            BitPerfectUsb.sourceBits = oldBits
+        }
     }
 
     @Test fun effectsRunOnTheFloatSignal() {
@@ -224,6 +365,31 @@ class PrecisionAudioSinkTest {
         assertEquals(4_800L, dsp.silentFrames)
     }
 
+    @Test fun ditherErrorNeverWindsUpPastFullScale() {
+        // An over-range sample clamps the output; the clamped-off
+        // part must not be carried as noise-shaping error, or every
+        // following sample stays pinned at full scale while the
+        // integrator unwinds.
+        val dither = Dither16(1)
+        dither.nextFrame()
+        assertEquals(32767, dither.encode(2f, 0).toInt())
+        dither.nextFrame()
+        val quiet = dither.encode(0.25f, 0).toInt()
+        assertTrue("quiet $quiet", quiet in 7_000..9_500)
+        // The same on the negative rail, and non-finite is silence
+        // that leaves no error behind.
+        dither.nextFrame()
+        assertEquals(-32768, dither.encode(-2f, 0).toInt())
+        dither.nextFrame()
+        val quietNegative = dither.encode(-0.25f, 0).toInt()
+        assertTrue("quiet $quietNegative", quietNegative in -9_500..-7_000)
+        dither.nextFrame()
+        assertEquals(0, dither.encode(Float.NaN, 0).toInt())
+        dither.nextFrame()
+        val afterNan = dither.encode(0.25f, 0).toInt()
+        assertTrue("after NaN $afterNan", afterNan in 7_000..9_500)
+    }
+
     @Test fun silenceCountsAsHeardOnlyOnceTheOutputReachesIt() {
         val dsp = DspAudioProcessor().apply { meter = true }
         dsp.configure(androidx.media3.common.audio.AudioProcessor.AudioFormat(48_000, 2, C.ENCODING_PCM_FLOAT))
@@ -238,5 +404,50 @@ class PrecisionAudioSinkTest {
         // Sound again: nothing silent, heard or not.
         dsp.measure(buffer(0.3f), C.ENCODING_PCM_FLOAT, 2, 10_500_000, 10_100_000)
         assertEquals(0L, dsp.heardSilentMs)
+    }
+
+    @Test fun aSongFollowingInTheSameFormatJoinsWithoutAHole() {
+        val d = Delegate(takesFloat = false)
+        // A boost keeps the limiter's lookahead in the chain.
+        val dsp = DspAudioProcessor().apply { params = DspParams(loudnessDb = 3f) }
+        val sink = PrecisionAudioSink(d.sink, dsp, floatWanted = { false })
+        sink.configure(config(C.ENCODING_PCM_16BIT))
+        assertTrue(sink.handleBuffer(pcm(4_800 * 4) { repeat(9_600) { putShort(8_000) } }, 0, 1))
+        sink.configure(config(C.ENCODING_PCM_16BIT))
+        assertTrue(sink.handleBuffer(pcm(4_800 * 4) { repeat(9_600) { putShort(8_000) } }, 100_000, 1))
+        val next = shorts(d.received.last())
+        assertTrue("the next song began at ${next.take(400).min()}", next.take(400).all { it > 11_000 })
+    }
+
+    @Test fun anEffectTurnedOnMidSongComesInWithoutSilence() {
+        val d = Delegate(takesFloat = false)
+        val dsp = DspAudioProcessor()
+        val sink = PrecisionAudioSink(d.sink, dsp, floatWanted = { false })
+        sink.configure(config(C.ENCODING_PCM_16BIT))
+        assertTrue(sink.handleBuffer(pcm(4_800 * 4) { repeat(9_600) { putShort(8_000) } }, 0, 1))
+        dsp.params = DspParams(loudnessDb = 3f)
+        assertTrue(sink.handleBuffer(pcm(4_800 * 4) { repeat(9_600) { putShort(8_000) } }, 100_000, 1))
+        val out = shorts(d.received.last())
+        assertTrue("dropped to ${out.min()}", out.all { it > 7_900 })
+        // From where it was, not a jump to the new level.
+        assertTrue("began at ${out.first()}", out.first() < 8_200)
+        assertTrue(sink.handleBuffer(pcm(4_800 * 4) { repeat(9_600) { putShort(8_000) } }, 200_000, 1))
+        val after = shorts(d.received.last())
+        assertTrue("ended at ${after.last()}", after.last() > 11_000)
+    }
+
+    @Test fun aGlideArrivesAtEverySampleRate() {
+        for (rate in listOf(8_000, 44_100, 48_000, 96_000, 192_000, 384_000)) for ((from, to) in listOf(2f to 1f, 1f to 2f, 0.5f to 1f, 1f to 0.3f)) {
+            val glide = GainGlide(from, rate).apply { aim(to) }
+            repeat(rate) { glide.next() }
+            assertTrue("$from to $to at $rate stands at ${glide.value}", glide.settled)
+            val loudness = LoudnessGain(rate)
+            val frame = FloatArray(2)
+            fun db(gain: Float) = 20 * kotlin.math.log10(gain)
+            loudness.setTarget(0f, db(from)); loudness.snap()
+            loudness.setTarget(0f, db(to))
+            repeat(rate) { loudness.processFrame(frame, 2) }
+            assertTrue("loudness $from to $to at $rate", loudness.settled)
+        }
     }
 }

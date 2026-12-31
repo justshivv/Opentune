@@ -1,6 +1,6 @@
 # Compile the app's own code ahead of time, so the first launches and the first
 # scrolls don't wait on the JIT to warm up. The libraries below ship no
-# profile of their own; Compose, Media3 and the rest bring theirs.
+# profile of their own; Compose and the rest bring theirs.
 HSPLcom/opentune/**->**(**)**
 Lcom/opentune/**;
 HSPLdev/chrisbanes/haze/**->**(**)**
@@ -11,3 +11,22 @@ HSPLcoil3/**->**(**)**
 Lcoil3/**;
 HSPLcom/materialkolor/**->**(**)**
 Lcom/materialkolor/**;
+HSPLandroidx/media3/**->**(**)**
+Landroidx/media3/**;
+HSPLokhttp3/**->**(**)**
+Lokhttp3/**;
+HSPLokio/**->**(**)**
+Lokio/**;
+
+# Opening path, named explicitly as well as covered by the wildcard above.
+HSPLcom/opentune/OpenTuneApp;-><init>()V
+HSPLcom/opentune/OpenTuneApp;->onCreate()V
+HSPLcom/opentune/MainActivity;-><init>()V
+HSPLcom/opentune/MainActivity;->onCreate(Landroid/os/Bundle;)V
+HSPLcom/opentune/data/Core;->init(Landroid/app/Application;ZLjava/lang/String;)V
+HSPLcom/opentune/data/OpeningGate;->begin()V
+HSPLcom/opentune/data/OpeningGate;->open()V
+Lcom/opentune/ui/AppRootKt;
+Lcom/opentune/ui/home/HomeScreenKt;
+Lcom/opentune/ui/components/HomeShellKt;
+Lcom/opentune/ui/components/OpeningRevealKt;

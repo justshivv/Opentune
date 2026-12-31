@@ -2,7 +2,7 @@
 #
 # Nothing is renamed: much of stream resolution is reached by reflection or
 # by name (Rhino running YouTube's player JavaScript, NewPipe, InnerTubeX's
-# Ktor client, protobuf, QuickJS's JNI callbacks, the PoToken WebView's
+# Ktor client, protobuf, the PoToken WebView's
 # JavaScript interface), and readable class names keep the stack traces in
 # "Copy log" useful. Those packages and the app itself are kept whole below,
 # which also leaves their code as written. Everything else (Compose, AndroidX,
@@ -24,7 +24,6 @@
 -keep class com.metrolist.innertubex.** { *; }
 -keep class io.ktor.** { *; }
 -keep class com.google.protobuf.** { *; }
--keep class com.dokar.quickjs.** { *; }
 -keep class org.jsoup.** { *; }
 
 # The PoToken WebView calls back into Kotlin by method name.

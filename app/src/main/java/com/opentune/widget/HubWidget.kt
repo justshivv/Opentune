@@ -16,6 +16,8 @@ import coil3.request.ImageRequest
 import coil3.request.SuccessResult
 import coil3.request.allowHardware
 import coil3.toBitmap
+import com.opentune.data.settings.AppSettings
+import com.opentune.data.ContentFilter
 import com.opentune.R
 import com.opentune.data.history.History
 import com.opentune.data.library.LibraryStore
@@ -24,6 +26,7 @@ import com.opentune.data.model.artworkAt
 import com.opentune.data.subsonic.Subsonic
 import com.opentune.playback.PlaySongs
 import com.opentune.playback.PlaybackService
+import com.opentune.ui.theme.AppIcons
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
@@ -32,6 +35,8 @@ import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
@@ -98,6 +103,13 @@ internal object HubWidgets {
     private var accent: Pair<Bitmap?, Int>? = null
     private fun ids(context: Context, manager: AppWidgetManager) = manager.getAppWidgetIds(ComponentName(context, HubWidget::class.java))
 
+    /** Drops decoded covers when the system trims memory; they reload on next render. */
+    fun trimCovers() {
+        covers.evictAll()
+        failed.clear()
+        accent = null
+    }
+
     fun tab(context: Context): Tab {
         val name = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(TAB_KEY, null)
         return Tab.entries.firstOrNull { it.name == name } ?: Tab.HOME
@@ -150,7 +162,7 @@ internal object HubWidgets {
                 views.setViewPadding(ids.cover, 0, 0, 0, 0)
                 views.setInt(ids.cover, "setColorFilter", 0)
             } else {
-                views.setImageViewResource(ids.cover, row.icon ?: R.drawable.ic_widget_music)
+                views.setImageViewResource(ids.cover, row.icon ?: AppIcons.MusicNote)
                 val pad = px(10)
                 views.setViewPadding(ids.cover, pad, pad, pad, pad)
                 views.setInt(ids.cover, "setColorFilter", INK)
@@ -168,7 +180,7 @@ internal object HubWidgets {
         views.setTextViewText(R.id.widget_artist, if (empty) context.getString(R.string.widget_open) else state.artist)
         if (cover != null) views.setImageViewBitmap(R.id.widget_cover, WidgetArt.rounded(cover, px(42), px(42), 10 * d))
         else views.setImageViewResource(R.id.widget_cover, R.drawable.ic_widget_cover)
-        views.setImageViewResource(R.id.widget_play, if (state.playing) R.drawable.ic_widget_pause else R.drawable.ic_widget_play)
+        views.setImageViewResource(R.id.widget_play, if (state.playing) AppIcons.Pause else AppIcons.PlayArrow)
         views.setContentDescription(R.id.widget_play, context.getString(if (state.playing) R.string.widget_pause else R.string.widget_play))
         views.setOnClickPendingIntent(R.id.widget_play, if (state.playing) {
             NowPlayingWidget.mediaKey(context, KeyEvent.KEYCODE_MEDIA_PAUSE)
@@ -176,7 +188,7 @@ internal object HubWidgets {
             NowPlayingWidget.mediaKey(context, KeyEvent.KEYCODE_MEDIA_PLAY, foreground = true)
         })
         views.setOnClickPendingIntent(R.id.widget_next, NowPlayingWidget.mediaKey(context, KeyEvent.KEYCODE_MEDIA_NEXT))
-        views.setImageViewResource(R.id.widget_like, if (state.liked) R.drawable.ic_widget_heart_filled else R.drawable.ic_widget_heart)
+        views.setImageViewResource(R.id.widget_like, if (state.liked) AppIcons.Favorite else AppIcons.FavoriteBorder)
         views.setContentDescription(R.id.widget_like, context.getString(if (state.liked) R.string.widget_unlike else R.string.widget_like))
         views.setViewVisibility(R.id.widget_like, if (empty) View.GONE else View.VISIBLE)
         views.setOnClickPendingIntent(R.id.widget_like, NowPlayingWidget.likeIntent(context))
@@ -197,20 +209,20 @@ internal object HubWidgets {
 
     /** What [tab] lists, at most four rows. */
     internal fun rows(context: Context, tab: Tab): List<Row> = when (tab) {
-        Tab.HOME -> History.recents(History.records.value, ROWS.size).map {
+        Tab.HOME -> History.recents(ContentFilter.records(History.records.value), ROWS.size).map {
             Row(it.title, it.artist, it.thumbnailUrl, null, Tap.Songs(listOf(it)))
         }
         Tab.LIBRARY -> {
-            val liked = LibraryStore.liked.value
+            val liked = ContentFilter.allowed(LibraryStore.liked.value.map { it.toSong() })
             if (liked.isEmpty()) emptyList()
             else listOf(Row(context.getString(R.string.widget_hub_shuffle_liked), context.getString(R.string.widget_hub_shuffle_liked_hint), null,
-                R.drawable.symbol_shuffle_rounded, Tap.ShuffleLiked)) +
-                liked.take(ROWS.size - 1).map { Row(it.title, it.artist, it.thumbnailUrl, null, Tap.Songs(listOf(it.toSong()))) }
+                AppIcons.Shuffle, Tap.ShuffleLiked)) +
+                    liked.take(ROWS.size - 1).map { Row(it.title, it.artist, it.thumbnailUrl, null, Tap.Songs(listOf(it))) }
         }
         // A radio for each of the artists played lately, from the last song of theirs played.
-        Tab.RADIO -> History.records.value.asSequence().filter { it.artist.isNotBlank() }.distinctBy { it.artist.lowercase() }.take(ROWS.size).map {
+        Tab.RADIO -> ContentFilter.records(History.records.value).asSequence().filter { it.artist.isNotBlank() }.distinctBy { it.artist.lowercase() }.take(ROWS.size).map {
             Row(context.getString(R.string.widget_hub_artist_radio, it.artist), context.getString(R.string.widget_hub_radio_from, it.title),
-                it.thumbnailUrl, R.drawable.symbol_radio_rounded, Tap.Songs(listOf(it.toSong())))
+                it.thumbnailUrl, AppIcons.Radio, Tap.Songs(listOf(it.toSong())))
         }.toList()
     }
 
@@ -225,6 +237,7 @@ internal object HubWidgets {
             putExtra(PlaySongs.EXTRA_TITLES, tap.songs.map { it.title }.toTypedArray())
             putExtra(PlaySongs.EXTRA_ARTISTS, tap.songs.map { it.artist }.toTypedArray())
             putExtra(PlaySongs.EXTRA_THUMBS, tap.songs.map { it.thumbnailUrl.orEmpty() }.toTypedArray())
+            putExtra(PlaySongs.EXTRA_EXPLICIT, tap.songs.map { it.isExplicit == true }.toBooleanArray())
         })
     }
 
@@ -263,7 +276,7 @@ internal object HubWidgets {
         if (watching) return
         watching = true
         scope.launch {
-            combine(History.records, LibraryStore.liked) { _, _ -> }
+            combine(History.records, LibraryStore.liked, AppSettings.library.map { it.hideExplicit }.distinctUntilChanged()) { _, _, _ -> }
                 .drop(1)
                 .debounce(WATCH_DEBOUNCE_MS)
                 .collect {

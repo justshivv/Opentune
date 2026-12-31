@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { audioMessage, documentMessage, textMessage } from './fixtures.test-util.ts';
-import { judge } from './formats.ts';
-import { libraryOf } from './libraryView.ts';
-import { fromFileName, merge } from './metadata.ts';
-import { TelegramStore } from './store.ts';
-import { TelegramSync } from './sync.ts';
-import { message, update, type TdObject } from './tdjson.ts';
-import type { TelegramClient, TgFilter, TgPage } from './types.ts';
+import { judge } from '@opentune/shared/telegram/formats';
+import { libraryOf } from '@opentune/shared/telegram/libraryView';
+import { fromFileName, merge } from '@opentune/shared/telegram/metadata';
+import { TelegramStore } from '@opentune/shared/telegram/store';
+import { TelegramSync } from '@opentune/shared/telegram/sync';
+import { message, update, type TdObject } from '@opentune/shared/telegram/tdjson';
+import type { TelegramClient, TgFilter, TgPage } from '@opentune/shared/telegram/types';
 
 const SAVED = 777;
 const CHANNEL = -1001234567890;

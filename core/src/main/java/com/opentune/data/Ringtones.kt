@@ -33,7 +33,7 @@ object Ringtones {
     /** Whether [song] has audio on the phone to make a ringtone from. */
     // A song from a picked folder can't be: only this app may read that folder, not the phone's ringer.
     fun canUse(song: Song) = (LocalMusic.isLocal(song.videoId) && !com.opentune.data.local.MusicFolder.isFolderSong(song.videoId)) ||
-        Downloads.fileFor(song.videoId) != null
+        Downloads.fileFor(song) != null
 
     /** Android only lets an app change the default sounds once the user allows "Modify system settings". */
     fun allowed(context: Context) = Settings.System.canWrite(context)
@@ -46,7 +46,7 @@ object Ringtones {
         val uri = if (LocalMusic.isLocal(song.videoId)) {
             LocalMusic.contentUri(song.videoId)
         } else {
-            val file = Downloads.fileFor(song.videoId) ?: error("The song isn't downloaded")
+            val file = Downloads.fileFor(song) ?: error("The song isn't downloaded")
             publish(context, song, file, kind)
         }
         RingtoneManager.setActualDefaultRingtoneUri(context, kind.type, uri)

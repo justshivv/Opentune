@@ -324,7 +324,10 @@ object LibraryStore {
     private var saved: com.opentune.data.SavedFile? = null
 
     @OptIn(FlowPreview::class)
+    private var appContext: Context? = null
+
     fun init(context: Context) {
+        appContext = context.applicationContext
         val f = com.opentune.data.SavedFile(File(context.filesDir, "library.json"), "LibraryStore").also { saved = it }
         // A library that won't read is kept aside, never saved over with an empty one.
         synchronized(credited) { credited.clear() }
@@ -354,7 +357,10 @@ object LibraryStore {
         _hidden.value = HiddenList(d.hiddenSongs, d.hiddenArtists)
         _disliked.value = d.disliked
         _smart.value = d.smartPlaylists
-        LibraryArtwork.keep(d.liked.map { it.thumbnailUrl } + d.playlists.flatMap { p -> p.songs.map { it.thumbnailUrl } })
+        // The covers of saved albums and playlists, and Spotify's for its playlists, too: the
+        // library lists them offline, and they're no song's in it.
+        LibraryArtwork.keep(d.liked.map { it.thumbnailUrl } + d.playlists.flatMap { p -> p.songs.map { it.thumbnailUrl } } +
+            d.savedLists.map { it.thumbnailUrl } + d.playlists.map { it.coverUrl })
         // The other stores heal from the same book, whenever it grows.
         if (d.artistLines != pushedLines) {
             pushedLines = d.artistLines
@@ -450,6 +456,15 @@ object LibraryStore {
             val rest = d.liked.filterNot { it.videoId == song.videoId }
             d.copy(liked = if (liked) listOf(SongRef.of(song).copy(likedAt = System.currentTimeMillis())) + rest else rest, disliked = if (liked) d.disliked - song.videoId else d.disliked)
         }
+        tellOfLike(song, liked)
+        // Songs only: an episode or a chapter can be hours long.
+        if (liked && com.opentune.data.settings.AppSettings.playback.value.downloadOnLike && !com.opentune.data.download.spokenDownload(song.videoId)) {
+            appContext?.let { com.opentune.data.download.Downloads.enqueue(it, song) }
+        }
+    }
+
+    /** Passes a like made or taken back here on to YouTube Music and Spotify, where they're connected. */
+    private fun tellOfLike(song: Song, liked: Boolean) {
         if (AccountStore.signedIn.value && !song.videoId.startsWith("local:")) {
             scope.launch {
                 runCatching { Innertube.rate(song.videoId, if (liked) LikeStatus.LIKE else LikeStatus.INDIFFERENT) }
@@ -458,6 +473,43 @@ object LibraryStore {
         }
         // And in Spotify's Liked Songs, when Spotify is connected.
         com.opentune.data.spotify.SpotifyLikes.liked(song, liked)
+    }
+
+    /** Songs [removeLikesUndoably] took out of Liked Music, and where each one was. */
+    class RemovedLikes internal constructor(internal val places: List<Pair<Int, SongRef>>, internal val token: Long)
+
+    /**
+     * Takes the songs [ids] out of Liked Music here at once, and on YouTube Music and Spotify
+     * only once [UNDO_MS] has passed without [undoRemoveLikes].
+     */
+    @Synchronized
+    fun removeLikesUndoably(ids: Set<String>): RemovedLikes? {
+        val places = doc.value.liked.withIndex().filter { it.value.videoId in ids }.map { it.index to it.value }
+        if (places.isEmpty()) return null
+        update { d -> d.copy(liked = d.liked.filterNot { it.videoId in ids }) }
+        val removed = RemovedLikes(places, ++removals)
+        waiting[removed.token] = scope.launch {
+            kotlinx.coroutines.delay(UNDO_MS)
+            synchronized(this@LibraryStore) {
+                if (waiting.remove(removed.token) == null) return@launch
+                // One liked again by hand meanwhile stays liked there too.
+                places.forEach { (_, song) -> if (doc.value.liked.none { it.videoId == song.videoId }) tellOfLike(song.toSong(), false) }
+            }
+        }
+        return removed
+    }
+
+    /** Puts [removed] back where they were. Called late, they were already unliked elsewhere, so they're liked there again. */
+    @Synchronized
+    fun undoRemoveLikes(removed: RemovedLikes) {
+        update { d ->
+            val liked = d.liked.toMutableList()
+            removed.places.forEach { (at, song) -> if (liked.none { it.videoId == song.videoId }) liked.add(at.coerceAtMost(liked.size), song) }
+            d.copy(liked = liked)
+        }
+        val held = waiting.remove(removed.token)
+        held?.cancel()
+        if (held == null) removed.places.forEach { (_, song) -> tellOfLike(song.toSong(), true) }
     }
 
     // Every change to a playlist below is made here at once and, for one kept
@@ -542,6 +594,8 @@ object LibraryStore {
     const val UNDO_MS = 8_000L
     private var removals = 0L
     private val waiting = HashMap<Long, kotlinx.coroutines.Job>()
+    /** The playlists the waiting removals are in, by the removal's token. */
+    private val removingFrom = HashMap<Long, String>()
 
     /**
      * Takes the song at [index] out of playlist [id] here at once, and on
@@ -553,9 +607,11 @@ object LibraryStore {
         editPlaylist(id) { p -> p.copy(songs = p.songs.filterIndexed { i, _ -> i != index }) }
         val removed = Removed(id, index, gone, ++removals)
         if (isYouTubeId(gone.videoId)) {
+            removingFrom[removed.token] = id
             waiting[removed.token] = scope.launch {
                 kotlinx.coroutines.delay(UNDO_MS)
                 synchronized(this@LibraryStore) {
+                    removingFrom.remove(removed.token)
                     if (waiting.remove(removed.token) == null) return@launch
                     mirror(id) { remote -> PlaylistEdit(PlaylistEdit.Kind.REMOVE, id, remote, videoIds = listOf(gone.videoId), setVideoId = gone.setVideoId) }
                 }
@@ -571,6 +627,7 @@ object LibraryStore {
         val at = removed.index.coerceIn(0, p.songs.size)
         val songs = p.songs.toMutableList().apply { add(at, removed.song) }
         editPlaylist(removed.playlistId) { it.copy(songs = songs) }
+        removingFrom.remove(removed.token)
         val held = waiting.remove(removed.token)
         held?.cancel()
         if (held != null || !isYouTubeId(removed.song.videoId)) return
@@ -708,16 +765,20 @@ object LibraryStore {
         editPlaylist(id) { pl -> pl.copy(songs = pl.songs.map { s -> setVideoIds[s.videoId]?.let { s.copy(setVideoId = it) } ?: s }) }
     }
 
+    private val missing = MissingSongs()
+
     /**
      * Folds what YouTube Music has into linked playlist [id] (see
      * [PlaylistMerge.pull]); not while changes made here are still on their
      * way, since YouTube Music is behind until they land.
      */
     @Synchronized
-    internal fun applyRemote(id: String, remote: com.opentune.data.RemotePlaylist) {
-        if (PlaylistSync.isWaiting(id)) return
+    internal fun applyRemote(id: String, remote: com.opentune.data.RemotePlaylist, followOrder: Boolean = true) {
+        // A song just removed, still in its Undo time, is on YouTube Music yet: read back in, it returned.
+        if (PlaylistSync.isWaiting(id) || id in removingFrom.values) return
         val p = playlist(id)?.takeIf { it.remoteId != null } ?: return
-        val merged = PlaylistMerge.pull(p, remote)
+        missing.seen(id, remote.songs.map { it.videoId })
+        val merged = PlaylistMerge.pull(p, remote, followOrder) { missing.gone(id, it) }
         if (merged != p) editPlaylist(id) { merged }
     }
 
@@ -732,9 +793,15 @@ object LibraryStore {
 
     fun exportJson(): JsonElement = json.encodeToJsonElement(LibraryDocument.serializer(), doc.value)
 
-    fun importJson(element: JsonElement) {
-        synchronized(credited) { credited.clear() }
-        publish(json.decodeFromJsonElement(LibraryDocument.serializer(), element).withoutSingleNameLines())
+    fun importJson(element: JsonElement) = readImport(element)()
+
+    /** Reads [element] now (throwing if it isn't valid) and returns what applies it, for an import checked whole first. */
+    internal fun readImport(element: JsonElement): () -> Unit {
+        val read = json.decodeFromJsonElement(LibraryDocument.serializer(), element).withoutSingleNameLines()
+        return {
+            synchronized(credited) { credited.clear() }
+            publish(read)
+        }
     }
 
     /** Lines saved before only lines naming several artists were kept: a single name widens nothing. */

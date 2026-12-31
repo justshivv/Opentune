@@ -6,6 +6,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
@@ -122,6 +124,32 @@ class SwipeToQueueRowTest {
         compose.waitForIdle()
         assertTrue(list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > 0)
         assertEquals(emptyList<String>(), next + queued)
+    }
+
+    @Test fun aTipCutShortPutsTheRowBack() {
+        var peek by androidx.compose.runtime.mutableStateOf(false)
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            SwipeToQueueRow("Song", onPlayNext = {}, onAddToQueue = {}, modifier = Modifier.width(360.dp), peek = peek) { m ->
+                androidx.compose.foundation.layout.Box(m.width(360.dp).height(56.dp))
+            }
+        }
+        compose.mainClock.advanceTimeBy(100)
+        // What's under the row shows only while it's slid aside.
+        val under = hasText("Play next")
+        assertTrue(compose.onAllNodes(under).fetchSemanticsNodes().isEmpty())
+        peek = true
+        // The demonstration is on its way out to the side.
+        var frames = 0
+        while (compose.onAllNodes(under).fetchSemanticsNodes().isEmpty() && frames < 200) {
+            compose.mainClock.advanceTimeByFrame()
+            frames++
+        }
+        assertTrue("the row slides for the tip (${frames} frames)", frames < 200)
+        // A scroll closes the tip before the demonstration is done: the row goes back.
+        peek = false
+        compose.mainClock.advanceTimeBy(1_000)
+        assertTrue("the row stays slid aside", compose.onAllNodes(under).fetchSemanticsNodes().isEmpty())
     }
 
     @Test fun theSwitchTurnsItOff() {

@@ -123,12 +123,27 @@ class PlaylistSyncTest {
         val here = local(ref("a", "s1"), ref("b", "s2"), ref("local:file"), ref("c"))
         val there = RemotePlaylist("Renamed", PlaylistPrivacy.PUBLIC, listOf(song("c", "s3"), song("a", "s1"), song("d", "s4")))
         val merged = PlaylistMerge.pull(here, there)
-        // b was there and isn't now; the file and c stay; d is new, at the end.
-        assertEquals(listOf("a", "local:file", "c", "d"), merged.songs.map { it.videoId })
-        assertEquals(listOf("s1", null, "s3", "s4"), merged.songs.map { it.setVideoId })
+        // b was there and isn't now; the rest is in YouTube Music's order, the file still after a; d is new.
+        assertEquals(listOf("c", "a", "local:file", "d"), merged.songs.map { it.videoId })
+        assertEquals(listOf("s3", "s1", null, "s4"), merged.songs.map { it.setVideoId })
         assertEquals("Renamed", merged.name)
         assertEquals(PlaylistPrivacy.PUBLIC, merged.privacy)
         assertEquals("PLx", merged.remoteId)
+    }
+
+    @Test fun aLinkedPlaylistReadsInYouTubeMusicsOrder() {
+        val here = local(ref("local:top"), ref("a", "s1"), ref("b", "s2"), ref("c", "s3"))
+        // Sorted newest first there, with a new song at the top.
+        val there = RemotePlaylist("Mine", PlaylistPrivacy.PRIVATE, listOf(song("new", "s4"), song("c", "s3"), song("b", "s2"), song("a", "s1")))
+        assertEquals(listOf("local:top", "new", "c", "b", "a"), PlaylistMerge.pull(here, there).songs.map { it.videoId })
+        // Read just after a change was sent, the order here stands and the new song goes last.
+        assertEquals(listOf("local:top", "a", "b", "c", "new"), PlaylistMerge.pull(here, there, follow = false).songs.map { it.videoId })
+    }
+
+    @Test fun aSongAnswersLeaveOutKeepsItsPlace() {
+        val here = local(ref("a", "s1"), ref("b", "s2"), ref("c", "s3"))
+        val there = RemotePlaylist("Mine", PlaylistPrivacy.PRIVATE, listOf(song("a", "s1"), song("c", "s3")))
+        assertEquals(listOf("a", "b", "c"), PlaylistMerge.pull(here, there) { false }.songs.map { it.videoId })
     }
 
     @Test fun pullingWidensAStoredCreditThatNamesOnlyTheFirstPerformer() {
@@ -136,6 +151,27 @@ class PlaylistSyncTest {
         val there = RemotePlaylist("Mine", PlaylistPrivacy.PRIVATE,
             listOf(Song("one-kiss", "One Kiss", "Calvin Harris, Dua Lipa", null, setVideoId = "s1")))
         assertEquals("Calvin Harris, Dua Lipa", PlaylistMerge.pull(here, there).songs.single().artist)
+    }
+
+    @Test fun aSongMissingFromOneAnswerStaysUntilALaterOneAgrees() {
+        var now = 0L
+        val missing = MissingSongs { now }
+        val here = local(ref("a", "s1"), ref("new", "s2"))
+        val without = RemotePlaylist("Mine", PlaylistPrivacy.PRIVATE, listOf(song("a", "s1")))
+        val whole = RemotePlaylist("Mine", PlaylistPrivacy.PRIVATE, listOf(song("a", "s1"), song("new", "s2")))
+        fun pull(remote: RemotePlaylist): List<String> {
+            missing.seen("p", remote.songs.map { it.videoId })
+            return PlaylistMerge.pull(here, remote) { missing.gone("p", it) }.songs.map { it.videoId }
+        }
+        assertEquals(listOf("a", "new"), pull(without))
+        now += 60_000
+        assertEquals(listOf("a", "new"), pull(without))
+        // Back in an answer: the wait starts over.
+        assertEquals(listOf("a", "new"), pull(whole))
+        now += MissingSongs.WAIT_MS
+        assertEquals(listOf("a", "new"), pull(without))
+        now += MissingSongs.WAIT_MS
+        assertEquals(listOf("a"), pull(without))
     }
 
     @Test fun anEmptyAnswerDoesNotEmptyThePlaylist() {

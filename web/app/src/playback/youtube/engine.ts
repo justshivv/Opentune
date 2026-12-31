@@ -87,11 +87,15 @@ export class YouTubeEngine {
   private addonTrack: LoadedTrack | null = null;
   /** The playing song from the listener's Telegram chats, when it is one (desktop only). */
   private telegramTrack: LoadedTrack | null = null;
+  /** The browser's download of the Telegram song being loaded; aborted when another load replaces it. */
+  private telegramFetch: AbortController | null = null;
 
   /** Raised when a track can't be played at all, after every fallback. */
   onFatal: (videoId: string, message: string, permanent: boolean) => void = () => {};
   /** Raised when the engine moved a track to another client mid-playback. */
   onRecovered: (track: LoadedTrack) => void = () => {};
+  /** The loudness of what's about to sound, before it does: the song before it left the volume at its own. */
+  onLoudness: (loudnessDb: number | null) => void = () => {};
 
   constructor(audio: HTMLAudioElement) {
     this.audio = audio;
@@ -163,6 +167,8 @@ export class YouTubeEngine {
     this.loading = true;
     this.addonTrack = null;
     this.telegramTrack = null;
+    this.telegramFetch?.abort();
+    this.telegramFetch = null;
     const started = performance.now();
     trackLog.i(`loading at ${startSec.toFixed(1)}s`, videoId);
     try {
@@ -219,9 +225,11 @@ export class YouTubeEngine {
   }
 
   /**
-   * A song from the listener's Telegram chats (the desktop app): one file the main process serves
-   * over neptune-tg:, Range requests and all, while TDLib downloads it. Played as a single file,
-   * the way an add-on's FLAC is, so seeking, the queue and Now Playing work as for any song.
+   * A song from the listener's Telegram chats: in the desktop app, one file the main process
+   * serves over neptune-tg:, Range requests and all, while TDLib downloads it; in the browser,
+   * the whole file once the page's own TDLib has fetched it (its progress shows meanwhile), as
+   * an object URL. Played as a single file, the way an add-on's FLAC is, so seeking, the queue
+   * and Now Playing work as for any song.
    */
   private async loadTelegram(
     player: shaka.Player,
@@ -232,11 +240,23 @@ export class YouTubeEngine {
     hint: { title: string; artist: string; album?: string | null } | undefined,
     started: number,
   ): Promise<LoadedTrack> {
-    const media = telegramMedia(videoId);
+    // What played before stops now, not once a browser download finishes.
     await player.unload(); this.checkCurrent(generation);
     this.adapter?.dispose(); this.adapter = null; this.direct = null; this.current = null;
+    const fetching = (this.telegramFetch = new AbortController());
+    let media: Awaited<ReturnType<typeof telegramMedia>>;
+    try {
+      media = await telegramMedia(videoId, fetching.signal);
+    } catch (error) {
+      this.checkCurrent(generation);
+      throw error;
+    } finally {
+      if (this.telegramFetch === fetching) this.telegramFetch = null;
+    }
+    this.checkCurrent(generation);
     this.audio.crossOrigin = 'anonymous';
     await player.load(media.url, startSec, media.mime); this.checkCurrent(generation);
+    this.onLoudness(null);
     if (autoplay) {
       await this.audio.play().catch((error: unknown) => {
         if (error instanceof DOMException && error.name === 'NotAllowedError') trackLog.w('autoplay was blocked by the browser; waiting for a tap', videoId);
@@ -287,9 +307,9 @@ export class YouTubeEngine {
     await player.load(url, at, mime); this.checkCurrent(generation);
     if (playing) await this.audio.play();
     await this.firstAudio(generation); this.checkCurrent(generation);
-    // JioSaavn's AAC is the same master YouTube measured, so its loudness still holds; a lossless
-    // file plays untouched, as on the phone.
-    this.addonTrack = { ...track, client, format, loudnessDb: client === 'JIOSAAVN' ? track.loudnessDb : null };
+    // Nearly always the master YouTube measured, so its loudness still holds, as on the phone. With
+    // none, a loud song's cut came off as the better file took over, and it got louder mid-song.
+    this.addonTrack = { ...track, client, format };
     this.onRecovered(this.addonTrack);
     return true;
   }
@@ -393,6 +413,7 @@ export class YouTubeEngine {
     this.checkCurrent(generation);
     const format = `${this.selectAudio(player)} ${mode}`;
     if (direct) this.direct = resolved;
+    this.onLoudness(info.player_config?.audio_config?.loudness_db ?? null);
 
     if (autoplay) {
       await this.audio.play().catch((error: unknown) => {
@@ -614,6 +635,8 @@ export class YouTubeEngine {
 
   async stop(): Promise<void> {
     this.generation++;
+    this.telegramFetch?.abort();
+    this.telegramFetch = null;
     this.addonTrack = null;
     this.telegramTrack = null;
     this.current = null;

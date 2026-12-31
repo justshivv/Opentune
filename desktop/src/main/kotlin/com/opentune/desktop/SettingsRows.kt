@@ -589,7 +589,7 @@ internal fun WebField(
         cursorBrush = SolidColor(ink),
         visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
         keyboardOptions = if (secret) KeyboardOptions(keyboardType = KeyboardType.Password) else KeyboardOptions.Default,
-        modifier = modifier.semantics { contentDescription = name }.onFocusChanged { focused = it.isFocused },
+        modifier = modifier.semantics { contentDescription = name }.typing().onFocusChanged { focused = it.isFocused },
         decorationBox = { field ->
             Box(
                 Modifier.clip(Radius.small).background(fillQuaternary())

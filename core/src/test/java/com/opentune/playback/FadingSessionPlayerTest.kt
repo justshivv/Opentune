@@ -33,7 +33,16 @@ class FadingSessionPlayerTest {
         var volume = 1f
         var index = 0
         var pauses = 0
+        var prepares = 0
+        var songs = 3
+        var state = Player.STATE_READY
         val listeners = mutableListOf<Player.Listener>()
+
+        fun move(to: Int) {
+            if (to == state) return
+            state = to
+            listeners.toList().forEach { it.onPlaybackStateChanged(to) }
+        }
 
         fun setPlaying(on: Boolean) {
             if (on == playWhenReady) return
@@ -53,7 +62,8 @@ class FadingSessionPlayerTest {
                 "setPlayWhenReady" -> setPlaying(args!![0] as Boolean)
                 "getVolume" -> volume
                 "setVolume" -> { volume = args!![0] as Float; Unit }
-                "getMediaItemCount" -> 3
+                "getMediaMetadata" -> androidx.media3.common.MediaMetadata.Builder().setTitle("Song").setArtist("Artist").build()
+                "getMediaItemCount" -> songs
                 "getCurrentMediaItemIndex" -> index
                 "hasNextMediaItem" -> index < 2
                 "getNextMediaItemIndex" -> if (index < 2) index + 1 else -1
@@ -61,7 +71,9 @@ class FadingSessionPlayerTest {
                 "getPreviousMediaItemIndex" -> if (index > 0) index - 1 else -1
                 "getCurrentPosition" -> 60_000L
                 "getMaxSeekToPreviousPosition" -> 3_000L
-                "getPlaybackState" -> Player.STATE_READY
+                "getPlaybackState" -> state
+                "stop" -> move(Player.STATE_IDLE)
+                "prepare" -> { prepares++; move(Player.STATE_BUFFERING) }
                 "seekToDefaultPosition", "seekTo" -> { if (args != null && args.isNotEmpty() && args[0] is Int) index = args[0] as Int; Unit }
                 "seekToNext", "seekToNextMediaItem" -> { if (index < 2) index++; Unit }
                 "addListener" -> { listeners += args!![0] as Player.Listener; Unit }
@@ -121,6 +133,88 @@ class FadingSessionPlayerTest {
         assertFalse(fake.playWhenReady)
         assertEquals(1f, fake.volume, 0f)
         assertFalse(fades.active)
+    }
+
+    // Shown as stopped, a car and Android's media controls close Now playing.
+    @Test fun aPlayerAtRestStaysPausedInTheSessionUntilPlay() {
+        val states = mutableListOf<Int>()
+        session.addListener(object : Player.Listener {
+            override fun onPlaybackStateChanged(playbackState: Int) { states += playbackState }
+        })
+        fake.setPlaying(false)
+        session.rest()
+        assertEquals(Player.STATE_IDLE, fake.state)
+        assertEquals(Player.STATE_READY, session.playbackState)
+        assertTrue(session.atRest())
+        assertFalse(session.playWhenReady)
+        assertFalse(Player.STATE_IDLE in states)
+
+        session.play()
+        assertEquals(1, fake.prepares)
+        assertFalse(session.atRest())
+        assertTrue(fake.playWhenReady)
+        assertEquals(Player.STATE_BUFFERING, session.playbackState)
+
+        // Stopped by anything else, or for good after a rest, it's shown as stopped.
+        session.stop()
+        assertEquals(Player.STATE_IDLE, session.playbackState)
+        fake.move(Player.STATE_READY)
+        fake.setPlaying(false)
+        session.rest()
+        states.clear()
+        session.stop()
+        assertEquals(Player.STATE_IDLE, session.playbackState)
+        assertEquals(listOf(Player.STATE_IDLE), states)
+    }
+
+    @Test fun aQueueClearedAtRestIsNoLongerShownAsPaused() {
+        val states = mutableListOf<Int>()
+        repeat(2) {
+            session.addListener(object : Player.Listener {
+                override fun onPlaybackStateChanged(playbackState: Int) { states += playbackState }
+            })
+        }
+        session.rest()
+        states.clear()
+        fake.songs = 0
+        fake.listeners.toList().forEach { it.onTimelineChanged(androidx.media3.common.Timeline.EMPTY, Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) }
+        assertEquals(Player.STATE_IDLE, session.playbackState)
+        // Each listener told once.
+        assertEquals(listOf(Player.STATE_IDLE, Player.STATE_IDLE), states)
+    }
+
+    // Android Auto reads the session: how the song sounds goes after the artist, and changes as it does.
+    @Test fun theSessionSaysHowTheSongSoundsWhenAsked() {
+        var quality: String? = null
+        val car = FadingSessionPlayer(fake.player, fades, described = { m -> quality?.let { CarQuality.note(m, it, "app") } ?: m }) { pressed }
+        val heard = mutableListOf<String>()
+        car.addListener(object : Player.Listener {
+            override fun onMediaMetadataChanged(mediaMetadata: androidx.media3.common.MediaMetadata) { heard += mediaMetadata.subtitle.toString() }
+        })
+        assertEquals(null, car.mediaMetadata.subtitle)
+        quality = "FLAC 24/96"
+        car.redescribe()
+        assertEquals("Artist · FLAC 24/96", car.mediaMetadata.subtitle.toString())
+        assertEquals("Song", car.mediaMetadata.displayTitle.toString())
+        // Scrobblers read the session too: who the artist is stays as it was.
+        assertEquals("Artist", car.mediaMetadata.artist.toString())
+        val icon = android.net.Uri.parse(car.mediaMetadata.extras!!.getString(androidx.car.app.mediaextensions.MetadataExtras.KEY_CONTENT_FORMAT_TINTABLE_LARGE_ICON_URI))
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        assertTrue(context.resources.getIdentifier(icon.lastPathSegment, "drawable", context.packageName) != 0)
+        // The player's own say is passed on the same way.
+        fake.listeners.toList().forEach { it.onMediaMetadataChanged(fake.player.mediaMetadata) }
+        assertEquals(listOf("Artist · FLAC 24/96", "Artist · FLAC 24/96"), heard)
+    }
+
+    @Test fun onlyLosslessAndDolbyAreWorthSaying() {
+        fun format(mime: String, rate: Int = 44_100, encoding: Int = androidx.media3.common.Format.NO_VALUE) = CarQuality.of(
+            androidx.media3.common.Format.Builder().setSampleMimeType(mime).setSampleRate(rate).setPcmEncoding(encoding).build())
+        assertEquals("FLAC 24/96", format("audio/flac", 96_000, androidx.media3.common.C.ENCODING_PCM_24BIT))
+        assertEquals("ALAC 16/44.1", format("audio/alac", encoding = androidx.media3.common.C.ENCODING_PCM_16BIT))
+        assertEquals("FLAC 48", format("audio/flac", 48_000))
+        assertEquals("PCM 24/48", format("audio/raw", 48_000, androidx.media3.common.C.ENCODING_PCM_24BIT_BIG_ENDIAN))
+        assertEquals("Dolby Atmos", format("audio/eac3-joc"))
+        for (mime in listOf("audio/mp4a-latm", "audio/opus", "audio/mpeg")) assertEquals(null, format(mime))
     }
 
     @Test fun pauseAgainMidFadePausesNow() {

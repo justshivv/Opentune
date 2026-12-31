@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { InUse } from './cache.ts';
-import type { TelegramFileReader, TelegramFiles } from './files.ts';
-import { TelegramStore } from './store.ts';
+import { InUse } from '@opentune/shared/telegram/cache';
+import type { TelegramFileReader, TelegramFiles } from '@opentune/shared/telegram/files';
+import { TelegramStore } from '@opentune/shared/telegram/store';
 import { chunksOf, CHUNK, parseRange, rangeHeaders, TelegramStreamer } from './stream.ts';
-import type { TgFile } from './types.ts';
+import type { TgFile } from '@opentune/shared/telegram/types';
 
 test('telegram stream: Range headers as the media element sends them', () => {
   const size = 1000;

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { chmod, copyFile, rename, rm } from 'node:fs/promises';
 import { release, type as osType } from 'node:os';
@@ -5,6 +6,7 @@ import { dirname, join } from 'node:path';
 import {
   app,
   BrowserWindow,
+  clipboard,
   dialog,
   ipcMain,
   Menu,
@@ -21,16 +23,20 @@ import { isBridgeRequest, errorResponse, type BridgeEvent } from '@opentune/shar
 import { DesktopBridge } from './bridge.ts';
 import { DiscordPresence } from './discord.ts';
 import { NO_GRANTS, type GrantState } from './grants.ts';
+import { iconPath } from './icons.ts';
 import { installNetRules } from './netRules.ts';
 import { APP_ORIGIN, SCHEME, serve } from './serve.ts';
 import { buildKeys, LastFm, NO_LASTFM, type LastFmFile } from './lastfm.ts';
+import { LocalApiService, NO_LOCAL_API, type LocalApiConfig, type LocalApiDispatchResult, type LocalApiOp } from './localApi.ts';
 import { chromeAgent, useSystemProxy } from './proxy.ts';
 import { SpotifySession } from './spotify.ts';
 import { JsonStore } from './store.ts';
-import { TdlTelegramClient } from './telegram/client.ts';
+import { linuxPasswordStore } from './keyring.ts';
+import { TdlTelegramClient } from '@opentune/shared/telegram/client';
 import { tdlibHost, tdlibProblem } from './telegram/native.ts';
 import { STREAM_SCHEME } from './telegram/stream.ts';
 import { Telegram } from './telegram/telegram.ts';
+import { TrayPopup } from './trayPopup.ts';
 import { builtInKey, Updater, type InstallKind } from './updates.ts';
 import { Vault } from './vault.ts';
 import { YouTubeSession } from './youtube.ts';
@@ -50,15 +56,35 @@ protocol.registerSchemesAsPrivileged([
 
 app.setName('NepTune');
 
+// Before the app is ready, or Chromium has already chosen (see keyring.ts).
+if (process.platform === 'linux') {
+  const store = linuxPasswordStore(process.env, process.argv);
+  if (store) app.commandLine.appendSwitch('password-store', store);
+}
+
+// Hidden in the tray, the page stops drawing, which it once went on doing under a game. Its timers
+// would drop to one a minute there once the music is paused, and Connect's other devices would
+// take this one for gone: this keeps them at one a second.
+app.commandLine.appendSwitch('disable-features', 'IntensiveWakeUpThrottling');
+
 const RENDERER = join(__dirname, '..', 'renderer');
 const PRELOAD = join(__dirname, '..', 'preload', 'index.cjs');
-const ICON = join(__dirname, '..', '..', 'build', 'icon.png');
+const POPUP_PRELOAD = join(__dirname, '..', 'preload-popup', 'index.cjs');
+
+/** The tray's mini player, off unless turned on in Settings; pinned keeps it open when it loses the focus. */
+interface TrayPrefs {
+  popup: boolean;
+  pinned: boolean;
+}
+const ICON = iconPath(__dirname, 'window');
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   let window: BrowserWindow | null = null;
   let tray: Tray | null = null;
+  let popup: TrayPopup | null = null;
+  let trayPrefs: JsonStore<TrayPrefs> | null = null;
   let quitting = false;
 
   const showWindow = () => {
@@ -119,6 +145,48 @@ if (!app.requestSingleInstanceLock()) {
       changed: (data) => broadcast({ event: 'lastfm.state', data }),
     });
     void lastfm.flush();
+
+    const pendingLocalApi = new Map<string, (res: LocalApiDispatchResult) => void>();
+    ipcMain.on('local-api:response', (event, payload: unknown) => {
+      const frame = event.senderFrame;
+      if (!window || window.isDestroyed() || event.sender !== window.webContents || !frame || frame !== window.webContents.mainFrame || !isAppUrl(frame.url)) return;
+      if (!payload || typeof payload !== 'object') return;
+      const p = payload as { id?: unknown; status?: unknown; body?: unknown };
+      if (typeof p.id !== 'string') return;
+      const resolve = pendingLocalApi.get(p.id);
+      if (!resolve) return;
+      pendingLocalApi.delete(p.id);
+      const status = typeof p.status === 'number' && p.status >= 100 && p.status <= 599 ? p.status : 500;
+      const body = p.body && typeof p.body === 'object' && !Array.isArray(p.body) ? (p.body as Record<string, unknown>) : { error: 'invalid_response' };
+      resolve({ status, body });
+    });
+
+    const dispatchLocalApi = (op: LocalApiOp): Promise<LocalApiDispatchResult> => {
+      if (!window || window.isDestroyed()) {
+        return Promise.resolve({ status: 503, body: { error: 'window_unavailable' } });
+      }
+      const id = randomUUID();
+      return new Promise<LocalApiDispatchResult>((resolve) => {
+        const timer = setTimeout(() => {
+          pendingLocalApi.delete(id);
+          resolve({ status: 504, body: { error: 'player_timeout' } });
+        }, 15_000);
+        pendingLocalApi.set(id, (res) => {
+          clearTimeout(timer);
+          resolve(res);
+        });
+        window!.webContents.send('local-api:request', { id, op });
+      });
+    };
+
+    const localApi = new LocalApiService({
+      config: new JsonStore<LocalApiConfig>(join(data, 'local-api.json'), NO_LOCAL_API),
+      secrets: vault,
+      dispatch: dispatchLocalApi,
+      copyToClipboard: (text) => clipboard.writeText(text),
+      changed: (data) => broadcast({ event: 'desktop.localApi', data }),
+    });
+    void localApi.startIfEnabled();
     const spotify = new SpotifySession(vault, join(data, 'spotify.json'), session.getUserAgent(), (data) => broadcast({ event: 'spotify.authState', data }));
 
     // Telegram: TDLib's database and files, the library and the covers under userData/telegram;
@@ -168,6 +236,7 @@ if (!app.requestSingleInstanceLock()) {
       grants,
       spotify,
       lastfm,
+      localApi,
       updater,
       telegram,
       spotifySignIn: () => spotify.signIn(window),
@@ -199,11 +268,22 @@ if (!app.requestSingleInstanceLock()) {
     });
 
     window = createWindow(session, data);
+    trayPrefs = new JsonStore<TrayPrefs>(join(data, 'tray.json'), { popup: false, pinned: false });
+    popup = new TrayPopup({
+      session,
+      preload: POPUP_PRELOAD,
+      url: `${APP_ORIGIN}/popup.html`,
+      pinned: () => trayPrefs?.get().pinned === true,
+      changed: (open) => window?.webContents.send('popup:open', open),
+    });
+    wireTrayPopup();
     tray = createTray();
 
     app.on('before-quit', () => {
       quitting = true;
+      popup?.destroy();
       updater.stop();
+      void localApi.stop();
       void discord.shutdown();
       void telegram.shutdown();
     });
@@ -287,8 +367,6 @@ if (!app.requestSingleInstanceLock()) {
         spellcheck: false,
         // The queue goes on to the next song by itself, with no click in between.
         autoplayPolicy: 'no-user-gesture-required',
-        // Playback keeps time while the window is hidden in the tray.
-        backgroundThrottling: false,
       },
     });
     if (saved.maximized) win.maximize();
@@ -357,24 +435,94 @@ if (!app.requestSingleInstanceLock()) {
     return win;
   }
 
+  /**
+   * The mini player's messages: its setting (from the main window's Settings), the player's state
+   * (from the main window, while the popup is open) and the popup's buttons (back to the main
+   * window). Each is taken only from the window it belongs to, and only from the app's own page.
+   */
+  function wireTrayPopup(): void {
+    const fromMain = (event: Electron.IpcMainEvent | IpcMainInvokeEvent) =>
+      !!window && event.sender === window.webContents && event.senderFrame === window.webContents.mainFrame && isAppUrl(event.senderFrame?.url ?? '');
+    const fromPopup = (event: Electron.IpcMainEvent | IpcMainInvokeEvent) =>
+      !!popup?.contents && event.sender === popup.contents && event.senderFrame === popup.contents.mainFrame && isAppUrl(event.senderFrame?.url ?? '');
+    const sendPrefs = () => {
+      const prefs = trayPrefs!.get();
+      window?.webContents.send('tray:prefs', prefs);
+      popup?.contents?.send('tray:prefs', prefs);
+    };
+    ipcMain.handle('tray:prefs', (event) => (fromMain(event) || fromPopup(event) ? trayPrefs!.get() : null));
+    ipcMain.on('tray:setPopup', (event, on: unknown) => {
+      if (!fromMain(event)) return;
+      trayPrefs!.set({ ...trayPrefs!.get(), popup: on === true });
+      if (on !== true) popup?.close();
+      sendPrefs();
+      refreshTrayMenu();
+    });
+    ipcMain.on('popup:pin', (event, on: unknown) => {
+      if (!fromPopup(event)) return;
+      trayPrefs!.set({ ...trayPrefs!.get(), pinned: on === true });
+      sendPrefs();
+    });
+    ipcMain.on('popup:state', (event, state: unknown) => {
+      if (fromMain(event) && popup?.isOpen) popup.contents?.send('popup:state', state);
+    });
+    ipcMain.on('popup:command', (event, command: unknown) => {
+      if (fromPopup(event)) window?.webContents.send('popup:command', command);
+    });
+    ipcMain.on('popup:close', (event) => {
+      if (fromPopup(event)) popup?.close();
+    });
+    ipcMain.on('popup:quit', (event) => {
+      if (fromPopup(event)) app.quit();
+    });
+    ipcMain.on('popup:openApp', (event) => {
+      if (!fromPopup(event)) return;
+      popup?.close();
+      showWindow();
+    });
+  }
+
+  /** The tray menu, with Open mini player while the mini player is turned on. */
+  function trayMenu(): Menu {
+    const command = (name: 'play-pause' | 'next' | 'previous') => () => window?.webContents.send('desktop:command', name);
+    const withPopup = trayPrefs?.get().popup === true;
+    return Menu.buildFromTemplate([
+      { label: 'Show NepTune', click: showWindow },
+      ...(withPopup ? [{ label: 'Open mini player', click: () => popup?.show(tray) }] : []),
+      { type: 'separator' },
+      { label: 'Play/Pause', click: command('play-pause') },
+      { label: 'Next', click: command('next') },
+      { label: 'Previous', click: command('previous') },
+      { type: 'separator' },
+      { label: 'Quit NepTune', click: () => app.quit() },
+    ]);
+  }
+
+  function refreshTrayMenu(): void {
+    if (tray && !tray.isDestroyed()) tray.setContextMenu(trayMenu());
+  }
+
   function createTray(): Tray | null {
     try {
-      const icon = nativeImage.createFromPath(ICON).resize({ width: 18, height: 18 });
+      const path = iconPath(__dirname, 'tray');
+      const image = nativeImage.createFromPath(path);
+      // No tray at all beats an empty square: without one, closing the window quits.
+      if (image.isEmpty()) {
+        console.error(`Tray icon missing or unreadable at ${path}`);
+        return null;
+      }
+      // Windows picks the .ico's own size and Linux panels scale the PNG themselves (sharp on
+      // HiDPI); the macOS menu bar wants it at its own size.
+      const icon = process.platform === 'darwin' ? image.resize({ width: 18, height: 18 }) : image;
       const t = new Tray(icon);
       t.setToolTip('NepTune');
-      const command = (name: 'play-pause' | 'next' | 'previous') => () => window?.webContents.send('desktop:command', name);
-      t.setContextMenu(
-        Menu.buildFromTemplate([
-          { label: 'Show NepTune', click: showWindow },
-          { type: 'separator' },
-          { label: 'Play/Pause', click: command('play-pause') },
-          { label: 'Next', click: command('next') },
-          { label: 'Previous', click: command('previous') },
-          { type: 'separator' },
-          { label: 'Quit NepTune', click: () => app.quit() },
-        ]),
-      );
-      t.on('click', showWindow);
+      t.setContextMenu(trayMenu());
+      // A left click opens the mini player when it's turned on (not on a Mac, where a click on a
+      // menu bar icon opens its menu); otherwise it shows the window, as before.
+      t.on('click', () => {
+        if (trayPrefs?.get().popup === true && process.platform !== 'darwin') popup?.toggle(t);
+        else showWindow();
+      });
       return t;
     } catch {
       // No tray on this desktop (some Linux ones): closing the window quits instead.

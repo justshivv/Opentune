@@ -57,6 +57,18 @@ class StartupSelectionTest {
         assertEquals(42L, chosen.position)
     }
 
+    @Test fun aSongStartsInNormalQualityWhileTheConnectionIsTooSlowForLossless() = runBlocking {
+        val slow = StartupSelection(song, original, { true }, findJioSaavn = { _, _ -> null }, tooSlow = { true }) { flac }
+        assertEquals(original, slow.resolve(spec).uri)
+        val kept = StartupSelection(song, original, { true }, findJioSaavn = { _, _ -> null }, tooSlow = { true }, keptWhole = { true }) { flac }
+        assertEquals("all of it is on the phone", "flac", externalStreamKeyOf(kept.resolve(spec).uri))
+        val ahead = StartupSelection(song, original, { true }, losslessNow = { false }, findJioSaavn = { _, _ -> null }, keptWhole = { true }) { flac }
+        assertEquals("nor does one coming up", "flac", externalStreamKeyOf(ahead.resolve(spec).uri))
+        // One picked by hand is what was asked for.
+        val picked = StartupSelection(song, original, { true }, picked = { flac.copy(picked = true) }, findJioSaavn = { _, _ -> null }, tooSlow = { true }) { flac }
+        assertEquals("flac", externalStreamKeyOf(picked.resolve(spec).uri))
+    }
+
     @Test fun seeksKeepTheSelectedRenditionEvenIfSettingsChange() = runBlocking {
         var maximum = true
         var calls = 0
@@ -144,6 +156,29 @@ class StartupSelectionTest {
         assertTrue(isUpgradedUri(fallback))
         val tagged = fallback.buildUpon().appendQueryParameter("startup", "old").build()
         assertEquals(fallback, withoutStartup(tagged))
+    }
+
+    @Test fun videoSwitchKeepsTheSelectedAudioStreamWithoutANewStartupSelection() {
+        val tagged = original.buildUpon().appendQueryParameter("startup", "old").build()
+        // Still choosing: strips the token and marks direct YouTube instead of starting another selection.
+        val pending = videoAudioUri(song.videoId, tagged, selected = null, cached = null)
+        assertNull(startupToken(pending))
+        assertEquals(youtubeFallbackUri(song.videoId), pending)
+        // Chosen YouTube.
+        assertEquals(youtubeFallbackUri(song.videoId), videoAudioUri(song.videoId, tagged, original, null))
+        // Chosen external JioSaavn address stays that address.
+        val external = externalStreamUri(song.videoId, "saavn-key")
+        assertEquals(external, videoAudioUri(song.videoId, tagged, external, null))
+        // Cached external rendition is used when the playing stream had no external key.
+        assertEquals("flac", externalStreamKeyOf(videoAudioUri(song.videoId, tagged, original, flac)))
+        // Add-on URI already direct.
+        val addon = externalStreamUri(song.videoId, "addon-key")
+        assertEquals(addon, videoAudioUri(song.videoId, addon, addon, null))
+        // No stash or cache falls back to a settled YouTube address.
+        assertEquals(youtubeFallbackUri(song.videoId), videoAudioUri(song.videoId, null, null, null))
+        // A local file stays as it is.
+        val file = android.net.Uri.parse("file:///music/song.flac")
+        assertEquals(file, settledAudioUri(file))
     }
 
     /**

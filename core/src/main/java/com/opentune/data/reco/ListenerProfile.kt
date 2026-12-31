@@ -166,5 +166,13 @@ class ListenerProfile(
             return ListenerProfile(records, now, liked = liked.map { it.artist }, traits = { SongTraitStore.get(it) })
                 .also { cached = Key(records, liked, hour, traits) to it }
         }
+
+        /**
+         * The profile as last worked out, if that was within the hour or so: it may miss the latest
+         * play or like. For a tap on Shuffle, which working it out afresh from thousands of plays
+         * held up. The player service works it out in the background at each change.
+         */
+        fun gathered(now: Long = System.currentTimeMillis()): ListenerProfile? =
+            cached?.let { (k, p) -> p.takeIf { k is Key && now / (60 * 60_000) - k.hour in 0..1 } }
     }
 }

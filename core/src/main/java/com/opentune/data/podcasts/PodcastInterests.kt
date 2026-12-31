@@ -4,6 +4,14 @@ import java.text.Normalizer
 import kotlin.math.pow
 
 /**
+ * Whether this episode was listened to: far enough in that it would resume there
+ * ([Podcasts.RESUME_MIN_MS]), finished, or marked unplayed (to hear again). One only queued or
+ * downloaded isn't, nor one skipped past while it loaded or stalled a moment in.
+ */
+internal val Podcasts.Progress.listened: Boolean
+    get() = finished || markedUnplayed || positionMs >= Podcasts.RESUME_MIN_MS
+
+/**
  * What the listener is into, from everything they've listened to on the phone: each
  * episode counts for the time spent in it, less the longer ago that was. From it come
  * the shows they listen to most and the topics their listening falls under, for the
@@ -16,8 +24,9 @@ object PodcastInterests {
     /** A subscribed show counts as this much listening even when none was. */
     private const val SUBSCRIBED_MS = 10 * 60_000.0
 
-    /** How much one episode counts: the time listened, halved every [HALF_LIFE_DAYS] since. */
+    /** How much one episode counts: the time listened, halved every [HALF_LIFE_DAYS] since; nothing if it wasn't [listened]. */
     internal fun weight(p: Podcasts.Progress, now: Long): Double {
+        if (!p.listened) return 0.0
         val heard = if (p.finished && p.durationMs > 0) p.durationMs else p.positionMs
         val age = ((now - p.updatedAt).coerceAtLeast(0)) / DAY_MS
         return heard.coerceAtLeast(60_000L) * 0.5.pow(age / HALF_LIFE_DAYS)
@@ -32,6 +41,8 @@ object PodcastInterests {
             score[s.browseId] = (score[s.browseId] ?: 0.0) + SUBSCRIBED_MS
         }
         progress.forEach { p ->
+            // A show only queued isn't one listened to: it isn't listed for that.
+            if (!p.listened) return@forEach
             val id = p.episode.showBrowseId ?: return@forEach
             shows.getOrPut(id) { PodcastShow(id, p.episode.showTitle, thumbnailUrl = p.episode.thumbnailUrl) }
             score[id] = (score[id] ?: 0.0) + weight(p, now)
@@ -46,6 +57,7 @@ object PodcastInterests {
     fun topicScores(progress: Collection<Podcasts.Progress>, now: Long = System.currentTimeMillis()): Map<String, Double> {
         val out = HashMap<String, Double>()
         progress.forEach { p ->
+            if (!p.listened) return@forEach
             val words = words("${p.episode.title} ${p.episode.showTitle}")
             val w = weight(p, now)
             KEYWORDS.forEach { (topic, keys) -> if (keys.any { k -> matches(k, words) }) out[topic] = (out[topic] ?: 0.0) + w }

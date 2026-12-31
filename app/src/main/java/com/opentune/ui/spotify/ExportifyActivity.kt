@@ -35,6 +35,7 @@ import androidx.core.view.updatePadding
 import androidx.lifecycle.lifecycleScope
 import com.opentune.data.DebugLog as Log
 import com.opentune.data.spotify.ExportedPlaylists
+import com.opentune.ui.theme.AppIcons
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -62,7 +63,8 @@ class ExportifyActivity : ComponentActivity() {
         val dark = Color.rgb(0x12, 0x12, 0x12)
 
         val back = ImageButton(this).apply {
-            setImageResource(android.R.drawable.ic_menu_close_clear_cancel)
+            setImageResource(AppIcons.Close)
+            setColorFilter(Color.WHITE)
             setBackgroundColor(Color.TRANSPARENT)
             contentDescription = "Close"
             setOnClickListener { finish() }
@@ -94,7 +96,7 @@ class ExportifyActivity : ComponentActivity() {
         }
         val hint = TextView(this).apply {
             text = "Sign in with Spotify, then tap Export on a playlist, or Export All. NepTune picks the file up by itself. " +
-                "Use your Spotify email or username: Google sign-in doesn't work inside apps."
+                    "Use your Spotify email or username: Google sign-in doesn't work inside apps."
             setTextColor(Color.rgb(0xB3, 0xB3, 0xB3))
             textSize = 12f
             setBackgroundColor(dark)
@@ -168,7 +170,11 @@ class ExportifyActivity : ComponentActivity() {
         }
     }
 
+    private val trackers by lazy { com.opentune.data.web.WebTrackerGuard(this, "exportify") }
+
     private inner class Client : WebViewClient() {
+        override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest) = trackers.intercept(request)
+
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
             // Exportify and Spotify's login stay in here; app links (intent://, spotify:) go nowhere.
             val scheme = request.url.scheme
@@ -176,21 +182,25 @@ class ExportifyActivity : ComponentActivity() {
         }
 
         override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
+            trackers.started(view)
             progress.visibility = View.VISIBLE
             Log.i(TAG, "loading ${url?.substringBefore('?')}")
         }
 
         override fun onPageFinished(view: WebView, url: String?) {
+            trackers.finished(view)
             progress.visibility = View.GONE
             if (url?.startsWith(EXPORTIFY) == true) view.evaluateJavascript(CATCH_DOWNLOADS, null)
         }
 
         override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
             if (request.isForMainFrame) Log.w(TAG, "page error ${error.errorCode} ${error.description} at ${request.url.host}")
+            if (request.isForMainFrame) trackers.failed(view, "load error ${error.errorCode}")
         }
 
         override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
             if (request.isForMainFrame) Log.w(TAG, "page answered ${response.statusCode} at ${request.url.host}")
+            if (request.isForMainFrame && response.statusCode >= 400) trackers.failed(view, "HTTP ${response.statusCode}")
         }
     }
 

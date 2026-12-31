@@ -13,8 +13,10 @@ import { DesktopCard } from '@/desktop/DesktopCard';
 import { isDesktop } from '@/desktop/desktop';
 import { useLastFm } from '@/desktop/lastfm';
 import { LastFmDetails, lastFmFooter, LastFmIntegration } from '@/desktop/LastFmSettings';
+import { LocalApiSection } from '@/desktop/LocalApiSettings';
 import { telegramText, useHasTelegram, useTelegram } from '@/desktop/telegram';
 import { DesktopUpdateSection } from '@/desktop/UpdateSettings';
+import { TrayPopupSetting } from '@/desktop/TrayPopupSetting';
 import { useRemoteConfig } from '@/config/remote';
 import { useAddons } from '@/addons/client';
 import { useDiscord } from '@/extension/useDiscord';
@@ -60,7 +62,10 @@ function Glyph({ Icon, color, ink }: { Icon: ComponentType<{ size?: number }>; c
   );
 }
 
-/** Telegram, in the desktop app with TDLib for this system: music from the listener's own chats. */
+/**
+ * Telegram: music from the listener's own chats, in the desktop app with TDLib for this system or
+ * in a web player deployed with its TDLib build. Showing the row loads nothing but the state.
+ */
 function TelegramRow() {
   const has = useHasTelegram();
   const info = useTelegram();
@@ -302,6 +307,7 @@ export default function SettingsPage() {
                 checked={normalize}
                 onChange={setNormalize}
               />
+              {isDesktop && <TrayPopupSetting />}
             </section>
           </Section>
 
@@ -344,7 +350,7 @@ export default function SettingsPage() {
               </div>
               {/* The desktop app has no extension. */}
               <LinkRow to="/settings/discord" icon={<Glyph Icon={SiDiscord} color="#5865f2" />} title="Discord" value={discordText} />
-              {isDesktop && <TelegramRow />}
+              <TelegramRow />
               {!isDesktop && (
                 <LinkRow
                   to="/extension"
@@ -355,6 +361,7 @@ export default function SettingsPage() {
               )}
             </section>
             {isDesktop && <LastFmSection />}
+            {isDesktop && <LocalApiSection />}
             <section className={`${settingsUi.group} mt-3 empty:hidden`}>
               <Toggle
                 label="Share listening activity to YouTube"

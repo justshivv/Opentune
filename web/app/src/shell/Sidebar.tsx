@@ -27,7 +27,7 @@ import { useExtensionUpdate } from '@/extension/useExtensionUpdate';
 import { useSpotifySignedIn } from '@/extension/useSpotifyAuth';
 import { useUi } from '@/state/ui';
 import { isDesktop } from '@/desktop/desktop';
-import { useTelegram } from '@/desktop/telegram';
+import { useTelegramInLibrary } from '@/desktop/telegram';
 import { AccountButton } from './AccountButton';
 
 interface NavItem {
@@ -184,7 +184,7 @@ export function Sidebar() {
   const update = useExtensionUpdate();
   const signedIn = useSignedIn();
   const spotifySignedIn = useSpotifySignedIn();
-  const telegram = useTelegram();
+  const telegram = useTelegramInLibrary();
   const folded = useUi((s) => s.sidebarCollapsed);
   const toggleSidebar = useUi((s) => s.toggleSidebar);
   const close = () => setDrawerOpen(false);
@@ -242,7 +242,7 @@ export function Sidebar() {
           <NavList items={PRIMARY} onNavigate={close} />
           {signedIn && <LibraryNav onNavigate={close} />}
           {spotifySignedIn && <SpotifyNav onNavigate={close} />}
-          {isDesktop && telegram?.state.step === 'ready' && <TelegramNav onNavigate={close} />}
+          {telegram && <TelegramNav onNavigate={close} />}
         </div>
         <div className="ot-side-bottom flex flex-col gap-2 pt-3 pr-3 pb-5 pl-5">
           {/* The desktop app is its own extension. */}

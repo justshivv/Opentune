@@ -41,6 +41,57 @@ public enum InnertubeParser {
         return out
     }
 
+    /** The songs that come with the suggestions: YouTube Music's own guess at what is being looked for. */
+    public static func parseSuggestedSongs(_ response: JSON) -> [Song] {
+        var seen = Set<String>()
+        return response.collect("musicResponsiveListItemRenderer").compactMap { row in
+            guard browseItem(row) == nil, let song = responsiveListItem(row), !song.isVideo, seen.insert(song.videoId).inserted else { return nil }
+            return song
+        }
+    }
+
+    /**
+     * The mixed page with the songs it misses, as on Android (`MixedSearch`): those suggested for
+     * these words before its own, then more of the Songs page up to eight. With no song found that
+     * is what was asked for, the page's videos too, where it stood without them.
+     */
+    public static func mixedSearch(_ query: String, page: JSON, suggested: [Song], songs: [Song]) -> [SearchResult] {
+        let rows = parseSearch(page)
+        let top = rows.filter { if case .topTrack = $0 { return true }; return false }
+        let topIds = Set(top.compactMap(songOf).map(\.videoId))
+        let own = rows.compactMap { row -> Song? in if case let .track(s) = row { return s }; return nil }
+        let first = suggested.filter { answers($0, query) && !topIds.contains($0.videoId) }
+            .map { s in (own + songs).first { $0.videoId == s.videoId } ?? s }
+        var listed = top.compactMap(songOf) + first
+        for song in own where !listed.contains(where: { $0.videoId == song.videoId }) { listed.append(song) }
+        for song in songs where listed.count < 8 && !song.isVideo {
+            if !listed.contains(where: { $0.videoId == song.videoId }) { listed.append(song) }
+        }
+        let others = rows.filter { if case .browse = $0 { return true }; return false }
+        let found = listed.contains { answers($0, query) }
+        let videos: [SearchResult] = found ? [] : parseSearch(page, keepVideos: true).compactMap(songOf).filter(\.isVideo).prefix(5).map { .track($0) }
+        return top + videos + listed.dropFirst(top.count).map { .track($0) } + others
+    }
+
+    static func songOf(_ result: SearchResult) -> Song? {
+        switch result {
+        case let .topTrack(s), let .track(s): return s
+        case .browse: return nil
+        }
+    }
+
+    /** Whether each word of [query] starts one of the song's. */
+    static func answers(_ song: Song, _ query: String) -> Bool {
+        let asked = words(query)
+        let has = words("\(song.title) \(song.artist) \(song.albumName ?? "")")
+        return !asked.isEmpty && asked.allSatisfy { a in has.contains { $0.hasPrefix(a) } }
+    }
+
+    private static func words(_ text: String) -> [String] {
+        text.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "en_US_POSIX"))
+            .components(separatedBy: CharacterSet.alphanumerics.union(.nonBaseCharacters).inverted).filter { !$0.isEmpty }
+    }
+
     public static func parseSearchSuggestions(_ response: JSON) -> [String] {
         var seen = Set<String>()
         return response.collect("searchSuggestionRenderer").compactMap { r in

@@ -524,7 +524,7 @@ private fun ChromeSearchField(
                 cursorBrush = SolidColor(ink),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { onSearch() }),
-                modifier = Modifier.fillMaxWidth().focusRequester(focus).onFocusChanged { focused = it.isFocused }
+                modifier = Modifier.fillMaxWidth().focusRequester(focus).typing().onFocusChanged { focused = it.isFocused }
                     .semantics { contentDescription = "Search" }
                     .onPreviewKeyEvent { e ->
                         if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
@@ -726,7 +726,6 @@ private fun ChromeBarIcon(icon: ImageVector, label: String, enabled: Boolean = t
 @Composable
 private fun ChromeSpeaker() {
     val volume by Player.volume.collectAsState()
-    var before by remember { mutableStateOf(0.8) }
     val icon = when {
         volume <= 0.0 -> Glyph.VolumeOff
         volume < 0.35 -> Glyph.VolumeMute
@@ -735,7 +734,7 @@ private fun ChromeSpeaker() {
     }
     Box(Modifier.volumeWheel()) {
         ChromeBarIcon(icon, if (volume <= 0.0) "Unmute" else "Mute") {
-            if (volume > 0.0) { before = volume; Player.setVolume(0.0) } else Player.setVolume(before.takeIf { it > 0 } ?: 0.8)
+            Player.toggleMute()
         }
     }
 }

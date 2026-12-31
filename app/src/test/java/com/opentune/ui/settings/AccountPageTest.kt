@@ -1,7 +1,12 @@
 package com.opentune.ui.settings
 
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.Modifier
 import androidx.compose.material3.Surface
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.hasScrollToNodeAction
@@ -54,7 +59,16 @@ class AccountPageTest {
         compose.waitForIdle()
         compose.onNodeWithText("Sign in").assertExists()
         val list = compose.onNode(hasScrollToNodeAction())
-        list.performScrollToNode(hasText("Connected services", ignoreCase = true))
+        list.performScrollToNode(hasText("Spotify & Discord", ignoreCase = true))
+        list.performScrollToNode(hasText("More services", ignoreCase = true))
+        // "More services" shows its first row until it's opened.
+        val seeMore = Regex("""See \d+ more""")
+        val fold = androidx.compose.ui.test.SemanticsMatcher("a See N more row") { n ->
+            n.config.getOrElseNullable(androidx.compose.ui.semantics.SemanticsProperties.Text) { null }.orEmpty().any { seeMore.matches(it.text) }
+        }
+        list.performScrollToNode(fold)
+        compose.onNode(fold).performClick()
+        compose.waitForIdle()
         list.performScrollToNode(hasText("Music server"))
         // The old separate Disconnect rows are gone; disconnecting is on each service's own row.
         compose.onAllNodesWithText("Disconnect Discord").assertCountEquals(0)
@@ -100,11 +114,13 @@ class AccountPageTest {
     @Test fun movingASourceChangesTheOrder() {
         AppSettings.init(context)
         AddonStore.init(context)
+        // The page's daily source check is not due: no network here.
+        AddonStore.checkedAt = System.currentTimeMillis()
         AddonStore.add("https://first.example.com", AddonManifest("a", "First Source", "1"))
         AddonStore.add("https://second.example.com", AddonManifest("b", "Second Source", "1"))
         compose.setContent {
             OpenTuneTheme(ThemeSettings().copy(mode = ThemeMode.DARK, dynamicColor = false)) {
-                AudioAddonsPage(onDismiss = {}, onAdd = {}, notice = null, onNotice = {})
+                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) { AudioSourcesContent() }
             }
         }
         compose.onNodeWithText("First Source").performClick()
@@ -125,7 +141,7 @@ class AccountPageTest {
         assertEquals(1, sourceDropIndex(listOf(200, 200, 200), from = 1, top = 150f))
     }
 
-    @Test fun audioSourcesIsOnTheMainSettingsPage() {
+    @Test fun audioSourcesLivesInAudioLabQuality() {
         AppSettings.init(context)
         LibraryStore.init(context)
         compose.setContent {
@@ -135,13 +151,17 @@ class AccountPageTest {
                 }
             }
         }
-        val list = compose.onNode(hasScrollToNodeAction())
-        list.performScrollToNode(hasText("Audio sources"))
-        compose.onAllNodesWithText("Audio sources").assertCountEquals(1)
-        // Not on Sound and quality any more.
-        compose.onNodeWithText("Sound and quality").performClick()
-        compose.waitForIdle()
+        // Audio Lab is the one home for sound: sources live on its
+        // Audio quality page, not on the main list.
         compose.onAllNodesWithText("Audio sources").assertCountEquals(0)
-        compose.onAllNodesWithText("Audio add-ons").assertCountEquals(0)
+        val list = compose.onNode(hasScrollToNodeAction())
+        list.performScrollToNode(hasText("Audio Lab"))
+        compose.onNodeWithText("Audio Lab").performClick()
+        compose.waitForIdle()
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Audio quality"))
+        compose.onNodeWithText("Audio quality").performClick()
+        compose.waitForIdle()
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Audio sources"))
+        compose.onAllNodesWithText("Audio sources").assertCountEquals(1)
     }
 }

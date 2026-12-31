@@ -137,20 +137,23 @@ fun SongMenuSheet(
     val fromList = com.opentune.ui.library.LocalDownloadList.current
     val context = LocalContext.current
     val liked by LibraryStore.liked.collectAsState()
-    val downloads by Downloads.entries.collectAsState()
     val isLiked = liked.any { it.videoId == song.videoId }
     val hidden by LibraryStore.hidden.collectAsState()
     val playlists by LibraryStore.playlists.collectAsState()
     val origin by com.opentune.playback.SmartShuffle.origin.collectAsState()
+    val markedByYouTube by com.opentune.data.library.AiShieldStore.marked.collectAsState()
+    val hiddenChannels by com.opentune.data.library.AiShieldStore.hidden.collectAsState()
+    val allowedSongs by com.opentune.data.library.AiShieldStore.allowed.collectAsState()
     // A song smart shuffle mixed into one of the app's own playlists can be kept there.
     val keepIn = origin?.playlistId?.takeIf { song.smartShuffle }
         ?.let { id -> playlists.firstOrNull { it.id == id } }
         ?.takeIf { p -> p.spotifyId == null && p.songs.none { it.videoId == song.videoId } }
-    val download = downloads[song.videoId]
+    val download = remember(song) { Downloads.entry(song) }.collectAsState(Downloads.copyOf(song)).value
     // Lite three-dot menu (Settings): the menu is a plain page, there at once, instead of a rising card.
     val menuAsPage = asPage || com.opentune.data.settings.AppSettings.ui.collectAsState().value.liteThreeDotMenu
     // Files on this phone and songs on your server: no YouTube actions.
     val local = !isYouTubeId(song.videoId)
+    val canDownload = com.opentune.data.download.downloadable(song.videoId)
     var pickPlaylist by remember { mutableStateOf(false) }
     var ringtone by remember { mutableStateOf(false) }
     val close = onDismiss
@@ -186,7 +189,7 @@ fun SongMenuSheet(
             QuickAction(if (isLiked) ImageVector.vectorResource(AppIcons.Favorite) else ImageVector.vectorResource(AppIcons.FavoriteBorder), if (isLiked) "Liked" else "Like", active = isLiked, tint = tint) {
                 LibraryStore.setLiked(song, !isLiked)
             }
-            if (!local) {
+            if (canDownload) {
                 val (icon, label) = when (download?.state) {
                     DownloadState.DONE -> ImageVector.vectorResource(AppIcons.DeleteOutline) to "Remove"
                     DownloadState.QUEUED -> ImageVector.vectorResource(AppIcons.Close) to when (Downloads.waitReason(context, download)) {
@@ -206,7 +209,7 @@ fun SongMenuSheet(
                 }
                 QuickAction(icon, label, active = download?.state == DownloadState.DONE, tint = tint, progress = ring) {
                     when (download?.state) {
-                        DownloadState.DONE, DownloadState.QUEUED, DownloadState.DOWNLOADING -> Downloads.remove(context, song.videoId)
+                        DownloadState.DONE, DownloadState.QUEUED, DownloadState.DOWNLOADING -> Downloads.remove(context, download.song.videoId)
                         DownloadState.FAILED -> Downloads.retry(context, song.videoId)
                         null -> { Downloads.enqueue(context, song); fromList?.keepPicked(listOf(song)) }
                     }
@@ -229,7 +232,7 @@ fun SongMenuSheet(
         val card = LocalFloatingCard.current
         val close: () -> Unit = { card?.close() ?: onDismiss() }
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-            if (!local && download != null) {
+            if (canDownload && download != null) {
                 val downloading = download.state == DownloadState.QUEUED || download.state == DownloadState.DOWNLOADING
                 // What the saved copy is (format, quality, where it came from), or how far its lossless replacement is.
                 val upgrade = download.upgrade
@@ -241,12 +244,12 @@ fun SongMenuSheet(
                 }
                 MenuRow(if (downloading) ImageVector.vectorResource(AppIcons.Close) else ImageVector.vectorResource(AppIcons.DeleteOutline),
                     if (downloading) "Cancel download" else "Remove download", summary = summary) {
-                    Downloads.remove(context, song.videoId)
+                    Downloads.remove(context, download.song.videoId)
                     close()
                 }
-                if (com.opentune.data.download.DownloadedCopy.canRedownloadLossless(download, com.opentune.data.download.DownloadedCopy.addonCanDownload())) {
+                if (!local && com.opentune.data.download.DownloadedCopy.canRedownloadLossless(download, com.opentune.data.download.DownloadedCopy.addonCanDownload())) {
                     MenuRow(ImageVector.vectorResource(AppIcons.HighQuality), "Download again in lossless") {
-                        if (Downloads.downloadAgainLossless(context, song.videoId))
+                        if (Downloads.downloadAgainLossless(context, download.song.videoId))
                             com.opentune.data.Pills.info(com.opentune.i18n.Tr.f("Looking for a lossless copy of {0}", song.title), context)
                         close()
                     }
@@ -288,7 +291,7 @@ fun SongMenuSheet(
                     close()
                 }
             }
-            if (download?.state == DownloadState.DONE || (local && Ringtones.canUse(song))) {
+            if (!com.opentune.data.download.spokenDownload(song.videoId) && (download?.state == DownloadState.DONE || (local && Ringtones.canUse(song)))) {
                 MenuRow(ImageVector.vectorResource(AppIcons.NotificationsActive), "Set as ringtone") { ringtone = true }
             }
             if (actions != null) MenuRow(ImageVector.vectorResource(AppIcons.ThumbDownOffAlt), "Not for me (dislike)") { close(); actions.dislike(song) }
@@ -306,6 +309,16 @@ fun SongMenuSheet(
                         MenuRow(ImageVector.vectorResource(AppIcons.PersonAdd), com.opentune.i18n.Tr.f("Suggest {0} again", artist)) { LibraryStore.unhideArtist(entry.key); close() }
                     } else {
                         MenuRow(ImageVector.vectorResource(AppIcons.PersonOff), com.opentune.i18n.Tr.f("Don't play {0}", artist)) { close(); actions.dontPlayArtist(song) }
+                    }
+                }
+            }
+            if (com.opentune.data.library.AiShield.judge(song.title, song.artist, markedByYouTube = song.videoId in markedByYouTube, hiddenChannels = hiddenChannels, allowed = allowedSongs, videoId = song.videoId) != com.opentune.data.library.AiVerdict.CLEAN) {
+                MenuRow(ImageVector.vectorResource(AppIcons.Visibility), "This is not machine-made") {
+                    com.opentune.data.library.AiShieldStore.allowSong(song.videoId, listOf(song.title, song.artist).filter { it.isNotBlank() }.joinToString(" \u2022 ")); close()
+                }
+                if (song.artist.isNotBlank()) {
+                    MenuRow(ImageVector.vectorResource(AppIcons.VisibilityOff), com.opentune.i18n.Tr.f("Hide {0} as machine-made", song.artist)) {
+                        com.opentune.data.library.AiShieldStore.hideChannel(song.artist); close()
                     }
                 }
             }

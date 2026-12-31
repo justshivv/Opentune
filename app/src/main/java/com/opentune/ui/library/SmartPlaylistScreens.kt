@@ -127,7 +127,7 @@ private fun rememberSmartFacts(): SmartPlaylists.Facts? {
         // Only finished downloads count, so one on its way (whose progress ticks many times
         // a second) doesn't work the whole list out again with every tick.
         val finished = Downloads.entries
-            .map { all -> all.filterValues { it.state == com.opentune.data.download.DownloadState.DONE } }
+            .map { all -> all.filterValues { it.state == com.opentune.data.download.DownloadState.DONE && !com.opentune.data.download.isSpoken(it) } }
             .distinctUntilChanged()
         combine(History.records, LibraryStore.liked, finished, LibraryStore.playlists) { h, l, d, p ->
             SmartPlaylists.Facts(h, l, d, p)
@@ -360,7 +360,8 @@ internal fun SmartPlaylistPage(
     onDelete: () -> Unit,
 ) {
     val context = LocalContext.current
-    val songs = remember(refs) { refs.orEmpty().map { it.toSong() } }
+    val hideExplicit = com.opentune.data.settings.AppSettings.library.collectAsState().value.hideExplicit
+    val songs = remember(refs, hideExplicit) { refs.orEmpty().map { it.toSong() }.filterNot { hideExplicit && it.isExplicit == true } }
     val keys = remember(songs) { songKeys(songs) }
     val listState = rememberLazyListState()
     val band = com.opentune.ui.components.rememberRubberBand()

@@ -21,6 +21,12 @@ object PlaybackHooks {
      */
     @Volatile var keepRemote = false
     /**
+     * Whether music may play from a watch's own speaker, asked each time the player is built (see
+     * [PlayerConnection.reopen] for a change to take effect). Unset, or false, a watch plays only
+     * once headphones or another speaker are connected. Other devices always play from theirs.
+     */
+    @Volatile var watchSpeakerAllowed: (() -> Boolean)? = null
+    /**
      * Loads the covers the media session shows (notification, lock screen, car). Unset, Media3's
      * own loader is used, which keeps no copy on disk and fetches a song's cover again each time
      * it starts; the phone app sets one that reads through its image cache.

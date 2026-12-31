@@ -25,4 +25,10 @@ class ListOrderGroupedTest {
     @Test fun yearsNotKnownYetKeepTheListOrder() = assertEquals("cabed", ids(ListOrder.RELEASE, emptyMap()))
 
     @Test fun otherOrdersAreLeftAlone() = assertEquals("abcde", ids(ListOrder.A_TO_Z))
+
+    @Test fun aSavedOrderReadsBackByNameAndAnOldNameFallsBack() {
+        for (order in ListOrder.entries) assertEquals(order, ListOrder.fromSaved(order.name))
+        assertEquals(null, ListOrder.fromSaved(null))
+        assertEquals(null, ListOrder.fromSaved("BY_PLAY_COUNT"))
+    }
 }
