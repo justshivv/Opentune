@@ -525,9 +525,8 @@ object Downloads {
     private fun DownloadEntry.currentMeasurement(): MeasuredLoudness? =
         measured?.takeIf { it.bytes == bytes && it.method == MeasuredLoudness.METHOD }
 
-    /** The ReplayGain track gain for [entry]'s file: its own measurement's, else the figure it was saved with. */
-    internal fun replayGainDb(entry: DownloadEntry): Double? =
-        entry.currentMeasurement()?.let { com.opentune.playback.LoudnessCheck.REFERENCE_LUFS - it.lufs } ?: entry.loudnessDb?.unaryMinus()
+    /** The ReplayGain tags for [entry]'s file: its own measurement's, else the figure it was saved with. */
+    internal fun trackGain(entry: DownloadEntry): TrackGain? = TrackGain.of(entry.currentMeasurement(), entry.loudnessDb)
 
     /**
      * Files that wouldn't decode for measuring, by path and size, and when: not tried again for
@@ -1066,7 +1065,7 @@ object Downloads {
             if (!DownloadExport.compatible(file)) { skipped++; continue }
             // Tagged with the figure the file has now; one not measured yet isn't decoded here
             // (a whole library's worth would hold the export up for a long time).
-            val uri = DownloadExport.publish(context, entry.song, file, entry.artPath?.let(::File), LyricsRepository.offlineText(entry.song.videoId), replayGainDb(entry)) ?: continue
+            val uri = DownloadExport.publish(context, entry.song, file, entry.artPath?.let(::File), LyricsRepository.offlineText(entry.song.videoId), trackGain(entry)) ?: continue
             put(entry.song.videoId) { (it ?: entry).copy(exportUri = uri.toString()) }
             copied++
         }
@@ -1437,7 +1436,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             }
             // A copy in the Music folder for other apps, when asked for and the format allows.
             if (exporting && DownloadExport.compatible(target)) {
-                DownloadExport.publish(applicationContext, entry.song, target, art, LyricsRepository.offlineText(id), Downloads.entryNow(id)?.let(Downloads::replayGainDb))?.let { uri ->
+                DownloadExport.publish(applicationContext, entry.song, target, art, LyricsRepository.offlineText(id), Downloads.entryNow(id)?.let(Downloads::trackGain))?.let { uri ->
                     runCatching { publish { it.copy(exportUri = uri.toString()) } }
                 }
             }
