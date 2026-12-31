@@ -308,7 +308,7 @@ fun WrappedScreen(
     val lost = music?.lost?.value == true
     LaunchedEffect(lost) { if (lost) offer = true }
     // Never two things at once: nothing while the app's player is going.
-    val audible = music != null && ui.wrappedMusic && !offer && !mainBusy && inFront
+    val audible = music != null && ui.wrappedMusic && !offer && !lost && !mainBusy && inFront
     // The song played most isn't heard before its card has turned over.
     var revealed by remember(index) { mutableStateOf(false) }
     // The top artist page plays a moment of each name as it goes by.
