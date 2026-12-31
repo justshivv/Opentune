@@ -109,7 +109,8 @@ fun SignalPathDialog(format: AudioFormatInfo?, onDismiss: () -> Unit, song: com.
     val kbps = com.opentune.playback.bestKbps(format, measured, source?.kbps)
     val pcmKbps = if (isLossless && bits != null && rate != null && channels != null) bits.toLong() * rate * channels / 1000 else null
     val trackRate = directStreaming?.rate ?: pipe.outputSampleRateHz ?: rate
-    val resampled = directStreaming == null && trackRate != null && mixerRate != null && trackRate != mixerRate
+    val encoded = directStreaming == null && pipe.encoded
+    val resampled = directStreaming == null && !encoded && trackRate != null && mixerRate != null && trackRate != mixerRate
 
     val dspStages = buildList {
         if (eq.enabled) add("Equalizer")
@@ -151,7 +152,7 @@ fun SignalPathDialog(format: AudioFormatInfo?, onDismiss: () -> Unit, song: com.
         Stage(
             ImageVector.vectorResource(AppIcons.Tune), "Resampler",
             listOf(
-                "I/O Rate" to (if (trackRate != null) "${khz(trackRate)} → ${khz(if (directStreaming != null) trackRate else mixerRate ?: trackRate)}" else "Unknown"),
+                "I/O Rate" to (if (trackRate != null) "${khz(trackRate)} → ${khz(if (directStreaming != null || encoded) trackRate else mixerRate ?: trackRate)}" else "Unknown"),
                 "Type" to if (resampled) "Android mixer resampler" else "None",
                 "Cutoff" to "—",
                 "Quality" to when {
@@ -164,11 +165,11 @@ fun SignalPathDialog(format: AudioFormatInfo?, onDismiss: () -> Unit, song: com.
         Stage(
             ImageVector.vectorResource(AppIcons.GraphicEq), "DSP",
             listOfNotNull(
-                "PCM Format" to if (pb.floatOutput) "Float32" else "16-bit PCM",
-                "Effects" to (if (dspStages.isEmpty()) "Bypassed" else dspStages.joinToString(", ")),
+                if (encoded) null else "PCM Format" to if (pb.floatOutput) "Float32" else "16-bit PCM",
+                "Effects" to (if (encoded || dspStages.isEmpty()) "Bypassed" else dspStages.joinToString(", ")),
                 "Tempo" to (if (sound.speed == 1f && sound.pitch == 1f) "1.00x" else "%.2fx speed, %.2fx pitch".format(Locale.ROOT, sound.speed, sound.pitch)),
-                "Loudness" to loudnessLine(loudness, pb.loudnessNormalization),
-                loudness?.takeIf { it.origin != null }?.let { l ->
+                "Loudness" to if (encoded && pb.loudnessNormalization) "Bypassed" else loudnessLine(loudness, pb.loudnessNormalization),
+                loudness?.takeIf { !encoded && it.origin != null }?.let { l ->
                     "Measured by" to when (l.origin) {
                         com.opentune.playback.LoudnessOrigin.YOUTUBE -> "YouTube"
                         com.opentune.playback.LoudnessOrigin.STREAM -> l.truePeakDb?.let { com.opentune.i18n.Tr.f("An earlier play, peak {0} dBTP", "%.1f".format(Locale.ROOT, it)) } ?: "An earlier play (part of it)"
@@ -178,14 +179,14 @@ fun SignalPathDialog(format: AudioFormatInfo?, onDismiss: () -> Unit, song: com.
                     }
                 },
                 // Where it's heard matters only while a gain is on, or held on the phone speaker.
-                loudness?.takeIf { pb.loudnessNormalization && it.state in listOf(com.opentune.data.LoudnessState.APPLIED, com.opentune.data.LoudnessState.SPEAKER_HOLD) }?.route?.let { r ->
+                loudness?.takeIf { !encoded && pb.loudnessNormalization && it.state in listOf(com.opentune.data.LoudnessState.APPLIED, com.opentune.data.LoudnessState.SPEAKER_HOLD) }?.route?.let { r ->
                     "Heard on" to when (r) {
                         com.opentune.playback.MediaRoute.Kind.PHONE_SPEAKER -> "Phone speaker"
                         com.opentune.playback.MediaRoute.Kind.CAR -> "Car (car mode)"
                         com.opentune.playback.MediaRoute.Kind.EXTERNAL -> "External output"
                     }
                 },
-                "Dither" to if (pb.floatOutput) "Bypassed (float)" else "TPDF, noise shaped",
+                if (encoded) null else "Dither" to if (pb.floatOutput) "Bypassed (float)" else "TPDF, noise shaped",
                 "System effects" to if (pb.systemEffects) "Open" else "Closed",
                 pipe.bufferMs?.let { ms -> "Buffer" to com.opentune.i18n.Tr.f("{0} ms", ms) + (pipe.bufferFrames?.let { com.opentune.i18n.Tr.f(" ({0} frames)", it) } ?: "") },
             ),
@@ -200,7 +201,7 @@ fun SignalPathDialog(format: AudioFormatInfo?, onDismiss: () -> Unit, song: com.
                 } else {
                     "AudioTrack" to listOfNotNull(pipe.outputEncoding ?: if (pb.floatOutput) "Float32" else "16-bit PCM", trackRate?.let(::khz)).joinToString(" / ")
                 },
-                if (directStreaming == null) {
+                if (directStreaming == null && !encoded) {
                     mixerRate?.let { "System" to com.opentune.i18n.Tr.f("AudioFlinger mixer, {0}", khz(it)) }
                 } else null,
                 when {

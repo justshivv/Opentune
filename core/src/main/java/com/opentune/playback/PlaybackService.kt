@@ -328,25 +328,65 @@ class PlaybackService : MediaLibraryService() {
         val index = player.currentMediaItemIndex
         val position = player.currentPosition
         val playing = player.isPlaying
+        stepUpJob?.cancel()
+        // The picture turned on is the same listen: counted as a new one, the first part read as a skip.
+        if (on) markSwap(id)
         player.swapStream(index, item.buildUpon().setUri(uri).setMimeType(null).build())
         if (position > 0) player.seekTo(index, position)
         if (playing) player.play()
-        if (on) stepUpVideo(id)
+        if (on) {
+            updateExternalStats()
+            stepUpVideo(id)
+        }
     }
 
-    /** After the light start plays, climb to the listener's chosen size. */
+    /** [id] is about to be put on another stream: its transition isn't a new listen. */
+    private fun markSwap(id: String) {
+        swappingTo = id
+        // If the player updates the item in place there's no transition to clear this.
+        scope.launch { delay(4_000); if (swappingTo == id) swappingTo = null }
+    }
+
+    private var stepUpJob: Job? = null
+
+    /**
+     * After the light start plays, climb to the listener's chosen size. The size is looked up, and its
+     * opening fetched, first: the picture and the sound both stop while it loads. Nothing is swapped when
+     * it turns out to be the picture already playing.
+     */
     private fun stepUpVideo(id: String) {
-        scope.launch {
+        stepUpJob?.cancel()
+        stepUpJob = scope.launch {
             delay(8_000)
-            val player = mediaSession?.player as? ExoPlayer ?: return@launch
-            val item = player.currentMediaItem ?: return@launch
-            if (item.mediaId != id || videoModeSongId != id) return@launch
+            val start = com.opentune.data.innertube.VideoQuality.START
             val chosen = videoHeightFor(id)
-            if (chosen == com.opentune.data.innertube.VideoQuality.START) return@launch
+            if (chosen == start) return@launch
+            fun current(): MediaItem? = (mediaSession?.player as? ExoPlayer)?.currentMediaItem?.takeIf { item ->
+                val uri = item.localConfiguration?.uri
+                item.mediaId == id && videoModeSongId == id && uri != null && (isVideoUri(uri) || isVideoOnlyUri(uri)) && videoStepOf(uri) == 0 &&
+                        videoHeightOf(uri) == start
+            }
+            if (current() == null) return@launch
+            val better = withContext(Dispatchers.IO) {
+                runCatching {
+                    val playing = StreamResolver.resolveVideo(id, start)
+                    StreamResolver.clearVideoRefusal(id)
+                    val next = StreamResolver.resolveVideo(id, chosen)
+                    if (next == null || samePicture(playing, next)) return@runCatching false
+                    preloadCache?.takeIf { unmeteredAndFree() }?.let { factory ->
+                        val spec = androidx.media3.datasource.DataSpec.Builder().setUri(videoOnlyUri(id, height = chosen)).setPosition(0).setLength(VIDEO_WARM_BYTES).build()
+                        runCatching { androidx.media3.datasource.cache.CacheWriter(factory.createDataSource(), spec, null, null).cache() }
+                    }
+                    true
+                }.getOrDefault(false)
+            }
+            val item = current()
+            if (!better || item == null || crossfade?.blending == true || videoHeightFor(id) != chosen) return@launch
+            val player = mediaSession?.player as? ExoPlayer ?: return@launch
             val index = player.currentMediaItemIndex
             val position = player.currentPosition
             val playing = player.isPlaying
-            StreamResolver.clearVideoRefusal(id)
+            markSwap(id)
             player.swapStream(index, item.buildUpon().setUri(videoStreamUri(id, height = chosen)).build())
             if (position > 0) player.seekTo(index, position)
             if (playing) player.play()
@@ -729,7 +769,10 @@ class PlaybackService : MediaLibraryService() {
                 .collect { applyDspParams() }
         }
         scope.launch {
-            AppSettings.playback.map { it.skipSilence }.distinctUntilChanged().collect { player.skipSilenceEnabled = it }
+            AppSettings.playback.map { it.skipSilence }.distinctUntilChanged().collect {
+                // Silenced while casting, the phone would take every song for silence and race through it.
+                player.skipSilenceEnabled = it && castMirror?.active != true
+            }
         }
         scope.launch {
             AppSettings.playback.map { it.notificationControls }.distinctUntilChanged().collect { refreshButtons() }
@@ -966,6 +1009,7 @@ class PlaybackService : MediaLibraryService() {
                 } else {
                     handBack()
                     if (r != null) castMirror?.attach(r) else castMirror?.detach()
+                    player.skipSilenceEnabled = AppSettings.playback.value.skipSilence && castMirror?.active != true
                     describeForCar()
                 }
             }
@@ -1028,7 +1072,7 @@ class PlaybackService : MediaLibraryService() {
                 val player = mediaSession?.player as? ExoPlayer ?: return@collect
                 if (player.currentMediaItem?.mediaId != id) return@collect
                 upgradeJob?.join()
-                if (player.currentMediaItem?.mediaId != id || id == tooSlowFor) return@collect
+                if (player.currentMediaItem?.mediaId != id || id == tooSlowFor || castMirror?.active == true) return@collect
                 val better = ExternalStreams.cached(id)?.takeIf { it.lossless && losslessWanted() } ?: return@collect
                 val playing = player.currentMediaItem?.localConfiguration?.uri ?: return@collect
                 // A better stream answering late never takes a song out of
@@ -1159,6 +1203,7 @@ class PlaybackService : MediaLibraryService() {
         scope.launch { dropExplicit(player) }
 
         restoreQueue(player)
+        scope.launch { readdressQueue(player) }
         scope.launch { keepQueueSaved(player) }
         scope.launch { releaseWhenIdle(player) }
     }
@@ -1265,6 +1310,8 @@ class PlaybackService : MediaLibraryService() {
     private fun restoreQueue(player: ExoPlayer) {
         if (player.mediaItemCount > 0) return
         val saved = QueueStore.load() ?: return
+        // A station's address comes from the ones kept on the phone, read after the opening otherwise.
+        if (saved.songs.any { Radio.isRadio(it.videoId) }) Radio.ensure(this)
         val items = saved.songs.mapIndexed { i, ref ->
             ref.toSong().copy(queueTier = saved.tiers?.getOrNull(i) ?: QueueTier.CONTEXT, queueSource = saved.source).toMediaItem()
                 .let { item -> placeAfterRestart(saved, i)?.let(item::atListPosition) ?: item }
@@ -1276,6 +1323,44 @@ class PlaybackService : MediaLibraryService() {
         if (saved.shuffle && saved.mixed) CarQueue.restored(items, player.currentMediaItemIndex, saved.order)
         else player.shuffleModeEnabled = saved.shuffle
         player.repeatMode = saved.repeat
+    }
+
+    /**
+     * The queue is put back before the downloads and Telegram's songs have been read: a downloaded
+     * song would stream, and a Telegram one had no address and failed. Once they're in, those songs
+     * get the address they should have had.
+     */
+    private suspend fun readdressQueue(player: ExoPlayer) {
+        val read = kotlinx.coroutines.CompletableDeferred<Unit>()
+        com.opentune.data.OpeningGate.afterOpening { com.opentune.data.Core.afterStartup { read.complete(Unit) } }
+        read.await()
+        // Telegram reads its songs a moment later still.
+        repeat(READDRESS_TRIES) {
+            if (!readdress(player)) return
+            delay(1_000)
+        }
+    }
+
+    /** Whether a song is still without an address. */
+    private fun readdress(player: ExoPlayer): Boolean {
+        var missing = false
+        for (index in 0 until player.mediaItemCount) {
+            val item = player.getMediaItemAt(index)
+            val uri = item.localConfiguration?.uri ?: continue
+            val fresh = newAddress(item.mediaId, uri)
+            if (fresh == Uri.EMPTY) { missing = true; continue }
+            if (fresh == null) continue
+            val next = item.buildUpon().setUri(fresh).build()
+            if (index != player.currentMediaItemIndex) { player.replaceMediaItem(index, next); continue }
+            // The song itself only while it hasn't started: one playing is left as it is.
+            if (player.playbackState != Player.STATE_IDLE) continue
+            val position = player.currentPosition
+            markSwap(item.mediaId)
+            player.swapStream(index, next)
+            player.seekTo(index, position)
+            if (player.playWhenReady) player.prepare()
+        }
+        return missing
     }
 
     /**
@@ -1382,31 +1467,41 @@ class PlaybackService : MediaLibraryService() {
                                 delay(minOf(left - fadeMs, 1_000L).coerceAtLeast(50))
                             }
                         }
+                        // Handed to a speaker, the music is there; the phone's own player is only waiting.
+                        maPlayer?.pause()
                         player.pause()
                         SleepTimer.cancel()
                     }
                     SleepTimer.State.EndOfTrack -> {
-                        // The last seconds of the song fade out, then pauseAtEndOfMediaItems pauses.
-                        val stopped = scope.launch { playWhenReadyFlow(player).first { !it } }
-                        // A timer turned off or changed first takes its watch on the player with it.
-                        try {
-                            while (stopped.isActive) {
-                                val left = player.duration - player.currentPosition
-                                if (AppSettings.playback.value.sleepWindDown && player.duration > 0 && left in 0 until END_FADE_MS) {
-                                    val f = 1f - left.toFloat() / END_FADE_MS
-                                    com.opentune.playback.dsp.DspAudioProcessor.masterGain = SleepTimer.gainAt(f)
-                                    SleepTimer.setWindDown(f)
-                                } else if (com.opentune.playback.dsp.DspAudioProcessor.masterGain != 1f) {
-                                    // Out of the last seconds again (a skip to the next song, a seek back, wind-down
-                                    // turned off): full volume. The fade held where it was, and the song skipped to
-                                    // played through as quietly as the last one had got.
-                                    com.opentune.playback.dsp.DspAudioProcessor.masterGain = 1f
-                                    SleepTimer.setWindDown(0f)
-                                }
-                                delay(200)
+                        while (true) {
+                            val speaker = maPlayer
+                            if (speaker != null) {
+                                if (pauseAfterSong(speaker) { maPlayer === speaker }) break else continue
                             }
-                        } finally {
-                            stopped.cancel()
+                            // The last seconds of the song fade out, then pauseAtEndOfMediaItems pauses.
+                            val stopped = scope.launch { playWhenReadyFlow(player).first { !it } }
+                            // A timer turned off or changed first takes its watch on the player with it.
+                            try {
+                                while (stopped.isActive) {
+                                    val left = player.duration - player.currentPosition
+                                    if (AppSettings.playback.value.sleepWindDown && player.duration > 0 && left in 0 until END_FADE_MS) {
+                                        val f = 1f - left.toFloat() / END_FADE_MS
+                                        com.opentune.playback.dsp.DspAudioProcessor.masterGain = SleepTimer.gainAt(f)
+                                        SleepTimer.setWindDown(f)
+                                    } else if (com.opentune.playback.dsp.DspAudioProcessor.masterGain != 1f) {
+                                        // Out of the last seconds again (a skip to the next song, a seek back, wind-down
+                                        // turned off): full volume. The fade held where it was, and the song skipped to
+                                        // played through as quietly as the last one had got.
+                                        com.opentune.playback.dsp.DspAudioProcessor.masterGain = 1f
+                                        SleepTimer.setWindDown(0f)
+                                    }
+                                    delay(200)
+                                }
+                            } finally {
+                                stopped.cancel()
+                            }
+                            // Paused only because a speaker took the queue: the timer goes with it.
+                            if (maPlayer == null) break
                         }
                         SleepTimer.cancel()
                     }
@@ -3293,6 +3388,8 @@ class PlaybackService : MediaLibraryService() {
         upgradeJob?.cancel()
         NerdStats.onUpgrade(null)
         if (!force && !AppSettings.playback.value.qualityUpgrade && !ExternalStreams.allowed()) return
+        // Casting, the device plays a stream of its own: another one means loading it again there.
+        if (!asked && castMirror?.active == true) return
         val player = mediaSession?.player as? ExoPlayer ?: return
         val item = player.currentMediaItem ?: return
         val uri = item.localConfiguration?.uri ?: return
@@ -3510,7 +3607,7 @@ class PlaybackService : MediaLibraryService() {
             if (id in revertHold || id == tooSlowFor) continue
             val now = SystemClock.elapsedRealtime()
             if (id != song) { song = id; tries = 0; lastAt = now - GUARD_GAP_MS }
-            if (!player.isPlaying || upgradeJob?.isActive == true || swappingTo != null || swapRamping || crossfade?.blending == true) continue
+            if (!player.isPlaying || upgradeJob?.isActive == true || swappingTo != null || swapRamping || crossfade?.blending == true || castMirror?.active == true) continue
             if (!isYouTubeId(id) || Podcasts.isEpisode(id)) continue
             val raw = item.localConfiguration?.uri ?: continue
             if (raw.scheme == "file") continue
@@ -4039,6 +4136,7 @@ class PlaybackService : MediaLibraryService() {
         Log.d(TAG, "Switching $id to ${streamName(id, uri)}${if (player.isPlaying) "" else " (not playing yet, so without the bridge)"}")
         val index = player.currentMediaItemIndex
         val item = player.currentMediaItem?.takeIf { it.mediaId == id } ?: return false
+        var bridged = false
         item.localConfiguration?.uri?.let(::selectedUri)?.let { beforeSwap = id to it }
         val next = item.buildUpon().setUri(uri).setMimeType(externalStreamKeyOf(uri)?.let { ExternalStreams.get(id, it)?.mimeType }).build()
         loadFailure = null
@@ -4047,15 +4145,22 @@ class PlaybackService : MediaLibraryService() {
         return try {
             performUpgradeHandoff(
                 bridge = {
-                    if (player.isPlaying && !BitPerfectUsb.active) bridgedSwap(player, index, id, next, superseded)
-                    else UpgradeBridgeResult.UNAVAILABLE
+                    bridged = player.isPlaying && !BitPerfectUsb.active
+                    if (bridged) bridgedSwap(player, index, id, next, superseded) else UpgradeBridgeResult.UNAVAILABLE
                 },
                 stillCurrent = {
                     !superseded() && player.currentMediaItemIndex == index && player.currentMediaItem?.mediaId == id &&
                             player.currentMediaItem?.localConfiguration?.uri == item.localConfiguration?.uri && crossfade?.blending != true
                 },
                 prebuffer = { prebuffer(player, next, superseded) },
-                replace = { replaceUpgrade(player, index, id, next) },
+                replace = {
+                    // Started while the better stream loaded: the plain swap would leave it silent, for seconds.
+                    if (!bridged && player.isPlaying && !BitPerfectUsb.active) when (bridgedSwap(player, index, id, next, superseded)) {
+                        UpgradeBridgeResult.COMPLETED -> true
+                        UpgradeBridgeResult.ABORTED -> false
+                        UpgradeBridgeResult.READY_FOR_REPLACEMENT, UpgradeBridgeResult.UNAVAILABLE -> replaceUpgrade(player, index, id, next)
+                    } else replaceUpgrade(player, index, id, next)
+                },
             )
         } finally {
             PlaybackRequests.switchingStream = false
@@ -4073,6 +4178,8 @@ class PlaybackService : MediaLibraryService() {
         swapRamping = smooth
         try {
             if (smooth) rampVolume(player, 0f, SWAP_DIP_MS)
+            // Skipped during the dip: the swap would bring the last song back.
+            if (player.currentMediaItemIndex != index || player.currentMediaItem?.mediaId != id) return false
             val position = player.currentPosition
             // Through the switch the song is silent but carries on; the lyrics carry on with it.
             if (smooth) {
@@ -4228,6 +4335,8 @@ class PlaybackService : MediaLibraryService() {
                 rampVolume(bridge, 1f, BRIDGE_CUT_MS)
             }
             handedOver = true
+            // Skipped during the fade: the swap would bring the last song back.
+            if (player.currentMediaItemIndex != index || player.currentMediaItem?.mediaId != id) return UpgradeBridgeResult.ABORTED
 
             // 3. Silent now, the main player changes streams and catches up with the bridge.
             swappingTo = id
@@ -5517,7 +5626,8 @@ class PlaybackService : MediaLibraryService() {
         if (!isVideoUri(uri) && !isVideoOnlyUri(uri)) return
         if (videoStepOf(uri) >= MAX_VIDEO_STEPS) return
         // Even a chosen size steps down when it cannot play: a picture that
-        // moves beats a chosen one frozen, and it climbs back after.
+        // moves beats a chosen one frozen. It stays there: climbing back, it
+        // stalled again, over and over.
         // Only mid-song: the start and a seek buffer by design.
         if (player.currentPosition < STALL_MIN_POSITION_MS) return
         val at = player.currentPosition
@@ -5528,6 +5638,7 @@ class PlaybackService : MediaLibraryService() {
             if (!StreamResolver.stepDownVideo(item.mediaId)) return@launch
             Log.w(TAG, "Music video for ${item.mediaId} stalled for ${VIDEO_STALL_MS}ms at ${at}ms; stepping its picture down")
             val index = player.currentMediaItemIndex
+            stepUpJob?.cancel()
             swappingTo = item.mediaId
             StreamResolver.clearVideoRefusal(item.mediaId)
             player.swapStream(index, item.buildUpon().setUri(videoStreamUri(item.mediaId, videoStepOf(uri) + 1)).build())
@@ -5536,7 +5647,6 @@ class PlaybackService : MediaLibraryService() {
             player.seekTo(index, at)
             player.prepare()
             PlaybackRequests.report("The video kept stopping, so its quality stepped down to match the connection")
-            stepUpVideo(item.mediaId)
         }
     }
 
@@ -5988,6 +6098,8 @@ class PlaybackService : MediaLibraryService() {
         const val SEEK_SETTLE_MS = 2_000L
         /** Stuck buffering this long mid-song, a music video's picture steps down a rung. */
         const val VIDEO_STALL_MS = 6_000L
+        /** How often, a second apart, songs put back without an address are looked at again. */
+        const val READDRESS_TRIES = 30
         /** How many times one song's picture may step down after stalls. */
         const val MAX_VIDEO_STEPS = 2
         const val FAR_BUFFER_MS = 15 * 60 * 1000

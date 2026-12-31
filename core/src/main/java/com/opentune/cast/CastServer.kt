@@ -130,8 +130,12 @@ object CastServer {
             "audio/ogg" -> "ogg"
             else -> "audio"
         }
-        return "http://${host.hostAddress}:$port/s/$token.$ext"
+        return "http://${urlHost(host)}:$port/s/$token.$ext"
     }
+
+    /** [host] as an address is written in a link: an IPv6 one in brackets, without this phone's name for the network. */
+    internal fun urlHost(host: InetAddress): String =
+        if (host is java.net.Inet6Address) "[${host.hostAddress.orEmpty().substringBefore('%')}]" else host.hostAddress.orEmpty()
 
     private fun serve(socket: Socket) = socket.use { s ->
         s.soTimeout = 30_000

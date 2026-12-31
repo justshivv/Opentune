@@ -138,9 +138,14 @@ class PrecisionAudioSinkTest {
             assertFalse("buffer $k bypassed during the limiter's exit", d.buffers.last() === b)
         }
         assertTrue(dsp.effectiveNeutral)
-        assertTrue(dsp.passThroughReady)
+        // The boost glides away rather than dropping at once, so the chain stays a little longer than that.
+        var more = 0
+        while (!dsp.passThroughReady && more < 100) {
+            assertTrue(sink.handleBuffer(pcm(480 * 4) { repeat(960) { putShort(1_200) } }, 100_000L + 10_000L * more++, 1))
+        }
+        assertTrue("still running after ${more * 10} ms", dsp.passThroughReady)
         val last = pcm(8) { putShort(1); putShort(-2); putShort(12345); putShort(-32768) }
-        assertTrue(sink.handleBuffer(last, 50_000, 1))
+        assertTrue(sink.handleBuffer(last, 1_200_000, 1))
         assertSame(last, d.buffers.last())
     }
 
@@ -399,5 +404,50 @@ class PrecisionAudioSinkTest {
         // Sound again: nothing silent, heard or not.
         dsp.measure(buffer(0.3f), C.ENCODING_PCM_FLOAT, 2, 10_500_000, 10_100_000)
         assertEquals(0L, dsp.heardSilentMs)
+    }
+
+    @Test fun aSongFollowingInTheSameFormatJoinsWithoutAHole() {
+        val d = Delegate(takesFloat = false)
+        // A boost keeps the limiter's lookahead in the chain.
+        val dsp = DspAudioProcessor().apply { params = DspParams(loudnessDb = 3f) }
+        val sink = PrecisionAudioSink(d.sink, dsp, floatWanted = { false })
+        sink.configure(config(C.ENCODING_PCM_16BIT))
+        assertTrue(sink.handleBuffer(pcm(4_800 * 4) { repeat(9_600) { putShort(8_000) } }, 0, 1))
+        sink.configure(config(C.ENCODING_PCM_16BIT))
+        assertTrue(sink.handleBuffer(pcm(4_800 * 4) { repeat(9_600) { putShort(8_000) } }, 100_000, 1))
+        val next = shorts(d.received.last())
+        assertTrue("the next song began at ${next.take(400).min()}", next.take(400).all { it > 11_000 })
+    }
+
+    @Test fun anEffectTurnedOnMidSongComesInWithoutSilence() {
+        val d = Delegate(takesFloat = false)
+        val dsp = DspAudioProcessor()
+        val sink = PrecisionAudioSink(d.sink, dsp, floatWanted = { false })
+        sink.configure(config(C.ENCODING_PCM_16BIT))
+        assertTrue(sink.handleBuffer(pcm(4_800 * 4) { repeat(9_600) { putShort(8_000) } }, 0, 1))
+        dsp.params = DspParams(loudnessDb = 3f)
+        assertTrue(sink.handleBuffer(pcm(4_800 * 4) { repeat(9_600) { putShort(8_000) } }, 100_000, 1))
+        val out = shorts(d.received.last())
+        assertTrue("dropped to ${out.min()}", out.all { it > 7_900 })
+        // From where it was, not a jump to the new level.
+        assertTrue("began at ${out.first()}", out.first() < 8_200)
+        assertTrue(sink.handleBuffer(pcm(4_800 * 4) { repeat(9_600) { putShort(8_000) } }, 200_000, 1))
+        val after = shorts(d.received.last())
+        assertTrue("ended at ${after.last()}", after.last() > 11_000)
+    }
+
+    @Test fun aGlideArrivesAtEverySampleRate() {
+        for (rate in listOf(8_000, 44_100, 48_000, 96_000, 192_000, 384_000)) for ((from, to) in listOf(2f to 1f, 1f to 2f, 0.5f to 1f, 1f to 0.3f)) {
+            val glide = GainGlide(from, rate).apply { aim(to) }
+            repeat(rate) { glide.next() }
+            assertTrue("$from to $to at $rate stands at ${glide.value}", glide.settled)
+            val loudness = LoudnessGain(rate)
+            val frame = FloatArray(2)
+            fun db(gain: Float) = 20 * kotlin.math.log10(gain)
+            loudness.setTarget(0f, db(from)); loudness.snap()
+            loudness.setTarget(0f, db(to))
+            repeat(rate) { loudness.processFrame(frame, 2) }
+            assertTrue("loudness $from to $to at $rate", loudness.settled)
+        }
     }
 }

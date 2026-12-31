@@ -206,8 +206,13 @@ export class PlaysSync {
     const pool = this.pool;
     if (!pool || this.stopped) return;
     const now = this.clock();
-    const full = now - (Number(readStored(FULL_KEY)) || 0) > FULL_EVERY_MS;
-    const said = full ? {} : ((readStored(SAID_KEY) as Record<string, string> | null) ?? {});
+    // Kept with the group they were said to: joined to another one, none of them had been said there,
+    // and this browser's plays stayed unknown to it for up to a week.
+    const group = this.mail.author;
+    const lastFull = readStored(FULL_KEY) as { group?: string; at?: number } | null;
+    const lastSaid = readStored(SAID_KEY) as { group?: string; said?: Record<string, string> } | null;
+    const full = lastFull?.group !== group || now - (Number(lastFull.at) || 0) > FULL_EVERY_MS;
+    const said = full || lastSaid?.group !== group ? {} : (lastSaid.said ?? {});
     const boxes = boxesOf(this.myId, this.own());
     const keys = new Set(boxes.map((b) => `${b.day}/${b.part}`));
     // Days gone past the window are forgotten; a box not said yet keeps its old fingerprint.
@@ -224,8 +229,8 @@ export class PlaysSync {
       next[key] = print;
       if (this.pace > 0) await new Promise((r) => setTimeout(r, this.pace));
     }
-    writeStored(SAID_KEY, next);
-    if (full && !stoppedShort) writeStored(FULL_KEY, now);
+    writeStored(SAID_KEY, { group, said: next });
+    if (full && !stoppedShort) writeStored(FULL_KEY, { group, at: now });
   }
 
   /** Seconds, always after the last: a relay keeps the box with the later time. */

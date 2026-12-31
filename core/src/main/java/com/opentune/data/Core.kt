@@ -93,7 +93,8 @@ object Core {
         // whole library's (a hash and a file each) and fetched the missing ones at full size.
         OpeningGate.afterOpening { if (form != "watch") com.opentune.data.library.LibraryArtwork.init(app) }
         // On a watch a little after it opens: the whole liked list, page by page, took the CPU from its first screens.
-        OpeningGate.afterOpening { com.opentune.data.library.LikedSync.init(startAfterMs = if (form == "watch") 20_000 else 0) }
+        // After the stores: compared with a library not read yet, every song unliked elsewhere came back.
+        OpeningGate.afterOpening { afterStartup { com.opentune.data.library.LikedSync.init(startAfterMs = if (form == "watch") 20_000 else 0) } }
         OpeningGate.afterOpening { com.opentune.data.lyrics.LyricsTranslator.init(app) }
         OpeningGate.afterOpening { if (usesAudioAddons(form)) com.opentune.data.addons.AddonRefreshWorker.schedule(app) }
         OpeningGate.afterOpening { com.opentune.data.history.ListenedCollections.init(app) }
@@ -113,7 +114,7 @@ object Core {
         OpeningGate.afterOpening { com.opentune.data.reco.SongTraitStore.init(app) }
         OpeningGate.afterOpening { com.opentune.data.reco.PlaylistListens.init(app) }
         OpeningGate.afterOpening { com.opentune.data.audiobooks.Audiobooks.init(app) }
-        OpeningGate.afterOpening { com.opentune.data.radio.Radio.init(app) }
+        OpeningGate.afterOpening { com.opentune.data.radio.Radio.ensure(app) }
         OpeningGate.afterOpening { com.opentune.data.podcasts.Podcasts.init(app) }
         OpeningGate.afterOpening { com.opentune.data.innertube.VideoAvailability.init(app) }
         OpeningGate.afterOpening { AlbumCovers.init(app) }
@@ -126,7 +127,9 @@ object Core {
         if (phone) OpeningGate.afterOpening { com.opentune.data.UpdateCheck.schedule(app) }
         if (phone) OpeningGate.afterOpening { com.opentune.data.Usage.init(app) }
         if (phone) OpeningGate.afterOpening { com.opentune.data.download.SmartDownloads.init(app) }
-        if (phone) OpeningGate.afterOpening { com.opentune.data.releases.ArtistSync.init(app) }
+        // After the stores too: with the followed artists not read yet, each one looked unfollowed here,
+        // and was unsubscribed from on YouTube Music.
+        if (phone) OpeningGate.afterOpening { afterStartup { com.opentune.data.releases.ArtistSync.init(app) } }
         // How the app was closed the last times, for "Copy log".
         if (phone) OpeningGate.afterOpening { AppExits.note(app) }
         // One-off cleanups of what earlier versions kept; nothing reads either.
@@ -183,6 +186,11 @@ object Core {
      */
     internal suspend fun awaitAccountReady() {
         if (laneStarted.get()) accountReady.await()
+    }
+
+    /** Waits until every store on the lane has landed; at once when the lane never started. */
+    internal suspend fun awaitStartup() {
+        if (laneStarted.get()) startupDone.await()
     }
 
     private fun startStoreLane(app: Application, phone: Boolean, form: String) {

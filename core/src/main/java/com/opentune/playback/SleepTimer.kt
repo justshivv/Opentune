@@ -192,3 +192,32 @@ object PlaybackRequests {
         _videoQuality.tryEmit(videoId)
     }
 }
+
+/** Within this of its end, a song that gives way to another came to its end; before it, it was skipped. */
+private const val SONG_END_SLACK_MS = 10_000L
+
+/**
+ * "End of song" on a speaker that keeps the queue itself, which can't be told to stop at a song's end:
+ * pauses it as the next song comes on. A song skipped by hand passes the timer on to the next one.
+ * True once the music has stopped; false if [here] says the speaker no longer has the queue.
+ */
+internal suspend fun pauseAfterSong(speaker: androidx.media3.common.Player, everyMs: Long = 300, here: () -> Boolean): Boolean {
+    var song = speaker.currentMediaItem?.mediaId
+    var last = 0L
+    var length = 0L
+    while (here()) {
+        if (!speaker.playWhenReady || speaker.playbackState == androidx.media3.common.Player.STATE_ENDED) return true
+        val now = speaker.currentMediaItem?.mediaId
+        val at = speaker.currentPosition
+        val nearEnd = length <= 0 || last > length - SONG_END_SLACK_MS
+        // The same song again, on repeat, starts over.
+        if (now != song || (length > 0 && nearEnd && at + SONG_END_SLACK_MS < last)) {
+            if (nearEnd) { speaker.pause(); return true }
+            song = now
+        }
+        last = at
+        length = speaker.duration
+        kotlinx.coroutines.delay(everyMs)
+    }
+    return false
+}

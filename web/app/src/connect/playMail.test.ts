@@ -104,4 +104,25 @@ describe('sharing plays', () => {
       vi.useRealTimers();
     }
   });
+
+  it('says every play again to a group it has just joined, and not again to the same one', async () => {
+    const saved = new Map<string, string>();
+    vi.stubGlobal('localStorage', { getItem: (k: string) => saved.get(k) ?? null, setItem: (k: string, v: string) => void saved.set(k, v), removeItem: (k: string) => void saved.delete(k) });
+    const now = Date.now();
+    ListenLog.add({ videoId: 'mine', artist: 'Mira', durationSec: 200, playedAt: now - 30_000, listenedMs: 100_000, title: 'Mine' });
+    const saidTo = async (mail: PlayMail) => {
+      let said = 0;
+      const relay: PlaysTransportFactory = (_filter, _onEvent, onConnected) => ({ start: () => onConnected(1), publish: () => { said++; return true; }, close: () => undefined });
+      const sync = new PlaysSync(mail, 'web', relay, ownShareable, Date.now, 0);
+      sync.start();
+      await sync.sayChanged();
+      sync.stop();
+      return said;
+    };
+    const first = await PlayMail.of(new Uint8Array(32).fill(7));
+    expect(await saidTo(first)).toBe(1);
+    expect(await saidTo(first)).toBe(0);
+    expect(await saidTo(await PlayMail.of(new Uint8Array(32).fill(8)))).toBe(1);
+    vi.unstubAllGlobals();
+  });
 });

@@ -51,6 +51,29 @@ class SpotifySyncRecoveryTest {
         assertEquals(1, calls)
     }
 
+    @Test fun songsAreLookedForOneAtATimeWhileTheAppIsOnScreen() = runBlocking {
+        val before = SpotifySync.search
+        val shown = com.opentune.playback.AppOnScreen.shown
+        val wasShown = shown.value
+        val now = java.util.concurrent.atomic.AtomicInteger()
+        val most = java.util.concurrent.atomic.AtomicInteger()
+        SpotifySync.search = { track, _ ->
+            most.accumulateAndGet(now.incrementAndGet(), ::maxOf)
+            kotlinx.coroutines.delay(30)
+            now.decrementAndGet()
+            com.opentune.data.model.Song("yt-${track.title}", track.title, "Artist", null)
+        }
+        suspend fun match(name: String) = SpotifySync.matchAll((1..8).map { SpotifyLibrary.Item("spotify:track:$name-$it", Spotify.Track("$name $it", listOf("Artist"), null, 1_000)) }).size
+        try {
+            shown.value = true
+            assertEquals(8, match("Shown"))
+            assertEquals(1, most.getAndSet(0))
+            shown.value = false
+            assertEquals(8, match("Away"))
+            assertTrue("only ${most.get()} at once", most.get() > 1)
+        } finally { SpotifySync.search = before; shown.value = wasShown }
+    }
+
     @Test fun aSongNotFoundIsNotSearchedForAgainForAWeek() = runBlocking {
         val asked = java.util.Collections.synchronizedList(mutableListOf<String>())
         val before = SpotifySync.search
