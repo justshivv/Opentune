@@ -37,12 +37,12 @@ object LibraryArtwork {
     private val seen = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     /** Bytes kept, once counted. Only the one coroutine that fetches touches it. */
     private var keptBytes = -1L
-    private const val MAX_BYTES = 200L * 1024 * 1024
+    internal var maxBytes = 200L * 1024 * 1024
     /**
      * How full the store gets from covers not being looked at. Past it they'd only push each other
      * out: a big library fetched the same covers over and over.
      */
-    private const val LIBRARY_BYTES = MAX_BYTES * 9 / 10
+    private val libraryBytes get() = maxBytes * 9 / 10
     private const val MAX_IMAGE_BYTES = 8L * 1024 * 1024
 
     fun init(context: Context) {
@@ -51,8 +51,8 @@ object LibraryArtwork {
             for ((url, opened) in queue) {
                 // Saving data since it was asked for: left for later, and asked for again next time.
                 try {
-                    if (opened || (!DataPolicy.saving() && kept() < LIBRARY_BYTES)) runCatching { fetch(url) }
-                    if (DataPolicy.saving() || (local(url) == null && kept() < LIBRARY_BYTES)) seen.remove(url)
+                    if (opened || (!DataPolicy.saving() && kept() < libraryBytes)) runCatching { fetch(url) }
+                    if (DataPolicy.saving() || (local(url) == null && kept() < libraryBytes)) seen.remove(url)
                 } finally { pending.remove(url) }
             }
         }
@@ -93,23 +93,7 @@ object LibraryArtwork {
         if (target.exists()) return
         val tmp = File(target.path + ".tmp")
         try {
-            Http.client.newCall(Request.Builder().url(url).build()).execute().use { response ->
-                if (!response.isSuccessful) return
-                val body = response.body ?: return
-                body.byteStream().use { input ->
-                    tmp.outputStream().use { output ->
-                        val buffer = ByteArray(16 * 1024)
-                        var bytes = 0L
-                        while (true) {
-                            val n = input.read(buffer)
-                            if (n < 0) break
-                            bytes += n
-                            if (bytes > MAX_IMAGE_BYTES) throw IOException("Artwork is too large")
-                            output.write(buffer, 0, n)
-                        }
-                    }
-                }
-            }
+            if (!download(url, tmp)) return
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeFile(tmp.path, bounds)
             if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return
@@ -118,8 +102,32 @@ object LibraryArtwork {
                 if (!tmp.renameTo(target)) return
             }
             keptBytes = kept() + target.length()
-            if (keptBytes > MAX_BYTES) trim()
+            if (keptBytes > maxBytes) trim()
         } finally { tmp.delete() }
+    }
+
+    /** Puts what [url] holds in the file. Swapped in tests. */
+    internal var download: (url: String, to: File) -> Boolean = ::fromNetwork
+
+    private fun fromNetwork(url: String, tmp: File): Boolean {
+        Http.client.newCall(Request.Builder().url(url).build()).execute().use { response ->
+            if (!response.isSuccessful) return false
+            val body = response.body ?: return false
+            body.byteStream().use { input ->
+                tmp.outputStream().use { output ->
+                    val buffer = ByteArray(16 * 1024)
+                    var bytes = 0L
+                    while (true) {
+                        val n = input.read(buffer)
+                        if (n < 0) break
+                        bytes += n
+                        if (bytes > MAX_IMAGE_BYTES) throw IOException("Artwork is too large")
+                        output.write(buffer, 0, n)
+                    }
+                }
+            }
+        }
+        return true
     }
 
     private fun files() = dir?.listFiles()?.filter { !it.name.endsWith(".tmp") }.orEmpty()
@@ -134,7 +142,7 @@ object LibraryArtwork {
         val files = files().sortedBy { it.lastModified() }
         var bytes = files.sumOf { it.length() }
         for (file in files) {
-            if (bytes <= LIBRARY_BYTES) break
+            if (bytes <= libraryBytes) break
             val size = file.length()
             if (file.delete()) bytes -= size
         }
