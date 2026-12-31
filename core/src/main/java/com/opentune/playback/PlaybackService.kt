@@ -2709,10 +2709,10 @@ class PlaybackService : MediaLibraryService() {
                 restyleLead = session.playedThrough.firstOrNull()
                 Log.i(TAG, "The music moved on; replacing ${ahead.size} AutoPlay songs")
                 // Last first, so the places of the ones still to go don't move.
-                for (i in player.mediaItemCount - 1 downTo from) {
-                    val item = player.getMediaItemAt(i)
-                    if (item.queueTier == QueueTier.AUTOPLAY && item.mediaId in droppedAutoplay) player.removeMediaItem(i)
+                val gone = (from until player.mediaItemCount).filter { i ->
+                    player.getMediaItemAt(i).let { it.queueTier == QueueTier.AUTOPLAY && it.mediaId in droppedAutoplay }
                 }
+                QueueTimeline.runs(gone).forEach { player.removeMediaItems(it.first, it.last + 1) }
                 radioJob?.cancel()
                 radioSeed = null
                 extendQueueIfNeeded()
@@ -2724,6 +2724,16 @@ class PlaybackService : MediaLibraryService() {
                 QueueEngine.steer(tail, com.opentune.data.reco.TasteModel.Taste.now(records, liked), head, target)
             } ?: return@launch
             if (!unchanged()) return@launch
+            // On the phone the stretch that changed goes back in one change: moved one song at a
+            // time, each move walked through the whole queue, and a skip in a long one froze for
+            // near half a second. None of it is loaded yet: the next song isn't among them.
+            val items = (from until player.mediaItemCount).map(player::getMediaItemAt)
+            val swap = if (player is FadingSessionPlayer) QueueTimeline.reordered(items, order.map { it.videoId }) { it.mediaId } else null
+            if (swap != null) {
+                val (at, moved) = swap
+                if (moved.isNotEmpty()) player.replaceMediaItems(from + at, from + at + moved.size, moved)
+                return@launch
+            }
             // Moved into place one at a time, so each song keeps its item (and what's loaded of it).
             order.forEachIndexed { k, song ->
                 val at = (from + k until player.mediaItemCount).firstOrNull { player.getMediaItemAt(it).mediaId == song.videoId } ?: return@forEachIndexed

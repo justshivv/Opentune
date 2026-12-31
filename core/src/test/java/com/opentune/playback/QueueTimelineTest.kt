@@ -72,6 +72,16 @@ class QueueTimelineTest {
     }
 
     @Test
+    fun onlyTheStretchThatChangedIsReplaced() {
+        val items = listOf("a1", "b1", "c1", "d1", "b2", "e1")
+        fun swap(vararg order: String) = QueueTimeline.reordered(items, order.toList()) { it.take(1) }
+        assertEquals(1 to listOf("d1", "b1", "c1"), swap("a", "d", "b", "c", "b", "e"))
+        assertEquals(0 to emptyList<String>(), swap("a", "b", "c", "d", "b", "e"))
+        assertEquals(null, swap("a", "b", "c", "d", "b"))
+        assertEquals(null, swap("a", "b", "c", "d", "b", "x"))
+    }
+
+    @Test
     fun aJumpFarDownALongListTakesAFewSteps() {
         // One song queued by hand, then a song of the list 2000 further down.
         val passing = listOf(CONTEXT, USER) + List(2500) { CONTEXT }

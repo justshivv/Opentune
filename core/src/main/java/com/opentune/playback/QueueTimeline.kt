@@ -84,6 +84,20 @@ object QueueTimeline {
         return (0 until current).filter { tiers[it] == QueueTier.USER }
     }
 
+    /**
+     * The stretch of [items] to replace so they come in [order] (by [id]): where it starts, and
+     * its items as they should be; empty when they already do. Null when [order] isn't the same songs.
+     */
+    fun <T> reordered(items: List<T>, order: List<String>, id: (T) -> String): Pair<Int, List<T>>? {
+        if (items.size != order.size) return null
+        val waiting = HashMap<String, ArrayDeque<T>>()
+        items.forEach { waiting.getOrPut(id(it)) { ArrayDeque() } += it }
+        val wanted = order.map { waiting[it]?.removeFirstOrNull() ?: return null }
+        val first = items.indices.firstOrNull { id(items[it]) != order[it] } ?: return 0 to emptyList()
+        val last = items.indices.last { id(items[it]) != order[it] }
+        return first to wanted.subList(first, last + 1)
+    }
+
     /** A run of [count] entries from [from] on, to be put at [to] (always further up). */
     data class Move(val from: Int, val count: Int, val to: Int)
 
