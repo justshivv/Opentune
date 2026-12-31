@@ -426,6 +426,7 @@ private fun Typing(
                         is SearchResult.TopTrack -> "lt:${r.song.videoId}"
                         is SearchResult.Track -> "lv:${r.song.videoId}"
                         is SearchResult.Browse -> "lb:${r.item.browseId}"
+                        is SearchResult.Episode -> "le:${r.song.videoId}"
                     }
                 }) { r ->
                     Box(Modifier.animateItem()) {
@@ -448,6 +449,7 @@ private fun Typing(
                                 onAddToQueue = { onAddToQueue(r.song) },
                             )
                             is SearchResult.Browse -> BrowseRow(r.item, onClick = { onBrowse(r.item) })
+                            is SearchResult.Episode -> EpisodeResult(r, onPlay)
                         }
                     }
                 }
@@ -517,6 +519,7 @@ internal fun Results(
                     is SearchResult.TopTrack -> "t:${r.song.videoId}"
                     is SearchResult.Track -> "${if (mine) "m" else "v"}:${r.song.videoId}"
                     is SearchResult.Browse -> "b:${r.item.browseId}"
+                    is SearchResult.Episode -> "e:${r.song.videoId}"
                 }
             }) { r ->
                 Box(Modifier.animateItem()) {
@@ -531,6 +534,7 @@ internal fun Results(
                             onAddToQueue = { onAddToQueue(r.song) },
                         )
                         is SearchResult.Browse -> BrowseRow(r.item, onClick = { onBrowse(r.item) }, top = section.title == TOP_RESULT)
+                        is SearchResult.Episode -> EpisodeResult(r, onPlay)
                     }
                 }
             }
@@ -590,9 +594,25 @@ private fun TopResult(song: Song, onPlay: () -> Unit, isCurrent: Boolean = false
     }
 }
 
+/** An episode plays from here, and is kept as one: its place is remembered, as from the podcast pages. */
+@Composable
+private fun EpisodeResult(episode: SearchResult.Episode, onPlay: (Song) -> Unit) {
+    val song = episode.song
+    BrowseRow(
+        BrowseItem("MPED${song.videoId}", song.title, episode.subtitle, song.thumbnailUrl, BrowseType.OTHER, explicit = song.isExplicit == true),
+        onClick = {
+            com.opentune.data.podcasts.Podcasts.starting(com.opentune.data.podcasts.PodcastEpisode(
+                song.videoId, song.title, song.artist, showBrowseId = episode.showId, thumbnailUrl = song.thumbnailUrl, published = episode.published,
+            ))
+            onPlay(song)
+        },
+        kind = "Podcast",
+    )
+}
+
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun BrowseRow(item: BrowseItem, onClick: () -> Unit, top: Boolean = false) {
+private fun BrowseRow(item: BrowseItem, onClick: () -> Unit, top: Boolean = false, kind: String? = null) {
     // Albums and playlists open their long-press menu, lifted out where the row is.
     val list = if (item.type == BrowseType.ALBUM || item.type == BrowseType.PLAYLIST)
         com.opentune.ui.components.MenuList(item.browseId, item.title, item.subtitle, item.thumbnailUrl, item.type) else null
@@ -644,7 +664,7 @@ private fun BrowseRow(item: BrowseItem, onClick: () -> Unit, top: Boolean = fals
             Modifier.clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(horizontal = 10.dp, vertical = 4.dp),
         ) {
             Text(
-                when (item.type) {
+                kind ?: when (item.type) {
                     BrowseType.ALBUM -> "Album"
                     BrowseType.ARTIST -> "Artist"
                     BrowseType.PLAYLIST -> "Playlist"

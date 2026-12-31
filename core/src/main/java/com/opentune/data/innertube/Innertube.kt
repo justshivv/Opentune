@@ -539,6 +539,8 @@ object Innertube {
                 Log.d(TAG, "not retrying, request timed out: ${e.message}")
                 throw e
             } catch (e: IOException) {
+                // Nothing has been answered for a while: another go right away only keeps the radio on.
+                if (StreamResolver.struggling) throw e
                 Log.d(TAG, "retrying: ${e.message}")
             }
             delay(backoff)

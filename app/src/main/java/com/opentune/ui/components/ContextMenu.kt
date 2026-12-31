@@ -355,7 +355,10 @@ fun SongContextMenu(
         "credits" -> { com.opentune.ui.player.CreditsSheet(song, onDismiss = { next = null; onDismiss() }); return }
     }
     // Kept audio, separate from a download: the song cache that makes replays instant.
-    val cached = remember(song.videoId) { !local && com.opentune.playback.AudioCache.holds(context, song.videoId) }
+    // Asked off the main thread: the cache answers nobody while it goes through its files.
+    val cached by androidx.compose.runtime.produceState(false, song.videoId) {
+        value = !local && kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.opentune.playback.AudioCache.holds(context, song.videoId) }
+    }
     val entries = buildList {
         onSelect?.let { add(MenuEntry("Select", ImageVector.vectorResource(AppIcons.CheckCircleOutline), 0) { it() }) }
         add(MenuEntry(if (isLiked) "Remove from Liked Music" else "Like", if (isLiked) ImageVector.vectorResource(AppIcons.Favorite) else ImageVector.vectorResource(AppIcons.FavoriteBorder), 0) { LibraryStore.setLiked(song, !isLiked) })
@@ -376,7 +379,8 @@ fun SongContextMenu(
             })
         }
         if (cached && download?.state != DownloadState.DONE) add(MenuEntry("Remove from cache", ImageVector.vectorResource(AppIcons.DeleteSweep)) {
-            com.opentune.playback.AudioCache.remove(context, song.videoId)
+            val app = context.applicationContext
+            Thread { runCatching { com.opentune.playback.AudioCache.remove(app, song.videoId) } }.start()
         })
         if (actions != null) {
             if (!local) add(MenuEntry("Start radio", ImageVector.vectorResource(AppIcons.Radio)) { actions.startRadio(song) })

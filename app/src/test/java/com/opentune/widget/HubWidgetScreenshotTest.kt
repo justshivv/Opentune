@@ -76,6 +76,7 @@ class HubWidgetScreenshotTest {
     }
 
     @Test fun eachTab() {
+        assumeIconsCanBeRead()
         val headings = listOf(R.string.widget_hub_recent, R.string.widget_hub_liked, R.string.widget_hub_for_you)
         val names = listOf("home", "library", "radio")
         val manager = AppWidgetManager.getInstance(context)
@@ -113,6 +114,7 @@ class HubWidgetScreenshotTest {
     }
 
     @Test fun nothingYet() {
+        assumeIconsCanBeRead()
         History.clear()
         context.getSharedPreferences("widget", 0).edit().clear().putString("hub-tab-name", "HOME").commit()
         val manager = AppWidgetManager.getInstance(context)

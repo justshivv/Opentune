@@ -1,7 +1,7 @@
 import { fromBase64Url, shareOpen, shareSeal, toBase64Url } from '@opentune/shared/share';
 import { AdmitKem, newPrivateKey, toHex } from '@/together/crypto';
 import { RelayPool, signedEvent, type NostrEvent } from '@/together/nostr';
-import { RELAYS, type Transport, type TransportFactory } from '@/together/session';
+import { CONNECT_RELAYS, type Transport, type TransportFactory } from '@/together/session';
 import { ConnectGroup, hkdf, WEB_PLAYER } from './group';
 
 /** Connect's event kind (session.ts): knocks, offers and answers ride on the same one. */
@@ -31,7 +31,7 @@ export const KNOCK_MS = 180_000;
 const RESEND_MS = 3_000;
 const ecdh = { name: 'ECDH', namedCurve: 'P-256' } as const;
 
-const relays: TransportFactory = (filter, onEvent, onConnected) => new RelayPool(RELAYS, filter, onEvent, onConnected);
+const relays: TransportFactory = (filter, onEvent, onConnected) => new RelayPool(CONNECT_RELAYS, filter, onEvent, onConnected);
 
 const concat = (...parts: Uint8Array[]): Uint8Array => {
   const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));

@@ -39,6 +39,8 @@ import kotlinx.coroutines.sync.withLock
 object ArtistSync {
     private const val TAG = "ArtistSync"
     private const val MIN_INTERVAL_MS = 30_000L
+    /** How long an unsubscribe YouTube Music turned down is left before it is asked again. */
+    private const val REFUSED_FOR_MS = 7 * 24 * 60 * 60 * 1000L
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val running = Mutex()
@@ -160,7 +162,14 @@ object ArtistSync {
         val stillPending = HashSet<String>()
         plan.subscribeThere.forEach { id -> if (!write(id, true)) stillPending += id }
         val stillThere = HashSet<String>()
-        plan.unsubscribeThere.forEach { id -> if (!write(id, false)) stillThere += id }
+        // One YouTube Music turned down stays turned down for a while: asked at every start, the
+        // same few artists cost a request each and a page of log, and were turned down every time.
+        val now = System.currentTimeMillis()
+        val refused = refused(account).filterTo(HashMap()) { (id, at) -> id in plan.unsubscribeThere && stands(at, now) }
+        plan.unsubscribeThere.forEach { id ->
+            if (id in refused || !write(id, false) { refused[id] = now }) stillThere += id
+        }
+        prefs?.edit()?.putStringSet("refused:$account", refused.mapTo(HashSet()) { (id, at) -> "$id|$at" })?.apply()
         val followedNow = NewReleases.followed.value.mapTo(HashSet()) { it.browseId }
         // On both sides now: what was there and is followed here, plus what was just subscribed,
         // plus unsubscribes that failed (still there, and to be asked again).
@@ -171,14 +180,26 @@ object ArtistSync {
         }
     }
 
-    private suspend fun write(channelId: String, on: Boolean): Boolean =
+    private fun refused(account: String): Map<String, Long> = prefs?.getStringSet("refused:$account", null).orEmpty().mapNotNull { line ->
+        val at = line.substringAfterLast('|', "").toLongOrNull() ?: return@mapNotNull null
+        line.substringBeforeLast('|') to at
+    }.toMap()
+
+    /** Whether a refusal from [at] still counts at [now]; one from the future (the clock was moved) doesn't. */
+    internal fun stands(at: Long, now: Long): Boolean = now - at in 0 until REFUSED_FOR_MS
+
+    private suspend fun write(channelId: String, on: Boolean, onRefused: () -> Unit = {}): Boolean =
         try {
             Innertube.setSubscribed(channelId, on)
             true
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.w(TAG, "Couldn't ${if (on) "subscribe to" else "unsubscribe from"} $channelId", e)
+            val what = "Couldn't ${if (on) "subscribe to" else "unsubscribe from"} $channelId"
+            if (e is io.ktor.client.plugins.ClientRequestException && e.response.status.value == 400) {
+                Log.w(TAG, "$what: YouTube Music turned it down")
+                onRefused()
+            } else Log.w(TAG, what, e)
             false
         }
 }

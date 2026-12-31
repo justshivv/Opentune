@@ -130,13 +130,27 @@ object ExternalStreams {
 
     internal fun reportSaavn(videoId: String, detail: String) {
         if (saavnReports.size > 256) saavnReports.clear()
-        if (saavnReports.put(videoId, detail) != detail) com.opentune.data.DebugLog.d("ExternalStreams", "$videoId: ${detail.replace("\n", " | ")}")
+        logNew(videoId, saavnReports.put(videoId, detail), detail)
     }
 
     internal fun report(videoId: String, detail: String) {
         if (reports.size > 256) reports.clear()
         // Into the exported log too, so a shared log says what each source answered.
-        if (reports.put(videoId, detail) != detail) com.opentune.data.DebugLog.d("ExternalStreams", "$videoId: ${detail.replace("\n", " | ")}")
+        logNew(videoId, reports.put(videoId, detail), detail)
+    }
+
+    /**
+     * Logs what [detail] says that [before] didn't. The whole report at every step came to some
+     * forty long lines a song, and pushed everything else out of a shared log.
+     */
+    private fun logNew(videoId: String, before: String?, detail: String) {
+        val new = newLines(before, detail)
+        if (new.isNotEmpty()) com.opentune.data.DebugLog.d("ExternalStreams", "$videoId: ${new.joinToString(" | ")}")
+    }
+
+    internal fun newLines(before: String?, detail: String): List<String> {
+        val said = before?.lines().orEmpty().toHashSet()
+        return detail.lines().filter { it.isNotBlank() && it !in said }
     }
 
     /**

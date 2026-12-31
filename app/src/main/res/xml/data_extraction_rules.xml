@@ -18,6 +18,8 @@
         <!-- Too big for a cloud backup, and the index can hold private feed addresses. Moved to a new phone, though. -->
         <exclude domain="file" path="downloads/" />
         <exclude domain="sharedpref" path="music_assistant.xml" />
+        <!-- Whether this phone was asked about notifications. -->
+        <exclude domain="sharedpref" path="download_notice.xml" />
         <!-- Devices last cast to: names and addresses on the home network. -->
         <exclude domain="sharedpref" path="cast.xml" />
     </cloud-backup>
@@ -34,5 +36,7 @@
         <exclude domain="sharedpref" path="innertubex_player_config.xml" />
         <exclude domain="file" path="innertubex_players/" />
         <exclude domain="sharedpref" path="music_assistant.xml" />
+        <!-- Whether this phone was asked about notifications. -->
+        <exclude domain="sharedpref" path="download_notice.xml" />
     </device-transfer>
 </data-extraction-rules>

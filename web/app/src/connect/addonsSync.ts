@@ -5,7 +5,7 @@ import { useAddons } from '@/addons/client';
 import { toast } from '@/components/toastStore';
 import { readStored, writeStored } from '@/reco/storage';
 import { RelayPool, type NostrEvent } from '@/together/nostr';
-import { RELAYS } from '@/together/session';
+import { CONNECT_RELAYS } from '@/together/session';
 import { AddonMail, apply, canCombine, clean, keptOf, merged, refOf, same, shareable, tagOf, withKept, type AddonsBox, type KeptAddon, type SyncedAddon } from './addonMail';
 
 /** A device's own add-on list, as AddonsSync reads and changes it. */
@@ -172,7 +172,7 @@ export type AddonsTransportFactory = (
   onCatchUp: (open: number, done: number) => void,
 ) => AddonsTransport;
 
-const relays: AddonsTransportFactory = (filter, onEvent, onConnected, onCatchUp) => new RelayPool(RELAYS, filter, onEvent, onConnected, onCatchUp);
+const relays: AddonsTransportFactory = (filter, onEvent, onConnected, onCatchUp) => new RelayPool(CONNECT_RELAYS, filter, onEvent, onConnected, onCatchUp);
 
 export interface AddonsSyncOptions {
   list?: SyncedAddonList;

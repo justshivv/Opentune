@@ -40,6 +40,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.vectorResource
 import com.opentune.ui.theme.AppIcons
 
+/** Where the manifest's launcher entries are: under the code's package, which a build with another application id keeps. */
+internal const val ICON_PACKAGE = "com.opentune.icon"
+
 internal enum class AppIcon(
     val title: String,
     val resource: Int,
@@ -55,7 +58,7 @@ internal enum class AppIcon(
     Gold("Gold", R.mipmap.ic_launcher_gold),
     Neon("Neon", R.mipmap.ic_launcher_neon);
 
-    fun component(context: Context) = ComponentName(context, "${context.packageName}.icon.$name")
+    fun component(context: Context) = ComponentName(context, "$ICON_PACKAGE.$name")
     companion object {
         fun selected(context: Context): AppIcon = entries.firstOrNull {
             context.packageManager.getComponentEnabledSetting(it.component(context)) == PackageManager.COMPONENT_ENABLED_STATE_ENABLED
@@ -69,7 +72,7 @@ internal enum class AppIcon(
  */
 internal val RETIRED_ICONS = listOf("Kitty", "Chef", "Ember", "Sleepy", "Bunny", "Skull")
 
-private fun retiredComponent(context: Context, name: String) = ComponentName(context, "${context.packageName}.icon.$name")
+private fun retiredComponent(context: Context, name: String) = ComponentName(context, "$ICON_PACKAGE.$name")
 
 /** At start: a phone still on a retired icon moves to Classic. */
 internal fun retireAppIcons(context: Context) {

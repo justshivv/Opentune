@@ -266,6 +266,7 @@ fun AppRoot(vm: PlayerViewModel, mountStage: Int = Int.MAX_VALUE) {
     if (mountStage >= MOUNT_HOSTS && update == null) com.opentune.ui.connect.AccountSyncAsk()
     if (mountStage >= MOUNT_HOSTS && update == null) com.opentune.ui.connect.AddonSyncAsk()
     if (mountStage >= MOUNT_HOSTS) com.opentune.ui.connect.AddonArrivals()
+    if (mountStage >= MOUNT_HOSTS) com.opentune.ui.library.DownloadNoticeAsk()
     if (mountStage >= MOUNT_HOSTS) update?.let { r ->
         com.opentune.ui.settings.UpdateDialog(
             r,
@@ -529,6 +530,7 @@ fun AppRoot(vm: PlayerViewModel, mountStage: Int = Int.MAX_VALUE) {
             is LinkTarget.TvRemote -> { playerOpen = false; com.opentune.ui.remote.RemoteCodes.pending.value = link.code; nav.navigate("tv-remote") { launchSingleTop = true } }
             is LinkTarget.Recognize -> { playerOpen = false; nav.navigate("recognize?listen=true") { launchSingleTop = true } }
             is LinkTarget.Player -> playerOpen = true
+            is LinkTarget.Downloads -> { playerOpen = false; nav.navigate("downloads") { launchSingleTop = true } }
             is LinkTarget.Search -> {
                 playerOpen = false
                 nav.navigate(SEARCH_ROUTE) { launchSingleTop = true }
@@ -849,6 +851,7 @@ fun AppRoot(vm: PlayerViewModel, mountStage: Int = Int.MAX_VALUE) {
                                         onRecognize = { pages.open("recognize") },
                                         covered = playerCovers,
                                         onOpenSpeedDial = { pages.open("speed-dial") },
+                                        onOpenDownloads = libraryNav.downloads,
                                     )
                                 }
                                 page("speed-dial") {
@@ -1210,6 +1213,7 @@ fun AppRoot(vm: PlayerViewModel, mountStage: Int = Int.MAX_VALUE) {
                         onTogether = { nav.navigate("together") },
                         onEqualizer = { nav.navigate("equalizer") },
                         onDevices = { nav.navigate("connect") },
+                        onAudioEffects = { nav.navigate("settings?page=audio-effects") },
                         docked = true,
                     )
                 }
@@ -1241,6 +1245,7 @@ fun AppRoot(vm: PlayerViewModel, mountStage: Int = Int.MAX_VALUE) {
                     onTogether = { fromPlayer { nav.navigate("together") } },
                     onEqualizer = { fromPlayer { nav.navigate("equalizer") } },
                     onDevices = { fromPlayer { nav.navigate("connect") } },
+                    onAudioEffects = { fromPlayer { nav.navigate("settings?page=audio-effects") } },
                 )
             }
             // The player and the floating hosts mount last: the page

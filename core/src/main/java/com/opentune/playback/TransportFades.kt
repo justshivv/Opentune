@@ -170,6 +170,10 @@ internal class TransportFades(
     }
 }
 
+/** Whether this is the session's player, stopped after a long pause though it's shown as paused (see [FadingSessionPlayer.rest]). */
+@OptIn(UnstableApi::class)
+internal fun Player.atRest(): Boolean = (this as? FadingSessionPlayer)?.atRest == true
+
 /**
  * The player the media session drives (the app's controls, the notification, the lock screen,
  * headphones, a car), so their pause, play and skips fade: [exo] itself, with those few calls
@@ -191,8 +195,32 @@ internal class FadingSessionPlayer(
     /** True while one of this player's own calls runs, so whatever it sets off acts at once. */
     private var inside = false
 
+    /** Stopped by [rest], with the queue still there: shown as paused, until it's prepared or stopped for good. */
+    private var resting = false
+
+    /** Shown as ready while [exo] is stopped: for the service's own checks, which want the player as it is. */
+    val atRest: Boolean get() = resting && exo.playbackState == Player.STATE_IDLE
+
     init {
         fades.onShownChanged = ::announce
+    }
+
+    /**
+     * Stops the player to save power, while the session goes on showing the song as paused. Shown
+     * as stopped, a car and Android's media controls take it for nothing to play and close Now playing.
+     */
+    fun rest() {
+        direct { fades.cancel(); resting = true; exo.stop() }
+    }
+
+    private fun shown(state: Int): Int =
+        if (resting && state == Player.STATE_IDLE && exo.mediaItemCount > 0) Player.STATE_READY else state
+
+    override fun getPlaybackState(): Int = shown(exo.playbackState)
+
+    /** Whoever presses Play sees a paused player, so preparing it again is done here. */
+    private fun wake() {
+        if (atRest) exo.prepare()
     }
 
     private fun pressed() = !inside && fromController()
@@ -204,6 +232,7 @@ internal class FadingSessionPlayer(
     }
 
     override fun play() {
+        wake()
         if (pressed()) direct { fades.play() } else direct { fades.cancel(); exo.play() }
     }
 
@@ -276,7 +305,22 @@ internal class FadingSessionPlayer(
 
     override fun seekToDefaultPosition() = direct { fades.cancel(); exo.seekToDefaultPosition() }
 
-    override fun stop() = direct { fades.cancel(); exo.stop() }
+    override fun stop() {
+        val rested = resting
+        resting = false
+        direct { fades.cancel(); exo.stop() }
+        // Stopped already, so the player itself has nothing to tell.
+        if (rested) tellState()
+    }
+
+    private fun tellState() {
+        val state = playbackState
+        val events = Player.Events(FlagSet.Builder().add(Player.EVENT_PLAYBACK_STATE_CHANGED).build())
+        for (l in listeners) {
+            l.inner.onPlaybackStateChanged(state)
+            l.inner.onEvents(this, events)
+        }
+    }
 
     /** A skip pressed fades (or blends); one from anything else is made at once. */
     private fun skip(target: Int?, change: () -> Unit) {
@@ -329,8 +373,12 @@ internal class FadingSessionPlayer(
         override fun onEvents(player: Player, events: Player.Events) = inner.onEvents(me, events)
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) = inner.onPlayWhenReadyChanged(me.playWhenReady, reason)
         override fun onIsPlayingChanged(isPlaying: Boolean) = inner.onIsPlayingChanged(me.isPlaying)
-        override fun onPlayerStateChanged(playWhenReady: Boolean, playbackState: Int) = inner.onPlayerStateChanged(me.playWhenReady, playbackState)
-        override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) = inner.onTimelineChanged(timeline, reason)
+        override fun onPlayerStateChanged(playWhenReady: Boolean, playbackState: Int) = inner.onPlayerStateChanged(me.playWhenReady, shown(playbackState))
+        override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
+            inner.onTimelineChanged(timeline, reason)
+            // Nothing left to show as paused.
+            if (resting && timeline.isEmpty) { resting = false; tellState() }
+        }
         override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) = inner.onMediaItemTransition(mediaItem, reason)
         override fun onTracksChanged(tracks: androidx.media3.common.Tracks) = inner.onTracksChanged(tracks)
         override fun onMediaMetadataChanged(mediaMetadata: androidx.media3.common.MediaMetadata) = inner.onMediaMetadataChanged(me.mediaMetadata)
@@ -339,7 +387,10 @@ internal class FadingSessionPlayer(
         override fun onLoadingChanged(isLoading: Boolean) = inner.onLoadingChanged(isLoading)
         override fun onAvailableCommandsChanged(availableCommands: Player.Commands) = inner.onAvailableCommandsChanged(availableCommands)
         override fun onTrackSelectionParametersChanged(parameters: androidx.media3.common.TrackSelectionParameters) = inner.onTrackSelectionParametersChanged(parameters)
-        override fun onPlaybackStateChanged(playbackState: Int) = inner.onPlaybackStateChanged(playbackState)
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            if (playbackState != Player.STATE_IDLE) resting = false
+            inner.onPlaybackStateChanged(shown(playbackState))
+        }
         override fun onPlaybackSuppressionReasonChanged(playbackSuppressionReason: Int) = inner.onPlaybackSuppressionReasonChanged(playbackSuppressionReason)
         override fun onRepeatModeChanged(repeatMode: Int) = inner.onRepeatModeChanged(repeatMode)
         override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) = inner.onShuffleModeEnabledChanged(shuffleModeEnabled)

@@ -53,6 +53,7 @@ class StyledWidgetsScreenshotTest {
     }
 
     @Test fun nothingPlayedYet() {
+        assumeIconsCanBeRead()
         context.getSharedPreferences("widget", 0).edit().clear().commit()
         for (case in cases) {
             val view = place(case)
@@ -64,6 +65,7 @@ class StyledWidgetsScreenshotTest {
     }
 
     @Test fun aSongOn() {
+        assumeIconsCanBeRead()
         songOn(warm = false)
         for (case in cases) {
             val view = place(case)
@@ -76,11 +78,13 @@ class StyledWidgetsScreenshotTest {
     }
 
     @Test fun aWarmCover() {
+        assumeIconsCanBeRead()
         songOn(warm = true)
         for (case in cases) save("widget-${case.name}-warm", place(case), case.widthDp, case.heightDp)
     }
 
     @Test fun pocketShowsLyrics() {
+        assumeIconsCanBeRead()
         // Off by default, and the Pocket player shows lyrics all the same.
         AppSettings.updateLyrics { it.copy(onWidgets = false) }
         songOn(warm = false)
