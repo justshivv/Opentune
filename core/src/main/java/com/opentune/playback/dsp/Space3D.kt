@@ -174,7 +174,8 @@ internal class Space3D(private val sampleRate: Int) {
 
         fun peaking(fs: Double, f: Double, q: Double, gainDb: Double) {
             val a = 10.0.pow(gainDb / 40)
-            val w = 2 * PI * f / fs
+            // Kept under half the sample rate: above it the filter runs away, into full-scale noise.
+            val w = 2 * PI * f.coerceAtMost(0.45 * fs) / fs
             val alpha = sin(w) / (2 * q)
             val cw = cos(w)
             val a0 = 1 + alpha / a
@@ -183,7 +184,8 @@ internal class Space3D(private val sampleRate: Int) {
 
         fun highShelf(fs: Double, f: Double, gainDb: Double) {
             val a = 10.0.pow(gainDb / 40)
-            val w = 2 * PI * f / fs
+            // Kept under half the sample rate: above it the filter runs away, into full-scale noise.
+            val w = 2 * PI * f.coerceAtMost(0.45 * fs) / fs
             val cw = cos(w)
             val alpha = sin(w) / (2 * 0.70710678)
             val sa = 2 * sqrt(a) * alpha

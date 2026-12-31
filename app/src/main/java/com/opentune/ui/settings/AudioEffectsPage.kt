@@ -420,6 +420,8 @@ private fun ReverbCard(session: AudioEffectsSession) {
         icon = ImageVector.vectorResource(AppIcons.Waves),
         checked = sound.reverb != ReverbLevel.OFF,
         onChecked = { on ->
+            // The one that was on, wherever it was picked: a preset or another device may have changed it.
+            if (!on && sound.reverb != ReverbLevel.OFF) lastReverb = sound.reverb.name
             AppSettings.updateSound {
                 it.copy(reverb = if (on) ReverbLevel.valueOf(lastReverb) else ReverbLevel.OFF)
             }
@@ -631,6 +633,7 @@ private fun BassCard(session: AudioEffectsSession) {
         expanded = optionsOpen || sound.bassBoost > 0,
         onChecked = { on ->
             optionsOpen = on
+            if (!on && sound.bassBoost > 0) lastBass = sound.bassBoost
             AppSettings.updateSound { it.copy(bassBoost = if (on) lastBass.coerceAtLeast(1) else 0) }
         },
         preview = { frame ->

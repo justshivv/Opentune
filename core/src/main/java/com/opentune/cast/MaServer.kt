@@ -212,7 +212,7 @@ internal object MaPlayers {
 
     /** A name as compared between lists: the same speaker found twice is written alike. */
     fun sameName(a: String, b: String): Boolean {
-        fun norm(s: String) = s.lowercase().replace(Regex("[^a-z0-9]"), "")
+        fun norm(s: String) = s.lowercase().replace(Regex("[^\\p{L}\\p{N}]"), "")
         return norm(a).isNotEmpty() && norm(a) == norm(b)
     }
 }

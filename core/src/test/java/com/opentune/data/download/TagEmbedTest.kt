@@ -33,6 +33,23 @@ class TagEmbedTest {
     }
 
     @Test
+    fun `the gain is to ReplayGain 2's level, with the peak where it was measured`() {
+        // As loud as the app plays songs, -14 LUFS, is 4 dB over ReplayGain's -18; -6.02 dBTP is half of full scale.
+        val measured = TrackGain.of(MeasuredLoudness(-14.0, -6.0206, 100, MeasuredLoudness.METHOD), 2.0)!!
+        assertEquals(listOf("REPLAYGAIN_TRACK_GAIN" to "-4.00 dB", "REPLAYGAIN_TRACK_PEAK" to "0.500000"), measured.tags())
+        // YouTube's figure: how far over -14 LUFS the song is, with no peak.
+        assertEquals(listOf("REPLAYGAIN_TRACK_GAIN" to "-7.50 dB"), TrackGain.of(null, 3.5)!!.tags())
+        assertEquals(null, TrackGain.of(null, null))
+
+        val flac = TagEmbed.flac("fLaC".encodeToByteArray() + byteArrayOf(0x80.toByte(), 0, 0, 34) + ByteArray(34), song, null, gain = measured)!!.decodeToString()
+        val mp3 = TagEmbed.mp3(byteArrayOf(0xFF.toByte(), 0xFB.toByte(), 1), song, null, gain = measured)!!.decodeToString()
+        for ((name, value) in measured.tags()) {
+            assertTrue(flac.contains("$name=$value"))
+            assertTrue(mp3.contains("$name\u0000$value"))
+        }
+    }
+
+    @Test
     fun `m4a gains itunes atoms and keeps its audio`() {
         fun box(type: String, body: ByteArray): ByteArray {
             val size = body.size + 8

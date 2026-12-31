@@ -62,14 +62,14 @@ fun AudioOutputSheet(onDismiss: () -> Unit, onCast: () -> Unit, onPipeline: () -
                 icon = if (route == OutputRoute.CAST) ImageVector.vectorResource(AppIcons.Smartphone) else route.icon,
                 title = if (route == OutputRoute.CAST) "This phone" else deviceName,
                 subtitle = when {
-                    elsewhere != null -> "Play it here"
-                    casting == null -> "Playing here"
-                    else -> "Silent here while casting"
+                    elsewhere != null || casting != null -> "Play it here"
+                    else -> "Playing here"
                 },
                 selected = casting == null && elsewhere == null,
             ) {
                 haptics.tick()
-                // Brings the music back from the other device.
+                // Brings the music back from the speaker or the other device.
+                if (casting != null) com.opentune.cast.Cast.disconnect()
                 if (elsewhere != null) com.opentune.data.connect.Connect.transferTo(connect.myId)
                 onDismiss()
             }

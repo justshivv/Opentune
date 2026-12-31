@@ -94,6 +94,14 @@ final class Player: ObservableObject {
     private var triedSources: Set<String> = []
     private var failObserver: NSObjectProtocol?
     private var artworkFor: String?
+    /**
+     * Whether the listener wants music: set by playing, cleared by pausing, the sleep timer or the
+     * headphones coming out. A stream still loading, or one taking over from a stream that failed,
+     * asks this when it's ready, or it started playing after a pause.
+     */
+    private var wantsToPlay = false
+    /** The music was on when a call or another app cut it off, so it may come back after. */
+    private var playingBeforeInterruption = false
     /** The queue's order before Shuffle, to go back to; songs added or removed since are added or removed here too. */
     private var unshuffled: [Song]?
     private var cancellables = Set<AnyCancellable>()
@@ -219,15 +227,17 @@ final class Player: ObservableObject {
     // MARK: Transport
 
     func toggle() {
-        if isPlaying { pause() } else {
+        // Still finding a stream counts as playing: the tap is to stop it.
+        if isPlaying || (isBuffering && wantsToPlay) { pause() } else {
             // A timer that ran out while paused doesn't stop the music the moment it starts again.
             if let sleepAt, sleepAt.timeIntervalSinceNow <= 0 { sleep(inMinutes: nil) }
-            if player.currentItem == nil || error != nil { retry() } else { player.play() }
+            if player.currentItem == nil || error != nil { retry() } else { wantsToPlay = true; player.play() }
         }
     }
 
     func pause() {
         advanceAfterRadio = false
+        wantsToPlay = false
         player.pause()
     }
 
@@ -297,6 +307,7 @@ final class Player: ObservableObject {
         }
         loadTask?.cancel()
         advanceAfterRadio = false
+        wantsToPlay = play
         error = nil
         countedPlay = false
         position = at ?? 0
@@ -316,7 +327,7 @@ final class Player: ObservableObject {
             return
         }
         triedSources = []
-        resolve(song, playing: play, resumeAt: at)
+        resolve(song, resumeAt: at)
     }
 
     /** AVPlayer reads some of YouTube's AAC as twice its length, and plays the extra as silence. */
@@ -329,7 +340,7 @@ final class Player: ObservableObject {
      * Finds a stream for [song] that hasn't failed yet and plays it, from
      * [resumeAt] when it takes over from one that failed partway.
      */
-    private func resolve(_ song: Song, playing play: Bool, resumeAt: Double?) {
+    private func resolve(_ song: Song, resumeAt: Double?) {
         loadTask?.cancel()
         loadTask = Task { [weak self] in
             do {
@@ -347,7 +358,7 @@ final class Player: ObservableObject {
                     self.duration = Double(ms) / 1000
                     Self.end(item, after: ms)
                 }
-                self.start(item, playing: play, at: resumeAt)
+                self.start(item, playing: self.wantsToPlay, at: resumeAt)
             } catch {
                 guard !Task.isCancelled, let self, self.current?.videoId == song.videoId else { return }
                 self.isBuffering = false
@@ -361,7 +372,7 @@ final class Player: ObservableObject {
                 if refused, UIApplication.shared.applicationState == .active { return }
                 // Skip what can't be played rather than stopping the music.
                 try? await Task.sleep(nanoseconds: 1_500_000_000)
-                if self.current?.videoId == song.videoId, self.index + 1 < self.queue.count { self.next() }
+                if self.wantsToPlay, self.current?.videoId == song.videoId, self.index + 1 < self.queue.count { self.next() }
             }
         }
     }
@@ -376,7 +387,7 @@ final class Player: ObservableObject {
         guard player.currentItem === item, let song = current else { return }
         if library.offline(song.videoId) == nil, triedSources.count < 4 {
             isBuffering = true
-            resolve(song, playing: true, resumeAt: position > 1 ? position : nil)
+            resolve(song, resumeAt: position > 1 ? position : nil)
             return
         }
         isBuffering = false
@@ -610,16 +621,21 @@ final class Player: ObservableObject {
         try? session.setCategory(.playback, mode: .default, policy: .longFormAudio)
         try? session.setActive(true)
         NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
-            guard let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt, AVAudioSession.InterruptionType(rawValue: raw) == .ended,
-                  let opts = note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt,
-                  AVAudioSession.InterruptionOptions(rawValue: opts).contains(.shouldResume) else { return }
-            MainActor.assumeIsolated { self?.player.play() }
+            guard let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt, let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
+            let opts = AVAudioSession.InterruptionOptions(rawValue: note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0)
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if type == .began { self.playingBeforeInterruption = self.wantsToPlay; return }
+                // Only music that was on comes back after a call, not a song paused before it.
+                if self.playingBeforeInterruption, self.wantsToPlay, opts.contains(.shouldResume) { self.player.play() }
+                self.playingBeforeInterruption = false
+            }
         }
         // Headphones out: pause, as every music app does.
         NotificationCenter.default.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] note in
             guard let raw = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
                   AVAudioSession.RouteChangeReason(rawValue: raw) == .oldDeviceUnavailable else { return }
-            MainActor.assumeIsolated { self?.player.pause() }
+            MainActor.assumeIsolated { self?.pause() }
         }
     }
 

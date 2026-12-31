@@ -673,8 +673,14 @@ fun AppRoot(vm: PlayerViewModel, mountStage: Int = Int.MAX_VALUE) {
         // back to the tab would open Search instead. They and anything opened from them end the list.
         return stack.drop(at + 1).takeWhile { it.destination.route != SEARCH_ROUTE && it.destination.route?.startsWith("recognize") != true }.mapNotNull { e ->
             val template = e.destination.route ?: return@mapNotNull null
-            filledRoute(template, { name -> e.arguments?.get(name) }, Uri::encode)
+            // An invite is answered once, when its link is opened, not each time its page comes back.
+            filledRoute(template, { name -> e.arguments?.get(name).takeIf { name != "join" } }, Uri::encode)
         }
+    }
+    // A second tap on a page's back arrow while the page is on its way out went back twice, past Home
+    // to an empty screen. The page coming in only counts as here once it's in.
+    val goBack: () -> Unit = remember(nav) {
+        { if (nav.currentBackStackEntry?.lifecycle?.currentState?.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) == true) nav.popBackStack() }
     }
     val selectTab: (Int) -> Unit = { i ->
         // A tab chosen is somewhere new, not a way back to the player.
@@ -855,7 +861,7 @@ fun AppRoot(vm: PlayerViewModel, mountStage: Int = Int.MAX_VALUE) {
                                     )
                                 }
                                 page("speed-dial") {
-                                    com.opentune.ui.home.SpeedDialScreen(content, onItemClick = openItem, onBack = { nav.popBackStack() })
+                                    com.opentune.ui.home.SpeedDialScreen(content, onItemClick = openItem, onBack = goBack)
                                 }
                                 page(Tab.EXPLORE.route) {
                                     ExploreScreen(content, onMoodClick = openMood, onItemClick = openItem, onOpenSettings = { pages.open("settings") })
@@ -875,20 +881,20 @@ fun AppRoot(vm: PlayerViewModel, mountStage: Int = Int.MAX_VALUE) {
                                         onOpenAudiobooks = { pages.open("audiobooks") }, onOpenLibrary = { pages.open("podcasts/library") })
                                 }
                                 page("podcasts/library") {
-                                    com.opentune.ui.podcasts.PodcastLibraryScreen(content, actions, onBack = { nav.popBackStack() }, onOpenShow = { id -> pages.open("podcast/${Uri.encode(id)}") })
+                                    com.opentune.ui.podcasts.PodcastLibraryScreen(content, actions, onBack = goBack, onOpenShow = { id -> pages.open("podcast/${Uri.encode(id)}") })
                                 }
                                 page("audiobooks") {
-                                    com.opentune.ui.podcasts.AudiobooksScreen(content, onBack = { nav.popBackStack() }, onOpenBook = { id -> pages.open("audiobook/${Uri.encode(id)}") })
+                                    com.opentune.ui.podcasts.AudiobooksScreen(content, onBack = goBack, onOpenBook = { id -> pages.open("audiobook/${Uri.encode(id)}") })
                                 }
                                 page("audiobook/{id}", listOf(navArgument("id") { type = NavType.StringType })) { e ->
-                                    com.opentune.ui.podcasts.AudiobookScreen(e.arguments?.getString("id").orEmpty(), content, actions, onBack = { nav.popBackStack() })
+                                    com.opentune.ui.podcasts.AudiobookScreen(e.arguments?.getString("id").orEmpty(), content, actions, onBack = goBack)
                                 }
                                 page("podcast/{id}", listOf(navArgument("id") { type = NavType.StringType })) { e ->
                                     com.opentune.ui.podcasts.PodcastShowScreen(
                                         e.arguments?.getString("id").orEmpty(),
                                         content,
                                         actions,
-                                        onBack = { nav.popBackStack() },
+                                        onBack = goBack,
                                         onOpenShow = { id -> pages.open("podcast/${Uri.encode(id)}") },
                                     )
                                 }
@@ -918,7 +924,7 @@ fun AppRoot(vm: PlayerViewModel, mountStage: Int = Int.MAX_VALUE) {
                                     SettingsScreen(
                                         startPage = e.arguments?.getString("page"),
                                         contentPadding = content,
-                                        onBack = { nav.popBackStack() },
+                                        onBack = goBack,
                                         onOpenEqualizer = { pages.open("equalizer") },
                                         onOpenReplay = { pages.open("replay") },
                                         onOpenWrapped = { pages.open("wrapped") },
@@ -940,7 +946,7 @@ fun AppRoot(vm: PlayerViewModel, mountStage: Int = Int.MAX_VALUE) {
                                 page("devices") {
                                     com.opentune.ui.settings.LinkDeviceScreen(
                                         content,
-                                        onBack = { nav.popBackStack() },
+                                        onBack = goBack,
                                         onSignIn = { pages.open("login") },
                                         onTogether = { pages.open("together") },
                                         onRemote = { pages.open("tv-remote") },
@@ -951,10 +957,12 @@ fun AppRoot(vm: PlayerViewModel, mountStage: Int = Int.MAX_VALUE) {
                                     "connect?join={join}",
                                     arguments = listOf(androidx.navigation.navArgument("join") { nullable = true; defaultValue = null }),
                                 ) { entry ->
-                                    com.opentune.ui.connect.ConnectScreen(content, entry.arguments?.getString("join"), onBack = { nav.popBackStack() })
+                                    val joining = remember(entry) { entry.arguments?.getString("join").takeIf { entry.savedStateHandle.get<Boolean>("joined") != true } }
+                                    LaunchedEffect(entry) { entry.savedStateHandle["joined"] = true }
+                                    com.opentune.ui.connect.ConnectScreen(content, joining, onBack = goBack)
                                 }
                                 page("tv-remote") {
-                                    com.opentune.ui.remote.TvRemoteScreen(content, onBack = { nav.popBackStack() })
+                                    com.opentune.ui.remote.TvRemoteScreen(content, onBack = goBack)
                                 }
                                 page("login") { entry ->
                                     LaunchedEffect(entry.id) {
@@ -962,13 +970,13 @@ fun AppRoot(vm: PlayerViewModel, mountStage: Int = Int.MAX_VALUE) {
                                         if (nav.currentBackStackEntry == entry) nav.popBackStack()
                                     }
                                 }
-                                page("downloads") { DownloadsScreen(content, actions, onBack = { nav.popBackStack() }, onOpenList = { id -> pages.open("downloaded/${Uri.encode(id)}") }) }
+                                page("downloads") { DownloadsScreen(content, actions, onBack = goBack, onOpenList = { id -> pages.open("downloaded/${Uri.encode(id)}") }) }
                                 page("downloaded/{id}", listOf(navArgument("id") { type = NavType.StringType })) { e ->
-                                    com.opentune.ui.library.DownloadedListScreen(e.arguments?.getString("id").orEmpty(), content, actions, onBack = { nav.popBackStack() },
+                                    com.opentune.ui.library.DownloadedListScreen(e.arguments?.getString("id").orEmpty(), content, actions, onBack = goBack,
                                         onOpenOnline = { nav.openBrowse(it) }, onOpenPage = { pages.open(it) })
                                 }
                                 page("liked") {
-                                    LikedScreen(content, actions, onBack = { nav.popBackStack() })
+                                    LikedScreen(content, actions, onBack = goBack)
                                 }
                                 page("smart/{id}", listOf(navArgument("id") { type = NavType.StringType })) { e ->
                                     val id = e.arguments?.getString("id").orEmpty()
@@ -980,7 +988,7 @@ fun AppRoot(vm: PlayerViewModel, mountStage: Int = Int.MAX_VALUE) {
                                 }
                                 page("smart-edit?id={id}", listOf(navArgument("id") { type = NavType.StringType; nullable = true; defaultValue = null })) { e ->
                                     val editing = e.arguments?.getString("id")
-                                    com.opentune.ui.library.SmartPlaylistEditor(editing, content, onBack = { nav.popBackStack() }, onSaved = { saved ->
+                                    com.opentune.ui.library.SmartPlaylistEditor(editing, content, onBack = goBack, onSaved = { saved ->
                                         nav.popBackStack()
                                         // A new one opens; an edited one is already under the editor.
                                         if (editing == null) nav.navigate("smart/${Uri.encode(saved)}")
@@ -988,18 +996,18 @@ fun AppRoot(vm: PlayerViewModel, mountStage: Int = Int.MAX_VALUE) {
                                 }
                                 page("playlist/{id}", listOf(navArgument("id") { type = NavType.StringType }), grows = true) { e ->
                                     Box(Modifier.fillMaxSize().coverMorphPage(e.id).pageBleedPadding(pageBleed)) {
-                                        LocalPlaylistScreen(e.arguments?.getString("id").orEmpty(), content, actions, onBack = { nav.popBackStack() })
+                                        LocalPlaylistScreen(e.arguments?.getString("id").orEmpty(), content, actions, onBack = goBack)
                                     }
                                 }
-                                page("equalizer") { EqualizerScreen(content, onBack = { nav.popBackStack() }) }
-                                page("local") { LocalMusicScreen(content, actions, onBack = { nav.popBackStack() }) }
-                                page("history") { com.opentune.ui.library.ListeningHistoryScreen(content, actions, onBack = { nav.popBackStack() }) }
-                                page("profile") { com.opentune.ui.library.ListeningProfileScreen(content, onBack = { nav.popBackStack() }) }
-                                page("replay") { ReplayScreen(content, actions, onBack = { nav.popBackStack() }, onOpenWrapped = { pages.open("wrapped") }) }
-                                page("wrapped") { WrappedScreen(actions, onBack = { nav.popBackStack() }, player = vm.player) }
+                                page("equalizer") { EqualizerScreen(content, onBack = goBack) }
+                                page("local") { LocalMusicScreen(content, actions, onBack = goBack) }
+                                page("history") { com.opentune.ui.library.ListeningHistoryScreen(content, actions, onBack = goBack) }
+                                page("profile") { com.opentune.ui.library.ListeningProfileScreen(content, onBack = goBack) }
+                                page("replay") { ReplayScreen(content, actions, onBack = goBack, onOpenWrapped = { pages.open("wrapped") }) }
+                                page("wrapped") { WrappedScreen(actions, onBack = goBack, player = vm.player) }
                                 page("recognize?listen={listen}", listOf(navArgument("listen") { type = NavType.BoolType; defaultValue = false })) { e ->
                                     com.opentune.ui.recognize.RecognizeScreen(
-                                        content, onPlay = { vm.play(it, "Found by listening") }, onBack = { nav.popBackStack() },
+                                        content, onPlay = { vm.play(it, "Found by listening") }, onBack = goBack,
                                         listenAtOnce = e.arguments?.getBoolean("listen") == true,
                                     )
                                 }
@@ -1011,50 +1019,50 @@ fun AppRoot(vm: PlayerViewModel, mountStage: Int = Int.MAX_VALUE) {
                                         content,
                                         actions,
                                         initialLink = e.arguments?.getString("link"),
-                                        onBack = { nav.popBackStack() },
+                                        onBack = goBack,
                                         onOpenPlaylist = { id -> pages.open("playlist/${Uri.encode(id)}") },
                                         onOpenExportify = { appContext.startActivity(android.content.Intent(appContext, com.opentune.ui.spotify.ExportifyActivity::class.java)) },
                                     )
                                 }
-                                page("radio") { com.opentune.ui.radio.RadioScreen(content, actions, onBack = { nav.popBackStack() }) }
+                                page("radio") { com.opentune.ui.radio.RadioScreen(content, actions, onBack = goBack) }
                                 page(
                                     "together?code={code}",
                                     arguments = listOf(androidx.navigation.navArgument("code") { nullable = true; defaultValue = null }),
                                 ) { entry ->
-                                    com.opentune.ui.together.TogetherScreen(content, entry.arguments?.getString("code"), onBack = { nav.popBackStack() })
+                                    com.opentune.ui.together.TogetherScreen(content, entry.arguments?.getString("code"), onBack = goBack)
                                 }
-                                page("server") { ServerScreen(content, actions, serverNav, onBack = { nav.popBackStack() }) }
+                                page("server") { ServerScreen(content, actions, serverNav, onBack = goBack) }
                                 page("telegram") {
-                                    com.opentune.ui.telegram.TelegramScreen(content, onBack = { nav.popBackStack() },
+                                    com.opentune.ui.telegram.TelegramScreen(content, onBack = goBack,
                                         onPickChats = { pages.open("telegram/chats") }, onOpenLibrary = { pages.open("telegram/library") })
                                 }
-                                page("telegram/chats") { com.opentune.ui.telegram.TelegramChatPicker(content, onBack = { nav.popBackStack() }) }
-                                page("telegram/library") { com.opentune.ui.telegram.TelegramLibraryScreen(content, actions, telegramNav, onBack = { nav.popBackStack() }) }
+                                page("telegram/chats") { com.opentune.ui.telegram.TelegramChatPicker(content, onBack = goBack) }
+                                page("telegram/library") { com.opentune.ui.telegram.TelegramLibraryScreen(content, actions, telegramNav, onBack = goBack) }
                                 page("telegram/album/{id}", listOf(navArgument("id") { type = NavType.StringType })) { e ->
-                                    com.opentune.ui.telegram.TelegramAlbumScreen(e.arguments?.getString("id").orEmpty(), content, actions, telegramNav, onBack = { nav.popBackStack() })
+                                    com.opentune.ui.telegram.TelegramAlbumScreen(e.arguments?.getString("id").orEmpty(), content, actions, telegramNav, onBack = goBack)
                                 }
                                 page("telegram/artist/{id}", listOf(navArgument("id") { type = NavType.StringType })) { e ->
-                                    com.opentune.ui.telegram.TelegramArtistScreen(e.arguments?.getString("id").orEmpty(), content, actions, telegramNav, onBack = { nav.popBackStack() })
+                                    com.opentune.ui.telegram.TelegramArtistScreen(e.arguments?.getString("id").orEmpty(), content, actions, telegramNav, onBack = goBack)
                                 }
-                                page("server/artists") { ServerArtistsScreen(content, serverNav, onBack = { nav.popBackStack() }) }
+                                page("server/artists") { ServerArtistsScreen(content, serverNav, onBack = goBack) }
                                 page("server/album/{id}", listOf(navArgument("id") { type = NavType.StringType })) { e ->
-                                    ServerAlbumScreen(e.arguments?.getString("id").orEmpty(), content, actions, onBack = { nav.popBackStack() }, onArtist = serverNav.artist)
+                                    ServerAlbumScreen(e.arguments?.getString("id").orEmpty(), content, actions, onBack = goBack, onArtist = serverNav.artist)
                                 }
                                 page("server/artist/{id}", listOf(navArgument("id") { type = NavType.StringType })) { e ->
-                                    ServerArtistScreen(e.arguments?.getString("id").orEmpty(), content, serverNav, onBack = { nav.popBackStack() })
+                                    ServerArtistScreen(e.arguments?.getString("id").orEmpty(), content, serverNav, onBack = goBack)
                                 }
                                 page("server/playlist/{id}", listOf(navArgument("id") { type = NavType.StringType })) { e ->
-                                    ServerPlaylistScreen(e.arguments?.getString("id").orEmpty(), content, actions, onBack = { nav.popBackStack() })
+                                    ServerPlaylistScreen(e.arguments?.getString("id").orEmpty(), content, actions, onBack = goBack)
                                 }
                                 page("collection/{id}", listOf(navArgument("id") { type = NavType.StringType }), grows = true) { e ->
                                     Box(Modifier.fillMaxSize().coverMorphPage(e.id).pageBleedPadding(pageBleed)) {
-                                        CollectionScreen(e.arguments?.getString("id").orEmpty(), content, actions, onBack = { nav.popBackStack() })
+                                        CollectionScreen(e.arguments?.getString("id").orEmpty(), content, actions, onBack = goBack)
                                     }
                                 }
                                 page("artist/{id}", listOf(navArgument("id") { type = NavType.StringType })) { e ->
                                     ArtistScreen(
                                         e.arguments?.getString("id").orEmpty(), content, actions,
-                                        onBack = { nav.popBackStack() },
+                                        onBack = goBack,
                                         onItemClick = openItem,
                                         onShowAll = { shelf ->
                                             shelf.moreBrowseId?.let { id ->
@@ -1077,7 +1085,7 @@ fun AppRoot(vm: PlayerViewModel, mountStage: Int = Int.MAX_VALUE) {
                                         browseId = args?.getString("id").orEmpty(),
                                         params = args?.getString("params")?.takeIf { it.isNotEmpty() },
                                         contentPadding = content,
-                                        onBack = { nav.popBackStack() },
+                                        onBack = goBack,
                                         onItemClick = openItem,
                                     )
                                 }
@@ -1095,7 +1103,7 @@ fun AppRoot(vm: PlayerViewModel, mountStage: Int = Int.MAX_VALUE) {
                                         browseId = args?.getString("id").orEmpty(),
                                         params = args?.getString("params")?.takeIf { it.isNotEmpty() },
                                         contentPadding = content,
-                                        onBack = { nav.popBackStack() },
+                                        onBack = goBack,
                                         onItemClick = openItem,
                                     )
                                 }

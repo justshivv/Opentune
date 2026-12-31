@@ -1412,4 +1412,52 @@ class EnginesWiringTest {
         )
         assertTrue(peak(out) > 0)
     }
+
+    @Test
+    fun aSendTurnedAllTheWayDownSilencesWhatItFeeds() {
+        val rack = StudioRackParams(delay = DelayParams(enabled = true, mix = 0.5f))
+        val plan = planEngines(
+            DspParams(studioRack = rack, room = RoomParams(), mixer = MixerParams(dry = 1f, rackSend = 0f, roomSend = 0f), tier = DeviceTier.FLAGSHIP),
+        )
+        assertEquals(null, plan.rack)
+        assertEquals(null, plan.room)
+    }
+
+    @Test
+    fun aMixerSetBelowFullStaysAsACutWhenThePhoneIsBusy() {
+        val plan = planEngines(DspParams(mixer = MixerParams(dry = 0.5f, rackSend = 0f, roomSend = 0f), tier = DeviceTier.FLAGSHIP), shedLevel = 1)
+        assertEquals(null, plan.mixer)
+        assertEquals(-6f, plan.loudnessDb, 0.1f)
+    }
+
+    @Test
+    fun loudnessReachesAMonoFileToo() {
+        val p = DspAudioProcessor().apply {
+            params = DspParams(loudnessDb = -6f)
+            configure(AudioFormat(48_000, 1, C.ENCODING_PCM_16BIT))
+            flush()
+        }
+        val input = ByteBuffer.allocateDirect(9_600 * 2).order(ByteOrder.nativeOrder())
+        repeat(9_600) { input.putShort(10_000) }
+        input.flip()
+        p.queueInput(input)
+        assertEquals(10_000 * 0.501, p.output.getShort(9_000 * 2).toDouble(), 100.0)
+    }
+
+    @Test
+    fun theRoomStaysFiniteAtLowSampleRates() {
+        for (rate in listOf(8_000, 11_025, 16_000)) {
+            val p = DspAudioProcessor().apply {
+                params = DspParams(room = RoomParams(), spacePeriod = 8f, tier = DeviceTier.FLAGSHIP)
+                configure(AudioFormat(rate, 2, C.ENCODING_PCM_FLOAT))
+                flush()
+            }
+            val input = ByteBuffer.allocateDirect(rate * 8).order(ByteOrder.nativeOrder())
+            repeat(rate) { i -> val s = (0.3 * sin(2 * PI * 440 * i / rate)).toFloat(); input.putFloat(s); input.putFloat(s) }
+            input.flip()
+            p.queueInput(input)
+            val out = p.output
+            while (out.hasRemaining()) { val v = out.getFloat(); assertTrue("$rate Hz gave $v", v.isFinite() && abs(v) <= 1.01f) }
+        }
+    }
 }

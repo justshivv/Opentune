@@ -248,6 +248,12 @@ class RelayPool(
                     handle(url, text, cleanup, webSocket)
                 }
 
+                // The relay hung up: closed on this side too, or it counts as connected until a ping goes unanswered.
+                override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                    webSocket.close(1000, null)
+                    done.complete(Unit)
+                }
+
                 override fun onClosed(webSocket: WebSocket, code: Int, reason: String) { done.complete(Unit) }
 
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {

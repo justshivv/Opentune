@@ -43,6 +43,8 @@ object Duplicates {
     private val NOISE = Regex("""\b(remaster(ed)?|deluxe|explicit|clean|single|version|edit|mono|stereo)\b""")
     private val NON_WORD = Regex("""[^\p{L}\p{N}]+""")
 
+    private val SPACES = Regex("""\s+""")
+
     fun normalize(text: String): String =
         text.lowercase()
             .replace(BRACKETS, " ")
@@ -50,7 +52,7 @@ object Duplicates {
             .replace(NOISE, " ")
             .replace(NON_WORD, " ")
             .trim()
-            .replace(Regex("""\s+"""), " ")
+            .replace(SPACES, " ")
 
     /** Durations within three seconds are the same cut; unknown stays its own bucket. */
     internal fun durationBucket(durationText: String?): String {

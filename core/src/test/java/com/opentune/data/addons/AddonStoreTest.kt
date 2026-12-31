@@ -86,4 +86,14 @@ class AddonStoreTest {
         AddonStore.syncCommunity(listOf(admin))
         assertTrue(AddonStore.usable(AddonStore.addons.value.single()))
     }
+
+    @Test fun whetherASourceIsToldWhichAppAsksSurvivesARestart() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        context.getSharedPreferences("audio_addons", 0).edit().clear().commit()
+        AddonStore.init(context)
+        val asked = AddonManifest("one", "One", "1").let { it.copy(identifyClient = !it.identifyClient) }
+        AddonStore.add("https://one.example/", asked)
+        AddonStore.init(context)
+        assertEquals(asked.identifyClient, AddonStore.addons.value.single().manifest.identifyClient)
+    }
 }

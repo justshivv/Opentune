@@ -78,7 +78,8 @@ fun CastSheet(onDismiss: () -> Unit) {
         val discovery = Cast.openDiscovery(context)
         onStopOrDispose { discovery.close() }
     }
-    FloatingCard(onDismiss = onDismiss, title = "Play on", icon = ImageVector.vectorResource(AppIcons.Cast), expandable = true, fullFraction = 1f) {
+    // Devices come in after it has opened: its height isn't capped by what was there then.
+    FloatingCard(onDismiss = onDismiss, title = "Play on", icon = ImageVector.vectorResource(AppIcons.Cast), expandable = true, fullFraction = 1f, fitContent = false) {
         Column(Modifier.verticalScroll(rememberScrollState()).animateContentSize().padding(bottom = 12.dp)) {
             session?.let { s ->
                 Column(

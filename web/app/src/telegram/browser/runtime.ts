@@ -130,7 +130,11 @@ export async function startBrowserTelegram(options: { baseUrl: string; manifest:
 
   // Signed in before: TDLib is loaded and the session opened again. Otherwise TDLib waits for keys.
   if (secrets.get('telegram.keys') !== null) {
-    await ensureTdlib().catch(() => undefined);
+    // Not loaded: said so, and started over the next time it's asked. Started without it, it stayed broken until a reload.
+    await ensureTdlib().catch((error: unknown) => {
+      db.close();
+      throw error;
+    });
     // Keep what's stored from being evicted under storage pressure, where the browser allows it.
     void navigator.storage?.persist?.().catch(() => false);
   }
