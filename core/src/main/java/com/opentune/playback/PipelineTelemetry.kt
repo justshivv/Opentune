@@ -52,7 +52,7 @@ internal object PipelineTelemetry : AnalyticsListener {
         C.ENCODING_PCM_32BIT, C.ENCODING_PCM_32BIT_BIG_ENDIAN -> "32-bit PCM"
         C.ENCODING_PCM_FLOAT -> "Float32"
         C.ENCODING_INVALID, Format.NO_VALUE -> null
-        else -> "Passthrough"
+        else -> NerdStats.PASSTHROUGH
     }
 
     private fun bytesPerSample(encoding: Int): Int = when (encoding) {
