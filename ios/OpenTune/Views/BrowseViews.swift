@@ -115,6 +115,9 @@ struct CollectionView: View {
         }
         .onGlobalFrame { f in if f.minY > 0, f.minY != barBottom { barBottom = f.minY } }
         .background(Theme.background)
+        .task(id: page?.title) {
+            if let page { RecentItem.add(RecentItem(kind: .page, id: browseId, title: title, cover: page.thumbnailUrl)) }
+        }
         .navigationTitle(titleShown ? title : "")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

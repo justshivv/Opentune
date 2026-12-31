@@ -13,30 +13,42 @@ struct HomeView: View {
     @State private var continuation: String?
     @State private var loading = false
     @State private var error: String?
+    @AppStorage(RecentItem.key) private var recents = Data()
+    /** More from the artists in Liked Songs; nil while it's being fetched. */
+    @State private var picks: [LikedPicks.Row]?
 
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 30) {
-                let top = featured
+                recentGrid
+                // With songs liked, Home recommends from their artists in place of YouTube Music's general rows.
+                let general = library.liked.isEmpty || picks?.isEmpty == true
+                let top = general ? featured : nil
                 if let top {
                     featuredRow(top).transition(.opacity)
                 }
                 if !library.recent.isEmpty {
-                    shelf(HomeShelf(title: "Recently Played", items: library.recent.map {
-                        ShelfItem(title: $0.title, subtitle: $0.artist, thumbnailUrl: $0.thumbnailUrl, videoId: $0.videoId, browseId: nil, explicit: $0.isExplicit == true)
-                    }), songs: library.recent)
+                    songCards("Recently Played", library.recent)
                 }
-                ForEach(shelves.filter { $0.id != top?.id }) { s in
-                    if Self.isSongShelf(s) { songShelf(s) } else { shelf(s) }
-                }
-                if loading && shelves.isEmpty {
-                    ForEach(0..<3, id: \.self) { _ in ShelfPlaceholder() }
-                } else if loading {
-                    ProgressView().frame(maxWidth: .infinity).padding()
-                } else if let error, shelves.isEmpty {
-                    ErrorState(message: error) { Task { await load() } }
-                } else if continuation != nil {
-                    Color.clear.frame(height: 1).onAppear { Task { await loadMore() } }
+                if !general {
+                    if let picks {
+                        ForEach(picks, id: \.artist) { songCards("More from \($0.artist)", $0.songs) }
+                    } else {
+                        ForEach(0..<3, id: \.self) { _ in ShelfPlaceholder() }
+                    }
+                } else {
+                    ForEach(shelves.filter { $0.id != top?.id }) { s in
+                        if Self.isSongShelf(s) { songShelf(s) } else { shelf(s) }
+                    }
+                    if loading && shelves.isEmpty {
+                        ForEach(0..<3, id: \.self) { _ in ShelfPlaceholder() }
+                    } else if loading {
+                        ProgressView().frame(maxWidth: .infinity).padding()
+                    } else if let error, shelves.isEmpty {
+                        ErrorState(message: error) { Task { await load() } }
+                    } else if continuation != nil {
+                        Color.clear.frame(height: 1).onAppear { Task { await loadMore() } }
+                    }
                 }
             }
             .padding(.top, 6)
@@ -50,8 +62,63 @@ struct HomeView: View {
                     .accessibilityLabel("Settings")
             }
         }
-        .refreshable { await load() }
+        .refreshable {
+            await load()
+            picks = await LikedPicks.rows(library.liked)
+        }
+        .task(id: LikedPicks.artists(library.liked)) { picks = await LikedPicks.rows(library.liked) }
         .task { if shelves.isEmpty { await load() } }
+    }
+
+    /** The tiles at the top: recent things first, then Liked Songs and playlists to fill the eight. */
+    private var recentGrid: some View {
+        let filler = [RecentItem(kind: .liked, id: "liked")] + library.playlists.map { RecentItem(kind: .playlist, id: $0.id) }
+        var seen = Set<String>()
+        // A deleted playlist drops out.
+        let shown = (RecentItem.decode(recents) + filler)
+            .filter { ($0.kind != .playlist || library.playlist($0.id) != nil) && seen.insert($0.key).inserted }
+            .prefix(8)
+        return LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+            ForEach(Array(shown), id: \.key) { recentTile($0) }
+        }
+        .padding(.horizontal)
+    }
+
+    private func recentTile(_ item: RecentItem) -> some View {
+        let playlist = item.kind == .playlist ? library.playlist(item.id) : nil
+        let title = item.kind == .liked ? "Liked Songs" : playlist?.name ?? item.title
+        return Button {
+            switch item.kind {
+            case .liked: openRoute?(.library(.liked))
+            case .playlist: openRoute?(.playlist(id: item.id))
+            case .page: openRoute?(.collection(browseId: item.id, title: item.title))
+            case .song: if let song = item.song { player.play([song]) }
+            }
+        } label: {
+            HStack(spacing: 8) {
+                Group {
+                    if item.kind == .liked {
+                        ZStack {
+                            LinearGradient(colors: [.indigo, .purple.opacity(0.5)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                            Image(systemName: "heart.fill").foregroundStyle(.white)
+                        }
+                    } else if let playlist {
+                        PlaylistCover(playlist: playlist, corner: 0)
+                    } else {
+                        Artwork(url: item.song?.thumbnailUrl ?? item.cover, size: Art.row, corner: 0)
+                    }
+                }
+                .frame(width: 56, height: 56)
+                .clipped()
+                Text(title).font(.footnote.weight(.semibold)).foregroundStyle(Color.primary)
+                    .lineLimit(2).multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.trailing, 8)
+            .background(Color.primary.opacity(0.08))
+            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        }
+        .buttonStyle(.pressable(0.97))
     }
 
     /** The first shelf of albums or playlists, shown large at the top. */
@@ -104,6 +171,12 @@ struct HomeView: View {
             }
             .pagingIfAvailable()
         }
+    }
+
+    private func songCards(_ title: String, _ songs: [Song]) -> some View {
+        shelf(HomeShelf(title: title, items: songs.map {
+            ShelfItem(title: $0.title, subtitle: $0.artist, thumbnailUrl: $0.thumbnailUrl, videoId: $0.videoId, browseId: nil, explicit: $0.isExplicit == true)
+        }), songs: songs)
     }
 
     /** A few songs as rows, the chevron opening all of them. */
@@ -203,5 +276,26 @@ extension View {
 
     @ViewBuilder func scrollTargetLayoutIfAvailable() -> some View {
         if #available(iOS 17.0, *) { self.scrollTargetLayout() } else { self }
+    }
+}
+
+/** Something opened or picked lately, for the tiles at the top of Home. This iPhone's own. */
+struct RecentItem: Codable {
+    enum Kind: String, Codable { case liked, playlist, page, song }
+    var kind: Kind
+    var id: String
+    var title = ""
+    var cover: String?
+    var song: Song?
+
+    var key: String { kind.rawValue + ":" + id }
+    static let key = "home.recents"
+
+    static func decode(_ data: Data) -> [RecentItem] { (try? JSONDecoder().decode([RecentItem].self, from: data)) ?? [] }
+
+    /** Newest first, once each, eight at most. */
+    static func add(_ item: RecentItem) {
+        let old = decode(UserDefaults.standard.data(forKey: key) ?? Data()).filter { $0.key != item.key }
+        UserDefaults.standard.set(try? JSONEncoder().encode(Array(([item] + old).prefix(8))), forKey: key)
     }
 }

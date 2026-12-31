@@ -99,7 +99,7 @@ private fun rememberHistory(): List<PlayRecord> {
  * when they run out; moods to start from, and your liked songs.
  */
 @Composable
-internal fun HomePage(onOpen: (ShelfItem) -> Unit, onOpenAny: (Any) -> Unit) {
+internal fun HomePage(onOpen: (ShelfItem) -> Unit, onOpenAny: (Any) -> Unit, onShelf: (Shelf) -> Unit = {}) {
     var shelves by rememberSaveable { mutableStateOf<List<Pages.Shelf>?>(null) }
     var next by rememberSaveable { mutableStateOf<String?>(null) }
     var extrasDone by rememberSaveable { mutableStateOf(false) }
@@ -152,8 +152,12 @@ internal fun HomePage(onOpen: (ShelfItem) -> Unit, onOpenAny: (Any) -> Unit) {
             info.totalItemsCount > 0 && (info.visibleItemsInfo.lastOrNull()?.index ?: 0) >= info.totalItemsCount - 3
         }
     }
-    LaunchedEffect(nearEnd, next, shelves, extrasDone) { if (nearEnd) more() }
 
+    // With songs liked, Home recommends from their artists in place of YouTube Music's general rows.
+    val artists = remember(liked) { LikedPicks.artists(liked) }
+    val picks by produceState<List<Pair<String, List<Song>>>?>(null, artists) { value = LikedPicks.rows(artists, liked) }
+    val general = artists.isEmpty() || picks?.isEmpty() == true
+    LaunchedEffect(nearEnd, next, shelves, extrasDone, general) { if (nearEnd && general) more() }
     val speedDial = remember(history) { SpeedDial.fromHistory(history, limit = 27) }
     val mixes = remember(history) { DailyMixes.build(history) }
     val loaded = shelves
@@ -168,6 +172,7 @@ internal fun HomePage(onOpen: (ShelfItem) -> Unit, onOpenAny: (Any) -> Unit) {
         greeting(), state = list, webGutter = true, spacing = 44.dp,
         trailing = { RefreshButton(spinning = loaded == null && !failed, onClick = ::refresh) },
     ) {
+        item(key = "shortcuts") { RecentGrid(onOpen, onOpenAny, onShelf) }
         banners.forEach { b -> item(key = "banner:${b.id}") { DashboardBanner(b) } }
         if (recent.isNotEmpty()) item(key = "recents") {
             SongGrid("Recents", recent.take(40), radio = true, actions = {
@@ -177,7 +182,7 @@ internal fun HomePage(onOpen: (ShelfItem) -> Unit, onOpenAny: (Any) -> Unit) {
         if (mixes.isNotEmpty() || speedDial.isNotEmpty()) item(key = "picks") {
             ShelfSection("Top picks for you", "Made from what you play") { TopPicks(mixes, speedDial.take(8), onOpenMix = { onOpenAny(it) }) }
         }
-        if (featured.isNotEmpty()) item(key = "featured") {
+        if (general && featured.isNotEmpty()) item(key = "featured") {
             ShelfSection(runtime.title("featured-playlists", "From the community"), action = {
                 PageIconButton(Glyph.Close, "Hide these playlists") {
                     com.opentune.data.config.HomeDismissals.dismissPlaylists(featured.map { it.id })
@@ -192,6 +197,8 @@ internal fun HomePage(onOpen: (ShelfItem) -> Unit, onOpenAny: (Any) -> Unit) {
             }
         }
         when {
+            !general && picks != null -> items(picks.orEmpty(), key = { "liked:${it.first}" }) { (name, songs) -> SongGrid("More from $name", songs, radio = true) }
+            !general -> items(3, key = { "placeholder$it" }) { ShelfPlaceholder() }
             failed -> item(key = "failed") { Message("Couldn't load Home", "Check your connection and try again.", action = "Try again" to ::load) }
             loaded == null -> items(3, key = { "placeholder$it" }) { ShelfPlaceholder() }
             else -> {
@@ -203,7 +210,7 @@ internal fun HomePage(onOpen: (ShelfItem) -> Unit, onOpenAny: (Any) -> Unit) {
                 if (next != null || !extrasDone) item(key = "more") { ShelfPlaceholder() }
             }
         }
-        if (moods.isNotEmpty() && loaded != null) item(key = "moods") {
+        if (general && moods.isNotEmpty() && loaded != null) item(key = "moods") {
             ShelfSection("Moods & genres", onSeeAll = null) { MoodRow(moods) { onOpenAny(MoodKey(it.title, it.browseId, it.params)) } }
         }
         if (liked.isNotEmpty() && loaded != null) item(key = "liked") {
