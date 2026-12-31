@@ -133,7 +133,7 @@ class SpokenDownloadTest {
             worker.join(2000)
         }
         try {
-            for (id in ids) assertEquals(Downloads.fileFor(id)?.path, trackUri(id).path)
+            for (id in ids) assertEquals(Downloads.fileFor(id), trackUri(id).path?.let(::File))
             assertTrue(ShadowLog.getLogs().none { it.msg.contains("private-test") || it.msg.contains(ids.first()) })
         } finally {
             ids.forEach { Downloads.remove(context, it) }

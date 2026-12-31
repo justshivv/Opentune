@@ -598,7 +598,8 @@ class QueueTapTest {
         graceOver()
         waitUntil(2_000) { ma.sent("player_queues/play") == 1 }
         assertEquals(0, ma.sent("player_queues/next"))
-        assertEquals("playing", ma.state)
+        // The server here notes a press before it does it.
+        waitUntil(2_000) { ma.state == "playing" }
     }
 
     // The speaker is slow to say what it's on: still the first song, or the one passed through.

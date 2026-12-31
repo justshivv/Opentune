@@ -278,6 +278,24 @@ class LibrarySwitchTest : LibraryFacesStage() {
         assertOnAFace("tap during a swipe's settle")
     }
 
+    /** A touch on the switch while it scrolls to the face's pill stops it; it still ends with that pill in sight. */
+    @Test fun aTouchOnTheMovingSwitchLeavesTheSelectedPillInSight() {
+        seedGate.complete(Unit)
+        showLibrary()
+        compose.mainClock.autoAdvance = false
+        for (gap in 0..14) {
+            // From the last face back to the first, the switch's row following from its end.
+            repeat(4) { drag(Offset(width * 0.8f, height * 0.6f), Offset(-width * 0.6f, 0f), steps = 5); frames(60) }
+            repeat(3) { drag(Offset(width * 0.2f, height * 0.6f), Offset(width * 0.6f, 0f), steps = 5); frames(if (it < 2) 60 else gap) }
+            root().performTouchInput { down(Offset(dp(60f), dp(32f))) }
+            frames(3)
+            root().performTouchInput { up() }
+            frames(200)
+            assertOnAFace("the switch touched $gap frames after a swipe")
+            repeat(2) { drag(Offset(width * 0.2f, height * 0.6f), Offset(width * 0.6f, 0f), steps = 5); frames(60) }
+        }
+    }
+
     /** Swipes, drags, taps and switch taps at awkward moments: the faces always come to rest on one. */
     @Test fun anyRunOfGesturesEndsOnAFace() {
         seedGate.complete(Unit)

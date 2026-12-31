@@ -35,7 +35,7 @@ class AppIconTest {
         val pm = context.packageManager
         selectAppIcon(context, AppIcon.Midnight)
         // As a phone that had this one picked before the update.
-        val retired = ComponentName(context, "${context.packageName}.icon.$name")
+        val retired = ComponentName(context, "$ICON_PACKAGE.$name")
         pm.setComponentEnabledSetting(retired, PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP)
         pm.setComponentEnabledSetting(AppIcon.Midnight.component(context), PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP)
         retireAppIcons(context)
