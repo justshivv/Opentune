@@ -105,6 +105,7 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
@@ -221,6 +222,9 @@ fun PlayerBackdrop(
     // Read only while drawing (tones.now()), so a new song's colours easing in redraw the
     // backdrop on each frame without composing it again.
     val tones = rememberCoverTones(artworkUrl)
+    // A Canvas that has drawn covers everything below it, so nothing there needs to move.
+    var canvasDrawn by remember(canvas) { mutableStateOf(false) }
+    val animate = animate && !(canvas != null && canvasDrawn)
     Box(modifier.drawBehind { drawRect(if (amoled) Color.Black else matched ?: tones.now().base) }) {
         if (matched == null && !amoled) {
             when (style) {
@@ -270,7 +274,7 @@ fun PlayerBackdrop(
             }
         }
         if (canvas != null && !amoled) {
-            CanvasBackdrop(canvas, canvasPlaying, titleTop, canvasBehindText, Modifier.matchParentSize(), onCanvasDrawn)
+            CanvasBackdrop(canvas, canvasPlaying, titleTop, canvasBehindText, Modifier.matchParentSize()) { canvasDrawn = it; onCanvasDrawn?.invoke(it) }
         } else if (fullCover && fullCoverArt && !amoled) {
             // (The music video isn't drawn here: it has its own rounded box in the cover's place; see VideoCoverPane.)
             CoverSwap(CoverShown(artworkUrl, index, songId), change) { url, motion ->
@@ -628,16 +632,15 @@ private fun MeshGradient(artworkUrl: String?, animate: Boolean, modifier: Modifi
     }
     // Each colour eases into the next song's rather than jumping.
     val colors = wanted.mapIndexed { i, c -> animateColorAsState(c, tween(1_200), label = "mesh$i").value }
-    // Every frame, so the colours flow rather than step. On a phone that can't keep up
-    // (Lite mode, or glass that has gone lighter), a dozen steps a second: the mesh is
+    // As often as the drift shows, so the colours flow rather than step. On a phone that can't
+    // keep up (Lite mode, or glass that has gone lighter), a dozen steps a second: the mesh is
     // what the player's Liquid Glass samples, and each step makes it blur and bend again.
     val smooth = smoothBackdrop()
     val t by produceState(0.15f, animate, smooth) {
         if (!animate) return@produceState
         val start = withFrameNanos { it } - (value * MESH_CYCLE_NS).toLong()
         while (true) {
-            if (!smooth) delay(MESH_STEP_MS)
-            value = ((withFrameNanos { it } - start) % MESH_CYCLE_NS).toFloat() / MESH_CYCLE_NS
+            value = ((com.opentune.ui.components.driftFrame(backdropStepMs(smooth)) - start) % MESH_CYCLE_NS).toFloat() / MESH_CYCLE_NS
         }
     }
     Canvas(modifier) {
@@ -676,7 +679,10 @@ private fun MeshGradient(artworkUrl: String?, animate: Boolean, modifier: Modifi
     }
 }
 
-/** Whether animated backgrounds can move every frame on this phone. */
+/** How far apart an animated background's steps are, on a phone that is up to them ([smooth]) and one that isn't. */
+internal fun backdropStepMs(smooth: Boolean): Long = if (smooth) com.opentune.ui.components.DRIFT_MS else MESH_STEP_MS
+
+/** Whether animated backgrounds can move as smoothly as they were meant to on this phone. */
 @Composable
 internal fun smoothBackdrop(): Boolean {
     val ui by com.opentune.data.settings.AppSettings.ui.collectAsState()
@@ -695,14 +701,13 @@ internal fun smoothBackdrop(): Boolean {
 @Composable
 private fun CoverBlur(artworkUrl: String?, moving: Boolean, modifier: Modifier = Modifier, tones: (() -> CoverTones)? = null) {
     val scheme = MaterialTheme.colorScheme
-    // Every frame where the phone keeps up, stepped like the mesh where it doesn't.
+    // As often as the drift shows where the phone keeps up, stepped like the mesh where it doesn't.
     val smooth = smoothBackdrop()
     val t by produceState(0f, moving, smooth) {
         if (!moving) return@produceState
         val start = withFrameNanos { it } - (value * 1e9f).toLong()
         while (true) {
-            if (!smooth) delay(MESH_STEP_MS)
-            value = (withFrameNanos { it } - start) / 1e9f
+            value = (com.opentune.ui.components.driftFrame(backdropStepMs(smooth)) - start) / 1e9f
         }
     }
     val canBlur = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S
@@ -1036,6 +1041,19 @@ internal fun SeekTaps(
     }
 }
 
+/** How far, in dp, a wave over the seek bar moves before it's drawn again: under a pixel. */
+private const val WAVE_STEP_DP = 0.25f
+
+/**
+ * The most any point of a wave [heightDp] high has moved up or down, in dp, since it was drawn:
+ * its roll ([rolled] of the waves' clock, one wave every [period]) and its swell from [was] to [now].
+ */
+internal fun waveMoved(heightDp: Float, period: Float, rolled: Float, was: Float, now: Float): Float =
+    heightDp * (0.32f + 0.95f * maxOf(was, now)) * 0.5f * (2 * PI.toFloat() / period) * rolled + heightDp * 0.95f * abs(now - was)
+
+/** The least the glow's swell changes by before it's drawn again. */
+private const val GLOW_STEP = 1f / 40
+
 /** A blurred light in the cover's colours under it, drifting a little lower and swelling with the bass. */
 @Composable
 private fun CoverGlow(playing: Boolean, scale: Float, modifier: Modifier, position: () -> Long) {
@@ -1048,6 +1066,8 @@ private fun CoverGlow(playing: Boolean, scale: Float, modifier: Modifier, positi
     LaunchedEffect(playing) {
         var peak = 0.05f
         var last = 0L
+        // Followed on every frame, drawn when it has changed by a shade or a pixel or two of its soft edge.
+        var heard = swell.floatValue
         while (playing) {
             androidx.compose.runtime.withFrameNanos { now ->
                 val dt = if (last == 0L) 0.016f else ((now - last) / 1e9f).coerceIn(0f, 0.1f)
@@ -1055,7 +1075,8 @@ private fun CoverGlow(playing: Boolean, scale: Float, modifier: Modifier, positi
                 val level = com.opentune.playback.AudioLevels.atSmooth(position())?.let { it.bass * 0.8f + it.level * 0.2f } ?: 0f
                 peak = maxOf(level, peak * (1f - dt * 0.3f)).coerceAtLeast(0.02f)
                 val target = (level / peak).coerceIn(0f, 1f)
-                swell.floatValue += (target - swell.floatValue) * (dt * if (target > swell.floatValue) 6f else 2f).coerceAtMost(1f)
+                heard += (target - heard) * (dt * if (target > heard) 6f else 2f).coerceAtMost(1f)
+                if (abs(heard - swell.floatValue) >= GLOW_STEP) swell.floatValue = heard
             }
         }
         swell.floatValue = 0f
@@ -1075,7 +1096,8 @@ private fun CoverGlow(playing: Boolean, scale: Float, modifier: Modifier, positi
 
 /**
  * A slim seek bar that thickens while dragged. Position is read in the draw
- * phase, so the bar moves every frame without recomposing anything.
+ * phase, so the bar moves without recomposing anything, and half a pixel at a time: a song
+ * takes it a few pixels a second, and drawing it on every frame in between showed nothing new.
  */
 @Composable
 fun SeekBar(
@@ -1148,8 +1170,10 @@ fun SeekBar(
     val markDot = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
 
     val seekHaptics = com.opentune.ui.components.rememberHaptics()
-    fun fraction(): Float = dragFraction ?: heldFraction
-    ?: if (durationMs > 0) (position().toFloat() / durationMs).coerceIn(0f, 1f) else 0f
+    var barWidth by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    val fraction = com.opentune.ui.components.rememberStepped({ barWidth * 2 }) {
+        dragFraction ?: heldFraction ?: if (durationMs > 0) (position().toFloat() / durationMs).coerceIn(0f, 1f) else 0f
+    }
     // Until the song's length is known there's nothing to seek: a band of light runs along the
     // track instead, so it reads as loading rather than stuck at the start.
     val loading = durationMs <= 0
@@ -1202,6 +1226,9 @@ fun SeekBar(
         val highXV = floatArrayOf(0f, 0f)
         var seeded = false
         var last = 0L
+        // Followed on every frame, handed to the drawing once a wave has moved far enough to
+        // see: a calm passage rolls a few pixels a second, and was drawn as often as a storm.
+        var clock = waveClock.floatValue
         while (true) {
             // An endless animation, so tests waiting for the screen to settle don't wait forever.
             androidx.compose.animation.core.withInfiniteAnimationFrameNanos { now ->
@@ -1236,14 +1263,26 @@ fun SeekBar(
                     step(midXV, lvl?.tMid ?: 0f)
                     step(highXV, lvl?.tHigh ?: 0f)
                 }
-                waveLow.floatValue = lowXV[0].coerceIn(0f, 1f)
-                waveMid.floatValue = midXV[0].coerceIn(0f, 1f)
-                waveHigh.floatValue = highXV[0].coerceIn(0f, 1f)
                 if (last != 0L) {
                     val dt = (now - last) / 1_000_000_000f
-                    waveClock.floatValue = (waveClock.floatValue + dt * (0.3f + paceS * 1.3f)) % 93.6f
+                    clock = (clock + dt * (0.3f + paceS * 1.3f)) % 93.6f
                 }
                 last = now
+                val low = lowXV[0].coerceIn(0f, 1f)
+                val mid = midXV[0].coerceIn(0f, 1f)
+                val high = highXV[0].coerceIn(0f, 1f)
+                val rolled = abs(clock - waveClock.floatValue)
+                if (maxOf(
+                        waveMoved(13f, 2.4f, rolled, waveLow.floatValue, low),
+                        waveMoved(10f, 1.8f, rolled, waveMid.floatValue, mid),
+                        waveMoved(7.5f, 1.3f, rolled, waveHigh.floatValue, high),
+                    ) >= WAVE_STEP_DP
+                ) {
+                    waveClock.floatValue = clock
+                    waveLow.floatValue = low
+                    waveMid.floatValue = mid
+                    waveHigh.floatValue = high
+                }
             }
         }
     }
@@ -1301,7 +1340,8 @@ fun SeekBar(
                         true
                     }
                     .focusable()
-                    // Redrawn every frame while playing; its own layer keeps that from
+                    .onSizeChanged { barWidth = it.width }
+                    // Redrawn as the song goes on; its own layer keeps that from
                     // re-recording the rest of the player.
                     .graphicsLayer()
                     .semantics {
@@ -1364,7 +1404,10 @@ fun SeekBar(
                     // and the landing: one clean thread.
                     val transition = minOf(44.dp.toPx(), span * 0.5f)
                     val invTransition = if (transition > 0f) 1f / transition else 0f
-                    val step = 1.5.dp.toPx()
+                    // The curves are long and gentle: joined at this distance they stray from the
+                    // true line by a twentieth of a dp. The bar's rounded tips need closer points.
+                    val step = 4.dp.toPx()
+                    val tipStep = 1.dp.toPx()
                     fun smootherstep(t: Float): Float {
                         val c = t.coerceIn(0f, 1f)
                         return c * c * c * (c * (c * 6f - 15f) + 10f)
@@ -1393,7 +1436,7 @@ fun SeekBar(
                                 1f
                             }
                             path.lineTo(x, baseY(x) - (0.5f + 0.5f * sin(x * k - phase)) * amp * envelope)
-                            x += step
+                            x += if (x < r || x + step > span - r) tipStep else step
                         }
                         path.lineTo(span, mid)
                         // Close the shape along the bar's own outline, walking
@@ -1401,11 +1444,13 @@ fun SeekBar(
                         // wave standing on the bar — filled, not a hollow line.
                         // The two edges meet at the tips (both are mid there),
                         // so the fill pinches shut at the ends and never spills.
-                        var bx = span - step
-                        while (bx > 0f) {
-                            path.lineTo(bx, baseY(bx))
-                            bx -= step
-                        }
+                        // Between the tips the bar's edge is straight: one line covers it.
+                        var bx = span - tipStep
+                        while (bx > span - r) { path.lineTo(bx, baseY(bx)); bx -= tipStep }
+                        path.lineTo(span - r, topY)
+                        path.lineTo(r, topY)
+                        bx = r - tipStep
+                        while (bx > 0f) { path.lineTo(bx, baseY(bx)); bx -= tipStep }
                         path.lineTo(0f, mid)
                         path.close()
                     }
@@ -1993,16 +2038,20 @@ private fun Modifier.hiddenWhilePulled(): Modifier = graphicsLayer {
     else com.opentune.ui.components.LiquidStart.miniCoverAlpha()
 }
 
+/** The steps the mini player's ring goes round in: a thousandth of the way is under half a pixel. */
+internal const val RING_STEPS = 1_000
+
 /** A circle that fills clockwise from the top as [progress] goes 0 to 1. */
 @Composable
 private fun ProgressRing(progress: () -> Float, color: Color, track: Color, stroke: Dp, modifier: Modifier = Modifier) {
+    val shown = com.opentune.ui.components.rememberStepped({ RING_STEPS }, progress)
     // Its own layer: the ring redraws as the song plays, the glass under it needn't.
     Canvas(modifier.graphicsLayer()) {
         val w = stroke.toPx()
         val inset = w / 2
         val arcSize = Size(size.width - w, size.height - w)
         drawArc(track, 0f, 360f, useCenter = false, topLeft = Offset(inset, inset), size = arcSize, style = Stroke(w))
-        drawArc(color, -90f, 360f * progress().coerceIn(0f, 1f), useCenter = false, topLeft = Offset(inset, inset), size = arcSize, style = Stroke(w, cap = StrokeCap.Round))
+        drawArc(color, -90f, 360f * shown().coerceIn(0f, 1f), useCenter = false, topLeft = Offset(inset, inset), size = arcSize, style = Stroke(w, cap = StrokeCap.Round))
     }
 }
 

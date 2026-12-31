@@ -932,9 +932,60 @@ object MusicRepository {
     }
 
     suspend fun search(query: String, filter: SearchFilter): List<SearchResult> = io {
+        if (filter == SearchFilter.ALL) return@io ContentFilter.results(mixed(query))
         val page = InnertubeParser.parseSearchPage(Innertube.search(query, filter.params), includeVideos = filter == SearchFilter.VIDEOS)
         ContentFilter.results(songsOrVideos(query, filter, page) { Innertube.search(query, SearchFilter.VIDEOS.params) }.rows)
     }
+
+    /**
+     * The All page: YouTube Music's own, with the songs its suggestions and its Songs page have for
+     * the same words (see [MixedSearch]). The three are asked for at once; the other two only add,
+     * so one that fails or is slow holds nothing up for long.
+     */
+    private suspend fun mixed(query: String): List<SearchResult> = coroutineScope {
+        val songs = async { songsOrNull { InnertubeParser.parseSearchSongs(Innertube.search(query, SearchFilter.SONGS.params)) } }
+        val suggested = async { songsOrNull { suggested(query).songs } }
+        val page = try {
+            InnertubeParser.parseSearchPage(Innertube.search(query))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            val found = songs.await()
+            if (found.isNullOrEmpty()) { suggested.cancel(); throw e }
+            InnertubeParser.SearchPage(emptyList(), null)
+        }
+        // Each on its own: a slow Songs page doesn't cost the suggested songs, nor the other way round.
+        val end = android.os.SystemClock.elapsedRealtime() + MORE_SONGS_MS
+        suspend fun soon(found: kotlinx.coroutines.Deferred<List<Song>?>): List<Song> =
+            kotlinx.coroutines.withTimeoutOrNull((end - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(1)) { found.await() }.orEmpty()
+        val guesses = soon(suggested)
+        val more = soon(songs)
+        songs.cancel(); suggested.cancel()
+        MixedSearch.merged(query, page, guesses, more)
+    }
+
+    private suspend fun songsOrNull(read: suspend () -> List<Song>): List<Song>? = try {
+        read()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        null
+    }
+
+    /** What YouTube Music suggests for a text: ways to finish it, and songs it may mean. */
+    private class Suggested(val text: String, val queries: List<String>, val songs: List<Song>, val at: Long)
+    @Volatile private var lastSuggested: Suggested? = null
+
+    /** The list under the search field and the search itself ask for the same text: once does for both. */
+    private suspend fun suggested(text: String): Suggested {
+        val now = android.os.SystemClock.elapsedRealtime()
+        lastSuggested?.takeIf { it.text == text && now - it.at < SUGGESTED_FOR_MS }?.let { return it }
+        val response = Innertube.searchSuggestions(text)
+        return Suggested(text, InnertubeParser.parseSearchSuggestions(response), InnertubeParser.parseSuggestedSongs(response), now).also { lastSuggested = it }
+    }
+
+    private const val MORE_SONGS_MS = 2_500L
+    private const val SUGGESTED_FOR_MS = 60_000L
 
     /**
      * [page] as it is, except a Songs search YouTube Music answered with nothing: then the same
@@ -956,9 +1007,10 @@ object MusicRepository {
      * there's no more, and always for the mixed All page, whose shelves don't page.
      */
     suspend fun searchPage(query: String, filter: SearchFilter): Pair<List<SearchResult>, String?> = io {
+        if (filter == SearchFilter.ALL) return@io ContentFilter.results(mixed(query)) to null
         val first = InnertubeParser.parseSearchPage(Innertube.search(query, filter.params), includeVideos = filter == SearchFilter.VIDEOS)
         val page = songsOrVideos(query, filter, first) { Innertube.search(query, SearchFilter.VIDEOS.params) }
-        ContentFilter.results(page.rows) to page.continuation.takeIf { filter != SearchFilter.ALL }
+        ContentFilter.results(page.rows) to page.continuation
     }
 
     /** The page of a filtered search after [token], with the token for the one after it. */
@@ -971,7 +1023,7 @@ object MusicRepository {
     }
 
     suspend fun suggestions(input: String): List<String> = io {
-        InnertubeParser.parseSearchSuggestions(Innertube.searchSuggestions(input))
+        suggested(input).queries
     }
 
     suspend fun collection(browseId: String, onPage: ((Collection) -> Unit)? = null): Collection = io {

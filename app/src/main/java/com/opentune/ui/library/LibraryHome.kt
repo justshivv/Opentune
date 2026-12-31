@@ -82,6 +82,7 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.drawscope.clipRect
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -969,7 +970,21 @@ internal const val LIBRARY_FACES_TAG = "library-faces"
 @Composable
 private fun LibrarySwitch(tab: Int, rowState: androidx.compose.foundation.lazy.LazyListState, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
     // The selected pill is always kept in sight: the row scrolls it into view on its own.
-    LaunchedEffect(tab) { rowState.animateScrollToItem(tab) }
+    LaunchedEffect(tab) {
+        while (true) {
+            try {
+                rowState.animateScrollToItem(tab)
+                break
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                if (!kotlinx.coroutines.currentCoroutineContext().isActive) throw e
+                // A finger on the row stopped it part way. Once the row is let go and at rest,
+                // it goes on unless the pill can be seen from there.
+                androidx.compose.runtime.withFrameNanos { }
+                androidx.compose.runtime.snapshotFlow { rowState.isScrollInProgress }.first { !it }
+                if (rowState.layoutInfo.visibleItemsInfo.any { it.index == tab }) break
+            }
+        }
+    }
     androidx.compose.foundation.lazy.LazyRow(
         state = rowState,
         modifier = modifier.fillMaxHeight().clip(androidx.compose.foundation.shape.RoundedCornerShape(50)),

@@ -74,8 +74,9 @@ class DownloadCopiesTest {
         val item = single.toMediaItem()
         assertEquals(single.videoId, item.mediaId)
         assertEquals(single.artist, item.mediaMetadata.artist.toString())
-        assertEquals(audio.path, item.localConfiguration!!.uri.path)
-        assertEquals(art.path, item.mediaMetadata.artworkUri!!.path)
+        // Compared as files: on Windows an address puts a slash before the drive.
+        assertEquals(audio, File(item.localConfiguration!!.uri.path!!))
+        assertEquals(art, File(item.mediaMetadata.artworkUri!!.path!!))
         assertEquals(Downloads.lyricsFileFor(top.videoId), Downloads.lyricsFileFor(single.videoId))
         Downloads.enqueue(context, single)
         assertEquals(mapOf(single.videoId to top.videoId), Downloads.copiesOf(listOf(single)))
@@ -223,7 +224,7 @@ class DownloadCopiesTest {
         Downloads.put(replacement.videoId) { saved(replacement).copy(path = second.path) }
         withTimeout(5000) { Downloads.entry(single).first { it?.song?.videoId == replacement.videoId } }
         assertEquals(second, Downloads.playableFile(single.videoId))
-        assertEquals(second.path, queued.offlineCopy()?.localConfiguration?.uri?.path)
+        assertEquals(second, queued.offlineCopy()?.localConfiguration?.uri?.path?.let(::File))
     }
 
     @Test fun restoreBeforeIndexLoadFindsALegacyFileOnceMeasured() = runBlocking {

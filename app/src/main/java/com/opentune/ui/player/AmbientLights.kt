@@ -10,7 +10,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.blur
@@ -64,14 +63,12 @@ fun AmbientLights(
         if (!moving) return@LaunchedEffect
         var last = 0L
         while (true) {
-            if (!smooth) kotlinx.coroutines.delay(MESH_STEP_MS)
-            withFrameNanos { now ->
-                val dt = if (last == 0L) 0.016f else ((now - last) / 1e9f).coerceIn(0f, 0.1f)
-                last = now
-                // Slower while paused, as if the room went quiet.
-                time.floatValue += dt * if (playing) 1f else 0.4f
-                bright.floatValue += ((if (playing) 1f else 0.6f) - bright.floatValue) * (dt * 1.5f).coerceAtMost(1f)
-            }
+            val now = com.opentune.ui.components.driftFrame(backdropStepMs(smooth))
+            val dt = if (last == 0L) 0.016f else ((now - last) / 1e9f).coerceIn(0f, 0.12f)
+            last = now
+            // Slower while paused, as if the room went quiet.
+            time.floatValue += dt * if (playing) 1f else 0.4f
+            bright.floatValue += ((if (playing) 1f else 0.6f) - bright.floatValue) * (dt * 1.5f).coerceAtMost(1f)
         }
     }
     Canvas(
