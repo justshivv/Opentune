@@ -1001,6 +1001,7 @@ private fun settingsSections(
     var listBackgroundDialog by remember { mutableStateOf(false) }
     var pageButtonsDialog by remember { mutableStateOf(false) }
     var pageTransitionDialog by remember { mutableStateOf(false) }
+    var openingSeasonDialog by remember { mutableStateOf(false) }
     var coverChangeDialog by remember { mutableStateOf(false) }
     var controlStyleDialog by remember { mutableStateOf(false) }
     val lastFm by LastFm.account.collectAsState()
@@ -1031,6 +1032,8 @@ private fun settingsSections(
     // with what turns them on, and keep what they're set to for when it does.
     val poster = ui.pageLayout == com.opentune.data.settings.PageLayout.POSTER
     val reduced = ui.reduceAnimation
+    // Whether the phone and its settings leave room for extra motion.
+    val lively = com.opentune.ui.theme.schemeFades()
     val appleStyle = ui.playerStyle == PlayerStyle.APPLE_MUSIC
     val amoledPlayer = theme.playerBackground == PlayerBackground.AMOLED
     // The tabs are in a rail down the side in this window (AppRoot picks it the same way), not the dock.
@@ -1335,6 +1338,16 @@ private fun settingsSections(
             label = { "${it.label} · ${it.summary}" },
             onSelect = { t -> AppSettings.updateUi { it.copy(pageTransition = t) } },
             onDismiss = { pageTransitionDialog = false },
+        )
+    }
+    if (openingSeasonDialog) {
+        ChoiceSheet(
+            title = "Opening season",
+            options = com.opentune.data.settings.OpeningSeason.entries,
+            selected = ui.openingSeason,
+            label = { "${it.label} · ${it.summary}" },
+            onSelect = { o -> AppSettings.updateUi { it.copy(openingSeason = o) } },
+            onDismiss = { openingSeasonDialog = false },
         )
     }
     if (coverChangeDialog) {
@@ -2205,6 +2218,18 @@ private fun settingsSections(
                         enabled = !reduced,
                         disabledReason = "Off while Reduce animation is on",
                     )
+                },
+                Entry("Opening season", "opening season winter spring summer rain autumn snow sun flowers leaves") {
+                    NavRow("Opening season", { openingSeasonDialog = true }, summary = ui.openingSeason.summary, icon = ImageVector.vectorResource(AppIcons.LightMode), value = ui.openingSeason.label,
+                        enabled = !reduced && ui.openingAnimation, disabledReason = if (reduced) "Off while Reduce animation is on" else "Off while Opening animation is off")
+                },
+                Entry("Snow in winter", "snowflakes snowfall falling flakes winter snow home") {
+                    ToggleRow("Snow in winter", ui.snowInApp, { v -> AppSettings.updateUi { it.copy(snowInApp = v) } }, summary = "Small snowflakes fall over the main pages for half a minute at a time", icon = ImageVector.vectorResource(AppIcons.Snowflake),
+                        enabled = !reduced && lively, disabledReason = if (reduced) "Off while Reduce animation is on" else "Off in Lite mode, on Battery saver and with lighter glass")
+                },
+                Entry("Santa at Christmas", "santa claus christmas hat december account button wave") {
+                    // With motion reduced he's still there, sitting still.
+                    ToggleRow("Santa at Christmas", ui.santa, { v -> AppSettings.updateUi { it.copy(santa = v) } }, summary = "Waves from the account button in December and early January", icon = ImageVector.vectorResource(AppIcons.Celebration))
                 },
                 Entry("Liquid song start", "liquid glass song start play tap cover flip disc drop droplet bubble mini player animation") {
                     ToggleRow(

@@ -45,6 +45,7 @@ object AppIcons {
     val CastOutline = R.drawable.symbol_cast_outline_rounded
     val CastConnected = R.drawable.symbol_cast_connected_rounded
     val Celebration = R.drawable.symbol_celebration_rounded
+    val Snowflake = R.drawable.symbol_snowflake_rounded
     val ChatBubbleOutline = R.drawable.symbol_chat_bubble_outline_rounded
     val Check = R.drawable.symbol_check_rounded
     val CheckCircle = R.drawable.symbol_check_circle_rounded

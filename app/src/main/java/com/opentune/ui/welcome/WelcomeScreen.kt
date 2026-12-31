@@ -394,7 +394,10 @@ fun WelcomeScreen(
     if (opening) {
         // White icons over the opening's black.
         com.opentune.ui.theme.SystemBars(androidx.compose.ui.graphics.Color.Black)
-        com.opentune.ui.components.OpeningReveal(onDive = { dive = it }, onDone = { opening = false; dive = 1f })
+        com.opentune.ui.components.OpeningReveal(
+            onDive = { dive = it }, onDone = { opening = false; dive = 1f },
+            season = { com.opentune.ui.components.SeasonNow.opening(ui.openingSeason) },
+        )
     }
 }
 

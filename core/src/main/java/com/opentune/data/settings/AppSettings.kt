@@ -955,6 +955,12 @@ data class InterfaceSettings(
     val liteThreeDotMenu: Boolean = false,
     /** The mark's dive into the app when it starts. */
     val openingAnimation: Boolean = true,
+    /** What falls, shines or blooms round the mark as it opens: the season outside, or one chosen. */
+    val openingSeason: OpeningSeason = OpeningSeason.AUTO,
+    /** Small snowflakes drift down over the tab pages for a while, in winter. */
+    val snowInApp: Boolean = true,
+    /** Santa looks over the account button in December and the first days of January. */
+    val santa: Boolean = true,
     /**
      * A song tapped in a list flips its cover into a disc that drops into the mini player, and the
      * player's cover first fills in through a drop of glass (see LiquidStart). Off by default.
@@ -1265,6 +1271,18 @@ enum class DockLens(val label: String, val summary: String) {
     STRETCH("Hop", "Lifts off as raised glass, flies to the tab and lands as a soft pill"),
     JELLY("Jelly", "Stretches, overshoots and wobbles into place"),
     GLIDE("Glide", "Slides across in one piece"),
+}
+
+/** The season the opening shows; [season] is null for the one outside ([AUTO]) and for the mark alone. */
+@Serializable
+enum class OpeningSeason(val label: String, val summary: String, val season: com.opentune.data.Season? = null) {
+    AUTO("Automatic", "Follows the season where you are"),
+    WINTER("Winter", "Falling snow", com.opentune.data.Season.WINTER),
+    SPRING("Springtime", "Flowers opening", com.opentune.data.Season.SPRING),
+    SUMMER("Summer", "The sun coming up", com.opentune.data.Season.SUMMER),
+    RAINY("Rainy season", "Falling raindrops", com.opentune.data.Season.RAINY),
+    AUTUMN("Autumn", "Falling maple leaves", com.opentune.data.Season.AUTUMN),
+    LOGO("Logo only", "Just the logo, with nothing round it"),
 }
 
 /** How pages come and go. */
