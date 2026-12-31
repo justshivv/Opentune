@@ -122,4 +122,27 @@ class LoudnessMeterTest {
         assertEquals(1.41, LoudnessMeter.channelWeight(8, 7), 0.0)
         assertEquals(1.0, LoudnessMeter.channelWeight(8, 2), 0.0)
     }
+
+    /** Points that can't raise the peak are skipped: the figure is still the one of working out every point. */
+    @Test fun theTruePeakIsThatOfEveryPointInterpolated() {
+        for (rate in listOf(44_100, 96_000)) for (seed in 1..6) {
+            val random = java.util.Random(seed.toLong())
+            val frames = rate / 2
+            // Swells and dies away, so the peak so far is passed again and again.
+            val audio = FloatArray(frames * 2) { i ->
+                val swell = 0.05 + 0.6 * kotlin.math.abs(kotlin.math.sin(i * seed / 9_000.0)) * i / (frames * 2)
+                (swell * random.nextGaussian()).toFloat().coerceIn(-1f, 1f)
+            }
+            val factor = LoudnessMeter.oversampling(rate)
+            val taps = LoudnessMeter.interpolator(factor)
+            var peak = 0.0
+            for (ch in 0..1) for (n in 0 until frames) {
+                fun at(i: Int) = if (i < 0) 0.0 else audio[i * 2 + ch].toDouble()
+                peak = maxOf(peak, kotlin.math.abs(at(n)))
+                for (p in 0 until factor) peak = maxOf(peak, kotlin.math.abs((0 until taps.size / factor).sumOf { taps[p + it * factor] * at(n - it) }))
+            }
+            val meter = LoudnessMeter(2, rate).apply { feed(audio) }
+            assertEquals("$rate Hz, $seed", 20 * kotlin.math.log10(peak), meter.result()!!.truePeakDb, 1e-9)
+        }
+    }
 }

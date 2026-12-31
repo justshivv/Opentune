@@ -83,6 +83,7 @@ class PlayerConnection(private val context: Context) {
 
     /** The song a video-availability walk is currently running for, if any. */
     private var videoCheckId: String? = null
+    private var videoCheck: kotlinx.coroutines.Job? = null
 
     /** The song and chosen size last prefetched for video mode, so a failed prefetch is not retried on every event. */
     private var videoPrefetchKey: String? = null
@@ -402,6 +403,7 @@ class PlayerConnection(private val context: Context) {
             if (videoPrefetchKey != key) {
                 videoPrefetchKey = key
                 scope.launch {
+                    AppOnScreen.awaitShown()
                     if (_currentSong.value?.videoId == id && AppSettings.playback.value.videoModeEnabled &&
                         !AppSettings.onMeteredNetwork() && !com.opentune.data.DataPolicy.saving()) {
                         StreamResolver.prefetchVideo(id)
@@ -413,7 +415,10 @@ class PlayerConnection(private val context: Context) {
         // a download) has no answer yet: ask, and light the toggle if it has one.
         if (id != null && !_videoAvailable.value && videoCheckId != id && AppSettings.playback.value.videoModeEnabled) {
             videoCheckId = id
-            scope.launch {
+            videoCheck?.cancel()
+            videoCheck = scope.launch {
+                // Only the player on screen has the switch.
+                AppOnScreen.awaitShown()
                 // A song restored paused after a relaunch can be asked about
                 // before the probe's engine has warmed up: that ask comes
                 // back unanswered, which is not a no. Keep asking, a few
@@ -426,7 +431,11 @@ class PlayerConnection(private val context: Context) {
                         break
                     }
                     tries++
-                    if (!StreamResolver.videoKnown(id)) kotlinx.coroutines.delay(5_000)
+                    if (!StreamResolver.videoKnown(id)) {
+                        // Further apart each time: a song without a video often never gets an answer.
+                        kotlinx.coroutines.delay(5_000L shl (tries - 1))
+                        AppOnScreen.awaitShown()
+                    }
                 }
                 if (videoCheckId == id) videoCheckId = null
             }

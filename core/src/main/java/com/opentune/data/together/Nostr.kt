@@ -103,6 +103,36 @@ data class NostrEvent(
 }
 
 /**
+ * How long to wait before connecting to a relay again, doubling each time. Only a connection that
+ * lasted starts over: on a network that opens connections and then carries nothing, each one died
+ * within seconds and was made again at once, for as long as the network stayed like that.
+ */
+internal class RelayPause {
+    private var pause = FIRST_MS
+    private var unanswered = 0
+
+    /** The wait after a connection that was open for [openMs], or null if it never opened. */
+    fun next(openMs: Long?): Long {
+        if (openMs != null && openMs >= HELD_MS) pause = FIRST_MS
+        unanswered = if (openMs != null) 0 else unanswered + 1
+        // A relay that keeps failing to answer (down, a 503) is tried far less often.
+        val most = if (unanswered >= DOWN_AFTER) DOWN_MS else MOST_MS
+        return pause.coerceAtMost(most).also { pause = (pause * 2).coerceAtMost(most) }
+    }
+
+    /** Cut short by a reason to think it works now. */
+    fun woken() { pause = FIRST_MS }
+
+    private companion object {
+        const val FIRST_MS = 2_000L
+        const val HELD_MS = 60_000L
+        const val MOST_MS = 60_000L
+        const val DOWN_AFTER = 6
+        const val DOWN_MS = 15 * 60_000L
+    }
+}
+
+/**
  * Connections to several public Nostr relays at once, all carrying one
  * subscription. Every event is sent to every connected relay and each
  * incoming event is handed on once, so a room keeps working as long as
@@ -193,23 +223,21 @@ class RelayPool(
     }
 
     private suspend fun keepConnected(url: String) {
-        var backoff = 2_000L
-        var failed = 0
+        val pause = RelayPause()
         while (!closed) {
             // Banned, or not wanted there: no connection at all until it's worth trying again
             // (reading costs as much as sending, for nothing).
             val wait = RelayHealth.connectAfter(url) - System.currentTimeMillis()
             if (wait > 0) delay(wait)
             if (closed) break
-            var opened = false
+            var openedAt = 0L
             val done = kotlinx.coroutines.CompletableDeferred<Unit>()
             val ws = client.newWebSocket(Request.Builder().url(url).build(), object : WebSocketListener() {
                 private val cleanup = if (filters.isEmpty()) CleanupReplies(url) else null
 
                 override fun onOpen(webSocket: WebSocket, response: Response) {
                     synchronized(open) { open += url; through -= url; heard[url] = System.currentTimeMillis(); _connected.value = open.size; counted() }
-                    backoff = 2_000L
-                    opened = true
+                    openedAt = android.os.SystemClock.elapsedRealtime()
                     _links.tryEmit(RelayLink.Opened(url))
                     // With no filters this is a write-only cleanup connection.
                     if (filters.isNotEmpty()) webSocket.send(subscription())
@@ -233,11 +261,8 @@ class RelayPool(
             synchronized(open) { open -= url; through -= url; heard -= url; authed -= url; challenges -= url; unsubscribed -= url; _connected.value = open.size; counted() }
             if (closed) break
             if (synchronized(open) { hurry.remove(url) }) continue
-            failed = if (opened) 0 else failed + 1
-            // A relay that keeps failing to answer (down, a 503) is tried far less often.
-            val cap = if (failed >= DOWN_AFTER) DOWN_MS else 60_000L
-            val woken = kotlinx.coroutines.withTimeoutOrNull(backoff) { wakeups.first() } != null
-            backoff = if (woken) 2_000L else (backoff * 2).coerceAtMost(cap)
+            val before = pause.next(openedAt.takeIf { it > 0 }?.let { android.os.SystemClock.elapsedRealtime() - it })
+            if (kotlinx.coroutines.withTimeoutOrNull(before) { wakeups.first() } != null) pause.woken()
         }
     }
 
@@ -436,8 +461,6 @@ class RelayPool(
         /** Kinds a relay keeps the newest of, by author and "d" tag. */
         private val KEPT_KINDS = 30000..39999
         /** Failed connections in a row after which a relay counts as down, and its pause then. */
-        private const val DOWN_AFTER = 6
-        private const val DOWN_MS = 15 * 60_000L
         /** How long after a relay closes the subscription it is asked again. */
         private const val RESUBSCRIBE_MS = 30_000L
         /** How long a relay has to pass one of this device's events back before it counts as missed. */

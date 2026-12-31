@@ -291,7 +291,7 @@ object PreloadPlanner {
             // phone: its address would never be used.
             val kept = h?.keptWhole(id) == true
             kotlinx.coroutines.coroutineScope {
-                val address = if (kept) null else async { StreamResolver.resolve(id) }
+                val address = if (kept) null else async { if (gated) StreamResolver.resolveAhead(id) else StreamResolver.resolve(id) }
                 if (JioSaavnStreamSource.eligible()) launch {
                     try { withTimeoutOrNull(SAAVN_WAIT_MS) { ExternalStreams.findJioSaavn(song, length) } }
                     catch (e: CancellationException) { throw e } catch (e: Exception) { DebugLog.w(TAG, "$id: JioSaavn ahead: ${e.message}") }
