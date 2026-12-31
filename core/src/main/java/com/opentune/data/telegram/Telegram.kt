@@ -35,6 +35,8 @@ object Telegram {
     const val SCHEME = "telegram"
     /** How often the cache is brought within its limits while the app is open. */
     private const val CACHE_EVERY_MS = 6 * 60 * 60 * 1000L
+    /** How long after signing in the cache is first tidied. */
+    private const val CACHE_FIRST_MS = 60_000L
     /** A file the player let go of is fetched no further after this, unless it's opened again. */
     private const val RELEASE_GRACE_MS = 15_000L
     /** The start of the next song readied ahead, when Data saver allows. */
@@ -128,6 +130,8 @@ object Telegram {
             // Tags put off for Data saver are read once it stops saving.
             launch { DataPolicy.now.filter { !it }.collect { e.run() } }
             launch {
+                // Not beside the app's own start: it goes through every file, for seconds.
+                delay(CACHE_FIRST_MS)
                 while (true) {
                     cache?.enforce()
                     delay(CACHE_EVERY_MS)

@@ -455,6 +455,8 @@ class MainActivity : ComponentActivity(), PipHost {
         // Turned on or off for the app in Settings while away.
         PictureInPicture.setAllowed(PictureInPicture.isAllowed(this))
         com.opentune.playback.AppOnScreen.shown.value = true
+        // From here, not with the process: one started for the car or a background job has no screen to hold up.
+        com.opentune.data.HangWatch.start()
         com.opentune.data.AppInUse.started.value = true
         com.opentune.ui.components.GlassPerformance.watch(this)
         // Behind the store lane, like the welcome and Connect in OpenTuneApp:

@@ -52,8 +52,8 @@ object MaServer {
      */
     private class Key(val server: String, val token: String, val serverId: String?)
 
-    private var prefs: SharedPreferences? = null
-    private var sealer: SecretSealer? = null
+    @Volatile private var prefs: SharedPreferences? = null
+    @Volatile private var sealer: SecretSealer? = null
     @Volatile private var key: Key? = null
 
     private val _address = MutableStateFlow<String?>(null)

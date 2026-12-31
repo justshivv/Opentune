@@ -4205,16 +4205,41 @@ class PlaybackService : MediaLibraryService() {
         val ms = player?.duration?.takeIf { it > 0 && player.currentMediaItem?.mediaId == item.mediaId }
             ?: item.toSong().durationMillis().takeIf { it > 0 } ?: return@runCatching null
         val bytes: Long? = when {
-            uri?.scheme == "file" -> uri.path?.let { java.io.File(it).length() }?.takeIf { it > 0 }
-            LocalMusic.isLocal(item.mediaId) -> contentResolver.query(LocalMusic.contentUri(item.mediaId), arrayOf(android.provider.OpenableColumns.SIZE), null, null, null)
-                ?.use { c -> if (c.moveToFirst()) c.getLong(0) else null }?.takeIf { it > 0 }
+            uri?.scheme == "file" -> uri.path?.let { path -> sizeOf(path) { java.io.File(path).length() } }
+            LocalMusic.isLocal(item.mediaId) -> sizeOf(item.mediaId) {
+                contentResolver.query(LocalMusic.contentUri(item.mediaId), arrayOf(android.provider.OpenableColumns.SIZE), null, null, null)
+                    ?.use { c -> if (c.moveToFirst()) c.getLong(0) else null }
+            }
             com.opentune.data.telegram.Telegram.isTelegram(item.mediaId) -> com.opentune.data.telegram.Telegram.track(item.mediaId)?.size?.takeIf { it > 0 }
             else -> uri?.let { u -> cacheKeyOf(withoutStartup(selectedUri(u))) }?.let { key ->
-                androidx.media3.datasource.cache.ContentMetadata.getContentLength(AudioCache.get(this).getContentMetadata(key))
-            }?.takeIf { it > 0 }
+                sizeOf(key) { androidx.media3.datasource.cache.ContentMetadata.getContentLength(AudioCache.get(this).getContentMetadata(key)) }
+            }
         }
         bytes?.let { (it * 8 / ms).toInt() }?.takeIf { it in 8..20_000 }
     }.getOrNull()
+
+    /** The sizes read so far, and those being read, by path, id or cache key; only touched on the main thread. */
+    private val sizes = HashMap<String, Long>()
+    private val sizesAsked = HashSet<String>()
+
+    /**
+     * The size kept for [key], or null while [read] fetches it on another thread; the stats are
+     * told again once it's in. Never read on the main thread: the song cache answers nobody
+     * until it has gone through all its files, which after a start held up the whole app.
+     */
+    private fun sizeOf(key: String, read: () -> Long?): Long? {
+        sizes[key]?.let { return it }
+        if (!sizesAsked.add(key)) return null
+        scope.launch {
+            val size = withContext(Dispatchers.IO) { runCatching(read).getOrNull() } ?: 0L
+            sizesAsked.remove(key)
+            if (size <= 0) return@launch
+            if (sizes.size > 256) sizes.clear()
+            sizes[key] = size
+            updateExternalStats()
+        }
+        return null
+    }
 
     private fun updateExternalStats() {
         val item = mediaSession?.player?.currentMediaItem
@@ -4341,10 +4366,8 @@ class PlaybackService : MediaLibraryService() {
         if (warmedAt.size > 64) warmedAt.entries.removeAll { now - it.value > WARM_TTL_MS }
         // A song the cache holds whole (the one just played, a song coming round again on
         // repeat) plays from the phone and never asks for its address: looking it up anyway
-        // was a request to YouTube for nothing.
-        val cache = runCatching { AudioCache.get(this) }.getOrNull()
-        val addresses = ids.filterNot { id -> cache != null && cacheKeyOf(streamUri(id, false))?.let { AudioCache.holdsWhole(cache, it) } == true }
-
+        // was a request to YouTube for nothing. Asked further down, off the main thread: the
+        // cache answers nobody until it has gone through all its files.
         val songs = indices.map { player.getMediaItemAt(it).toSong() }.filter { it.videoId in ids }.distinctBy { it.videoId }
         warmJob?.cancel()
         warmJob = scope.launch(Dispatchers.IO) {
@@ -4359,8 +4382,10 @@ class PlaybackService : MediaLibraryService() {
                     }
                 }
             }
+            val cache = runCatching { AudioCache.get(this@PlaybackService) }.getOrNull()
             // One at a time: these compete with the playing track for bandwidth.
-            for (id in addresses) {
+            for (id in ids) {
+                if (cache != null && cacheKeyOf(streamUri(id, false))?.let { AudioCache.holdsWhole(cache, it) } == true) continue
                 ensureActive()
                 runCatching {
                     StreamResolver.resolveAhead(id)
@@ -5194,14 +5219,17 @@ class PlaybackService : MediaLibraryService() {
     }
 
     /** The next songs, where they were readied on a FLAC, start in normal quality. */
-    private fun aheadToNormalQuality() {
+    private suspend fun aheadToNormalQuality() {
         val player = mediaSession?.player as? ExoPlayer ?: return
         for (index in player.upcomingPlayOrder().drop(1).take(PREFETCH_LOSSLESS_AHEAD)) {
+            if (index >= player.mediaItemCount) return
             val item = player.getMediaItemAt(index)
             val uri = item.localConfiguration?.uri?.let(::selectedUri) ?: continue
             val ahead = externalStreamKeyOf(uri)?.let { ExternalStreams.get(item.mediaId, it) }?.takeIf { it.lossless && !it.picked } ?: continue
             // All of it is on the phone: it plays whatever the connection does.
-            if (keptWhole(uri)) continue
+            if (withContext(Dispatchers.IO) { keptWhole(uri) }) continue
+            // The queue changed, or this song started, while the cache was asked.
+            if (mediaSession?.player !== player || index == player.currentMediaItemIndex || index >= player.mediaItemCount || player.getMediaItemAt(index) != item) continue
             Log.d(TAG, "Song ahead ${item.mediaId} was readied on ${ahead.label}; it starts in normal quality instead")
             // Opened afresh where JioSaavn's isn't known yet, so it's still asked for.
             val address = ExternalStreams.saavnFor(item.mediaId)?.let { externalStreamUri(item.mediaId, it.key) } ?: trackUri(item.mediaId)
