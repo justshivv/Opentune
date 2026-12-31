@@ -39,6 +39,36 @@ class FocusStateTest {
     }
 
     @Test
+    fun onlyALossNothingBringsBackIsToldAsLost() {
+        val focus = FocusState().apply { answered(granted = true) }
+        assertFalse(focus.lost)
+        focus.changed(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
+        assertFalse(focus.lost)
+        focus.changed(AudioManager.AUDIOFOCUS_LOSS)
+        assertTrue(focus.lost)
+        focus.answered(granted = false)
+        assertTrue(focus.lost)
+        focus.answered(granted = true)
+        assertFalse(focus.lost)
+    }
+
+    @Test
+    fun theLastWordIsRunByExactlyOneOfTheTwo() {
+        var ran = 0
+        // No worker: the caller's to run.
+        assertFalse(LastWord().leave { ran++ })
+        // The worker still going: kept for it, and handed out once.
+        val there = LastWord().apply { started() }
+        assertTrue(there.leave { ran++ })
+        there.finished()?.invoke()
+        there.finished()?.invoke()
+        assertTrue(ran == 1)
+        // The worker gone before the word came (it saw the closing first, or never had an output).
+        val gone = LastWord().apply { started(); finished() }
+        assertFalse(gone.leave { ran++ })
+    }
+
+    @Test
     fun aRefusalIsAskedAgainNextTime() {
         val focus = FocusState()
         focus.answered(granted = false)

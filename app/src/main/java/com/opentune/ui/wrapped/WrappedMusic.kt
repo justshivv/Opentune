@@ -93,6 +93,7 @@ internal class WrappedMusic(context: Context) {
         .setAudioAttributes(attributes)
         .setOnAudioFocusChangeListener({ change ->
             focusState.changed(change)
+            _lost.value = focusState.lost
             settle()
         }, main)
         .build()
@@ -115,6 +116,10 @@ internal class WrappedMusic(context: Context) {
         return out
     }
 
+    private val _lost = mutableStateOf(false)
+    /** Whether the audio was taken for good or refused, so the story offers its music again. */
+    val lost: State<Boolean> get() = _lost
+
     private val _playing = mutableStateOf<Song?>(null)
     /** The song heard now; null in silence or under the calm music. */
     val playing: State<Song?> get() = _playing
@@ -136,9 +141,15 @@ internal class WrappedMusic(context: Context) {
         if (closed) return
         wanted = on
         // Asked again whenever it isn't held: after a loss for good, Android never gives it back by itself.
-        if (focusState.shouldAsk(on)) focusState.answered(audio?.requestAudioFocus(focus) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
+        if (focusState.shouldAsk(on)) {
+            focusState.answered(audio?.requestAudioFocus(focus) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
+            _lost.value = focusState.lost
+        }
         settle()
     }
+
+    /** The listener asked for the music again: forget the loss, so another one is told anew. */
+    fun askedFor() { _lost.value = false }
 
     /** Fades out and lets go of the players and the audio; [then] runs on the main thread once it's quiet. */
     fun close(then: () -> Unit) {
@@ -532,7 +543,7 @@ private class CalmMusic {
     @Volatile private var wanted = false
     @Volatile private var closing = false
     private var thread: Thread? = null
-    private var onQuiet: (() -> Unit)? = null
+    private val leaving = LastWord()
 
     private val attributes = android.media.AudioAttributes.Builder()
         .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
@@ -542,7 +553,10 @@ private class CalmMusic {
     fun setAudible(on: Boolean) {
         if (closing || on == wanted) return
         wanted = on
-        if (on && thread == null) thread = Thread(::run, "WrappedCalmMusic").apply { start() }
+        if (on && thread == null) {
+            leaving.started()
+            thread = Thread(::run, "WrappedCalmMusic").apply { start() }
+        }
         wake()
     }
 
@@ -551,12 +565,8 @@ private class CalmMusic {
         if (closing) return
         closing = true
         wanted = false
-        if (thread == null) {
-            main.post(then)
-            return
-        }
-        onQuiet = then
-        wake()
+        // No thread, or one that has already seen it's closing and gone: said here instead.
+        if (!leaving.leave(then)) main.post(then) else wake()
     }
 
     private fun wake() = synchronized(lock) { lock.notifyAll() }
@@ -615,14 +625,35 @@ private class CalmMusic {
         runCatching { track?.stop() }
         track?.release()
         thread = null
-        val then = onQuiet
-        onQuiet = null
-        if (then != null) main.post(then)
+        leaving.finished()?.let { main.post(it) }
     }
 
     private companion object {
         const val RATE = 44_100
         const val FRAMES = 1024
+    }
+}
+
+/**
+ * What to run once a worker thread has stopped, handed over so it can't fall between the two:
+ * the caller learns whether the worker is still there to run it.
+ */
+internal class LastWord {
+    private var working = false
+    private var then: (() -> Unit)? = null
+
+    @Synchronized fun started() { working = true }
+
+    /** True when [then] is kept for the worker; false when there's none, and the caller runs it. */
+    @Synchronized fun leave(then: () -> Unit): Boolean {
+        if (working) this.then = then
+        return working
+    }
+
+    /** The worker is stopping: what it was left to run. */
+    @Synchronized fun finished(): (() -> Unit)? {
+        working = false
+        return then.also { then = null }
     }
 }
 
@@ -750,6 +781,9 @@ internal class FocusState {
     /** Whether something else has it now: the music stays quiet. */
     var held = false
         private set
+
+    /** Taken for good, or refused: nothing brings the music back unless it's asked for again. */
+    val lost: Boolean get() = held && !asked
 
     /** Whether to ask for it now that the music is [on] or not. */
     fun shouldAsk(on: Boolean): Boolean = on && !asked
