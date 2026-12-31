@@ -134,15 +134,15 @@ async function loadPeriod() {
     $('period-returning').textContent = fmt(hasHistory && data.split ? data.split.returningInstallations : null);
     $('period-plays').textContent = fmt(hasHistory ? data.totals.plays : null);
     $('period-average').textContent = fmt(hasHistory && data.totals.active > 0 ? data.totals.plays / data.totals.active : null);
-    $('period-status').textContent = data.stale ? `The latest count failed. These are the last saved figures, from ${new Date(data.asOf).toLocaleString('en-GB', { timeZone: 'Asia/Kolkata' })} IST.` : data.limited ? 'Limited server: daily counts available; period-wide unique counts and version filters need the analytics API update.' : !hasHistory ? (reportZone() === 'Asia/Kolkata' ? 'No IST reports for these dates yet. Updated apps report IST; older counts remain in UTC history.' : 'No activity history available for these dates.') : `Reports available since ${dateLabel(data.coverageSince)}. Today and recent days may still change: late reports for earlier days join the unique and new/returning counts at the nightly recount (06:05 IST).`;
+    $('period-status').textContent = data.stale ? `The latest count failed. These are the last saved figures, from ${new Date(data.asOf).toLocaleString('en-GB', { timeZone: 'Asia/Kolkata' })} IST.` : data.limited ? 'Daily counts are up to date. Unique, new and returning counts and versions for the period come with the nightly count (from 06:05 IST), which is not available right now.' : !hasHistory ? (reportZone() === 'Asia/Kolkata' ? 'No IST reports for these dates yet. Updated apps report IST; older counts remain in UTC history.' : 'No activity history available for these dates.') : `Reports available since ${dateLabel(data.coverageSince)}. Today and recent days may still change: late reports for earlier days join the unique and new/returning counts at the nightly recount (06:05 IST).`;
     const days = dailyRows(data).reverse();
     if (data.cohorts) table('daily-table', [`Date (${zoneLabel()})`, 'Active', 'New', 'Returning', 'Plays'], days.map(row => [row.day, row.active, row.newInstallations, row.returningInstallations, row.plays]), { daily: true });
     else table('daily-table', [`Date (${zoneLabel()})`, 'Active', 'Plays'], days.map(row => [row.day, row.active, row.plays]), { daily: true });
     if (data.versions) table('versions-table', ['Version', 'Active', 'Plays'], data.versions.map(row => [row.version, row.installations, row.plays]));
-    else empty('versions-table', 'Date-filtered versions need the analytics API update.');
+    else empty('versions-table', 'Not available without the nightly count.');
     if (data.cohorts) table('cohort-table', ['Date', 'New plays', 'Returning plays', 'Listeners'],
       data.cohorts.slice().reverse().map(row => [row.day, row.newPlays, row.returningPlays, row.listeners]));
-    else empty('cohort-table', 'Cohort reporting needs the API update.');
+    else empty('cohort-table', 'Not available without the nightly count.');
     chart();
   } catch (e) {
     if (signal.aborted) return;

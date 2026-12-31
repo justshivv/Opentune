@@ -105,7 +105,7 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
-          # The nightly run starts at 00:35 UTC (06:05 IST). Everything but the apps' own reports,
+          # The nightly run starts at 00:35 UTC (06:05 IST) and again every 3 minutes until 00:56. Everything but the apps' own reports,
           # in the order it ran, with what failed; then the lines the Worker logged since.
           node --input-type=module -e '
           const headers = { Authorization: "Bearer " + process.env.CLOUDFLARE_API_TOKEN, "Content-Type": "application/json" };
@@ -113,9 +113,9 @@ jobs:
           const start = new Date(now); start.setUTCHours(0, 34, 0, 0); if (start.getTime() > now) start.setUTCDate(start.getUTCDate() - 1);
           const ist = at => new Date(Date.parse(at) + 330 * 6e4).toISOString().slice(11, 19);
           const query = `query($acc: String!, $since: Time!, $until: Time!) { viewer { accounts(filter: {accountTag: $acc}) {
-            d1QueriesAdaptiveGroups(limit: 300, filter: {databaseId: "0f977bd8-a4ec-46f9-985f-c1bc8bccac78", datetime_geq: $since, datetime_leq: $until}, orderBy: [datetime_ASC]) {
+            d1QueriesAdaptiveGroups(limit: 5000, filter: {databaseId: "0f977bd8-a4ec-46f9-985f-c1bc8bccac78", datetime_geq: $since, datetime_leq: $until}, orderBy: [datetime_ASC]) {
               count sum { rowsRead rowsWritten queryDurationMs } dimensions { datetime error query } } } } }`;
-          const until = new Date(Math.min(now, start.getTime() + 6 * 6e4)).toISOString();
+          const until = new Date(Math.min(now, start.getTime() + 25 * 6e4)).toISOString();
           const body = await (await fetch("https://api.cloudflare.com/client/v4/graphql", { method: "POST", headers,
             body: JSON.stringify({ query, variables: { acc: account, since: start.toISOString(), until } }) })).json();
           if (body.errors?.length) console.log(JSON.stringify(body.errors));
@@ -126,7 +126,7 @@ jobs:
           }
           console.log("=== log lines");
           const logs = await fetch(`https://api.cloudflare.com/client/v4/accounts/${account}/workers/observability/telemetry/query`, { method: "POST", headers,
-            body: JSON.stringify({ queryId: "nightly", timeframe: { from: start.getTime(), to: now }, view: "events", limit: 50, dry: true,
+            body: JSON.stringify({ queryId: "nightly", timeframe: { from: start.getTime(), to: now }, view: "events", limit: 100, dry: true,
               parameters: { datasets: ["cloudflare-workers"], filters: [{ key: "$metadata.service", operation: "eq", type: "string", value: "opentune-usage" }] } }) });
           const found = await logs.json();
           if (!found.success) console.log(logs.status, JSON.stringify(found.errors));
