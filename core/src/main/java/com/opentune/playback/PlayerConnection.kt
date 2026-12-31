@@ -1200,8 +1200,8 @@ class PlayerConnection(private val context: Context) {
             return
         }
         val (removals, moves) = QueueTimeline.edits(controller.mediaItemCount, jump.order)
-        removals.forEach { controller.removeMediaItem(it) }
-        moves.forEach { (from, to) -> controller.moveMediaItem(from, to) }
+        removals.forEach { controller.removeMediaItems(it.first, it.last + 1) }
+        moves.forEach { controller.moveMediaItems(it.from, it.from + it.count, it.to) }
         if (jump.promote) {
             controller.replaceMediaItem(jump.target, controller.getMediaItemAt(jump.target).toSong().copy(queueTier = QueueTier.CONTEXT).toMediaItem())
         }

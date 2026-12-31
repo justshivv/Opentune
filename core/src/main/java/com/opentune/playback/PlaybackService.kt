@@ -1356,9 +1356,8 @@ class PlaybackService : MediaLibraryService() {
         val player = mediaSession?.player ?: return
         if (player.repeatMode != Player.REPEAT_MODE_ALL || player.shuffleModeEnabled) return
         val tiers = (0 until player.mediaItemCount).map { player.getMediaItemAt(it).queueTier }
-        QueueTimeline.playedUser(tiers, player.currentMediaItemIndex).asReversed().forEach { index ->
-            if (player.getMediaItemAt(index) !in skippedOnSpeaker) player.removeMediaItem(index)
-        }
+        val played = QueueTimeline.playedUser(tiers, player.currentMediaItemIndex).filter { player.getMediaItemAt(it) !in skippedOnSpeaker }
+        QueueTimeline.runs(played).forEach { player.removeMediaItems(it.first, it.last + 1) }
     }
 
     /**
