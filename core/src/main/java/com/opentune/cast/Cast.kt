@@ -213,11 +213,13 @@ object Cast {
         disconnect()
         _session.value = Session(target, null)
         connectJob = scope.launch {
+            // What was opened, to close again if it doesn't get through: its connection stayed up otherwise.
+            var opened: Receiver? = null
             val receiver = try {
                 withContext(Dispatchers.IO) {
                     CastServer.start(app)
                     when (target.kind) {
-                        CastTarget.Kind.CHROMECAST -> Chromecast(target.name, target.host, target.port).also { it.connect() }
+                        CastTarget.Kind.CHROMECAST -> Chromecast(target.name, target.host, target.port).also { opened = it; it.connect() }
                         CastTarget.Kind.DLNA -> target.dlna!!.let { Dlna(it.name, it.transportUrl, it.renderingUrl) }
                         CastTarget.Kind.MUSIC_ASSISTANT -> target.ma!!.let { ref ->
                             // A recent speaker, say, of a server set before: there's no token for it.
@@ -234,8 +236,14 @@ object Cast {
                         }
                     }
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                // Stopped by the person, or another device picked: nothing failed.
+                opened?.close()
+                throw e
             } catch (e: Exception) {
                 Log.w(TAG, "couldn't connect to ${target.name}", e)
+                opened?.close()
+                if (_session.value?.target == target) CastServer.stop()
                 _messages.tryEmit(com.opentune.i18n.Tr.f("Couldn't connect to {0}", target.name))
                 if (_session.value?.target == target) _session.value = null
                 return@launch

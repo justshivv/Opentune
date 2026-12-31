@@ -1243,6 +1243,8 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         val upgrading = inputData.getBoolean(KEY_UPGRADE, false)
         if (upgrading && entry.upgrade?.workId != myWork) return Result.success()
         if (!upgrading && entry.workId != null && entry.workId != myWork) return Result.success()
+        // Stopped by Android after its file was in, and run again: downloaded a second time, a failure lost both.
+        val finished = entry.path?.let(::File)?.takeIf { !upgrading && entry.state == DownloadState.DONE && it.length() > 0 }
         if (entry.smartDownload && !SmartDownloads.allowed(applicationContext)) return Result.retry()
         // Scheduled for any connection because of a VPN (see Downloads.schedule): still Wi-Fi only.
         if (!entry.smartDownload && Downloads.waitingForWifi(applicationContext)) {
@@ -1278,6 +1280,24 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         }
         val jobDir = File(Downloads.directory(), "${downloadKey(id)}.${this.id}")
         val rules = DownloadRules.device
+        val exportWanted = rules == null && !entry.smartDownload && AppSettings.library.value.exportDownloads && DownloadExport.supported
+        // What a finished song gets on top: its lyrics, so they show offline and can ride inside the
+        // exported copy (a miss doesn't fail the download), and a copy in the Music folder for other
+        // apps, when asked for and the format allows.
+        suspend fun extras(target: File, art: File?) {
+            runCatching {
+                LyricsRepository.saveOffline(id, entry.song.title, entry.song.artist, parseDuration(entry.song.durationText))
+            }
+            if (exportWanted && Downloads.entryNow(id)?.exportUri == null && DownloadExport.compatible(target)) {
+                DownloadExport.publish(applicationContext, entry.song, target, art, LyricsRepository.offlineText(id), Downloads.entryNow(id)?.let(Downloads::replayGainDb))?.let { uri ->
+                    runCatching { publish { it.copy(exportUri = uri.toString()) } }
+                }
+            }
+        }
+        if (finished != null) {
+            extras(finished, entry.artPath?.let(::File)?.takeIf { it.exists() })
+            return Result.success()
+        }
         if (DeviceDownloadCheck.verdict(rules, Downloads.directory().usableSpace) == DeviceDownloadCheck.Verdict.NO_SPACE) {
             publish { it.copy(state = DownloadState.FAILED, progress = 0f, error = rules?.noSpaceMessage) }
             Downloads.refill(applicationContext)
@@ -1289,7 +1309,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         var waiting: kotlinx.coroutines.Job? = null
         return try {
             val maxKbps = rules?.maxKbps ?: AppSettings.library.value.downloadQuality.maxKbps
-            val exporting = rules == null && !entry.smartDownload && AppSettings.library.value.exportDownloads && DownloadExport.supported
+            val exporting = exportWanted
             val dir = jobDir.apply { mkdirs() }
             // A playlist queues every song at once; a few at a time each get the
             // bandwidth, and YouTube isn't asked for dozens of streams together.
@@ -1430,17 +1450,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             }
             if (measuredNow == null) Downloads.measureSoon(id)
             if (upgrading) com.opentune.data.Pills.done(com.opentune.i18n.Tr.f("{0} is now downloaded in lossless", entry.song.title), applicationContext)
-            // Lyrics first, so they show offline and can ride inside the
-            // exported copy; a miss doesn't fail the download.
-            runCatching {
-                LyricsRepository.saveOffline(id, entry.song.title, entry.song.artist, parseDuration(entry.song.durationText))
-            }
-            // A copy in the Music folder for other apps, when asked for and the format allows.
-            if (exporting && DownloadExport.compatible(target)) {
-                DownloadExport.publish(applicationContext, entry.song, target, art, LyricsRepository.offlineText(id), Downloads.entryNow(id)?.let(Downloads::replayGainDb))?.let { uri ->
-                    runCatching { publish { it.copy(exportUri = uri.toString()) } }
-                }
-            }
+            extras(target, art)
             Result.success()
         } catch (e: CancellationException) {
             throw e

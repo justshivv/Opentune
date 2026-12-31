@@ -356,9 +356,13 @@ fun SongContextMenu(
     }
     // Kept audio, separate from a download: the song cache that makes replays instant.
     // Asked off the main thread: the cache answers nobody while it goes through its files.
-    val cached by androidx.compose.runtime.produceState(false, song.videoId) {
-        value = !local && kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.opentune.playback.AudioCache.holds(context, song.videoId) }
-    }
+    // The menu opens once it's known, a few milliseconds on: a row arriving later pushed the ones under it
+    // down, under the finger. An answer that takes longer is left out.
+    val cached = androidx.compose.runtime.produceState<Boolean?>(if (local) false else null, song.videoId) {
+        if (local) return@produceState
+        val asked = listScope.async(kotlinx.coroutines.Dispatchers.IO) { runCatching { com.opentune.playback.AudioCache.holds(context, song.videoId) }.getOrDefault(false) }
+        value = kotlinx.coroutines.withTimeoutOrNull(CACHE_ANSWER_MS) { asked.await() } ?: false
+    }.value ?: return
     val entries = buildList {
         onSelect?.let { add(MenuEntry("Select", ImageVector.vectorResource(AppIcons.CheckCircleOutline), 0) { it() }) }
         add(MenuEntry(if (isLiked) "Remove from Liked Music" else "Like", if (isLiked) ImageVector.vectorResource(AppIcons.Favorite) else ImageVector.vectorResource(AppIcons.FavoriteBorder), 0) { LibraryStore.setLiked(song, !isLiked) })
@@ -508,4 +512,7 @@ fun CollectionContextMenu(
 }
 
 /** Where a long-press menu's "Add to playlist" reads a list's songs: it outlives the menu, so a playlist picked before they're in still gets them. */
+/** How long a song's menu waits to hear whether the song's audio is kept. */
+private const val CACHE_ANSWER_MS = 120L
+
 private val listScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main.immediate)

@@ -54,6 +54,8 @@ class Chromecast(
     @Volatile private var mediaSessionId: Int? = null
     @Volatile private var loadedId: String? = null
     @Volatile private var loadRequest = 0
+    /** Heartbeats sent since anything was last heard from it. */
+    @Volatile private var unanswered = 0
     private val _status = MutableStateFlow(RemoteStatus())
     override val status: StateFlow<RemoteStatus> = _status
 
@@ -82,6 +84,8 @@ class Chromecast(
         scope.launch {
             while (isActive) {
                 delay(HEARTBEAT_MS)
+                // Unplugged, or out of the Wi-Fi's reach, it says nothing at all: closed, the read loop reports it gone.
+                if (unanswered++ >= SILENT_BEATS) { runCatching { s.close() }; break }
                 runCatching { send(RECEIVER, NS_HEARTBEAT, JSONObject().put("type", "PING")) }
             }
         }
@@ -211,6 +215,7 @@ class Chromecast(
                 if (size !in 0..MAX_FRAME) error("bad frame size $size")
                 val bytes = ByteArray(size)
                 input.readFully(bytes)
+                unanswered = 0
                 val frame = CastFrames.decode(bytes)
                 val payload = frame.payload?.let { runCatching { JSONObject(it) }.getOrNull() } ?: continue
                 handle(frame, payload)
@@ -301,6 +306,8 @@ class Chromecast(
         const val MEDIA_APP = "CC1AD845"
         const val CONNECT_TIMEOUT_MS = 5_000
         const val HEARTBEAT_MS = 5_000L
+        /** How many heartbeats may go without a word from it. */
+        const val SILENT_BEATS = 6
         const val POLL_MS = 1_000L
         const val REQUEST_WAIT_MS = 6_000L
         const val LOAD_WAIT_MS = 20_000L

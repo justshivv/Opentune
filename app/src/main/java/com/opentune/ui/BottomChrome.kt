@@ -884,6 +884,7 @@ private fun DockPill(
                                     dragTarget = slotAt(lastX)
                                     dragCentre = centreAt(lastX)
                                     haptics.tick()
+                                    var travelled = dragTarget != currentShown
                                     while (true) {
                                         val event = awaitPointerEvent(PointerEventPass.Initial)
                                         val change =
@@ -894,7 +895,9 @@ private fun DockPill(
                                             val target = dragTarget
                                             val strayed =
                                                 kotlin.math.abs(change.position.y - down.position.y) > strayPx
-                                            if (target != null && !strayed && target != currentShown) {
+                                            // A slow tap on the tab shown is still a tap on it.
+                                            val slowTap = !travelled && change.uptimeMillis - down.uptimeMillis < SLOW_TAP_MS
+                                            if (target != null && !strayed && (target != currentShown || slowTap)) {
                                                 haptics.tick()
                                                 currentContent.onSelect(target)
                                             }
@@ -905,6 +908,7 @@ private fun DockPill(
                                         val s = slotAt(change.position.x)
                                         if (s != dragTarget) {
                                             dragTarget = s
+                                            travelled = true
                                             haptics.tick()
                                         }
                                     }
@@ -1638,3 +1642,6 @@ internal fun lensSprings(style: DockLens): Pair<SpringSpec<Float>, SpringSpec<Fl
         // Both edges on the same spring, so the lens keeps its width.
         DockLens.GLIDE -> spring<Float>(dampingRatio = 0.86f, stiffness = 360f).let { it to it }
     }
+
+/** A press on the dock let go within this is a tap, however slow; longer, it was held to scrub. */
+private const val SLOW_TAP_MS = 600L

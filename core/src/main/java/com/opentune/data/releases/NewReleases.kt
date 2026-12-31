@@ -219,6 +219,8 @@ object NewReleases {
     class Worker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
         override suspend fun doWork(): Result {
             if (!AppSettings.library.value.releaseAlerts) return Result.success()
+            // Started by this job, the app may not have read the followed artists yet: it found nobody to check.
+            com.opentune.data.Core.awaitStartup()
             val found = runCatching { check() }.getOrElse { return Result.retry() }
             Log.i(TAG, "${found.size} new release(s) from ${followed.value.size} artists")
             notify(applicationContext, found)

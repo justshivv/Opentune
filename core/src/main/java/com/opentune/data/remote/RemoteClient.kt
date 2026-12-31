@@ -117,7 +117,9 @@ class RemoteClient(
                     channel.send(m)
                 }
             } catch (_: Exception) {
-                stop()
+                // Only the socket: the reading side then says the connection was lost. Stopped as if on purpose,
+                // the phone went on showing a TV it no longer reached.
+                runCatching { socket?.close() }
             }
         }
     }

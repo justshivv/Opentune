@@ -170,6 +170,9 @@ class LoudnessGain(
         targetGain = 10f.pow(targetDb / 20f)
     }
 
+    /** The gain stands at its target. */
+    val settled: Boolean get() = currentGain == targetGain
+
     /** Jumps straight to the target (first track, format change). */
     fun snap() {
         currentGain = targetGain
@@ -186,13 +189,30 @@ class LoudnessGain(
         if (currentGain == 1f && targetGain == 1f) return
         var index = offset
         repeat(frames) {
-            currentGain += alpha * (targetGain - currentGain)
+            glide()
             val left = buffer[index]
             val right = buffer[index + 1]
             buffer[index] = if (left.isFinite()) left * currentGain else 0f
             buffer[index + 1] = if (right.isFinite()) right * currentGain else 0f
             index += 2
         }
+    }
+
+    /** One [frame] of a layout other than stereo, in place. */
+    fun processFrame(frame: FloatArray, channels: Int) {
+        if (currentGain == 1f && targetGain == 1f) return
+        glide()
+        for (c in 0 until channels) frame[c] *= currentGain
+    }
+
+    /**
+     * One step nearer the target. This close, it's there; and so it is when the step is too small
+     * for the number to change, which happens further out the higher the sample rate: the gain
+     * stood just short of its target for good, and the effects never left the sound again.
+     */
+    private fun glide() {
+        val next = currentGain + alpha * (targetGain - currentGain)
+        currentGain = if (next == currentGain || kotlin.math.abs(targetGain - next) < 1e-4f) targetGain else next
     }
 
     companion object {

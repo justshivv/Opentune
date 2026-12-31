@@ -38,6 +38,7 @@ class CastMirrorTest {
         var playWhenReady = false
         var audibleWhilePlaying = false
         val listeners = mutableListOf<Player.Listener>()
+        val seeks = mutableListOf<Long>()
 
         val player: Player = Proxy.newProxyInstance(Player::class.java.classLoader, arrayOf(Player::class.java)) { _, method, args ->
             when (method.name) {
@@ -48,6 +49,7 @@ class CastMirrorTest {
                 "addListener" -> { listeners += args[0] as Player.Listener; null }
                 "removeListener" -> { listeners -= args[0] as Player.Listener; null }
                 "getCurrentMediaItem" -> null
+                "seekTo" -> { seeks += args.last() as Long; null }
                 "getCurrentPosition" -> 0L
                 "hasNextMediaItem" -> false
                 "getNextMediaItemIndex" -> androidx.media3.common.C.INDEX_UNSET
@@ -138,5 +140,23 @@ class CastMirrorTest {
         assertTrue(phone.playWhenReady)
         assertFalse(DspAudioProcessor.silenced)
         assertEquals(false, mirror.active)
+    }
+
+    /** A device that never says where it is can't move the phone: it would go back to the start. */
+    @Test fun aDeviceThatDoesNotKnowItsPlaceLeavesThePhoneWhereItIs() {
+        val phone = FakePlayer().apply { playWhenReady = true }
+        val device = FakeReceiver()
+        val mirror = mirror(phone)
+        device.state.value = device.state.value.copy(positionKnown = false)
+        mirror.attach(device)
+        phone.seeks.clear()
+        mirror.detach()
+        assertEquals(emptyList<Long>(), phone.seeks)
+
+        val knows = FakeReceiver()
+        mirror.attach(knows)
+        phone.seeks.clear()
+        mirror.detach()
+        assertEquals(1, phone.seeks.size)
     }
 }

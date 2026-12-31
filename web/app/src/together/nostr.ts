@@ -32,17 +32,39 @@ function eventOf(value: unknown): NostrEvent | null {
  */
 /**
  * Relays that failed this many times in a row without ever opening are left
- * alone for the rest of the session, by every pool (Connect, Listen Together,
- * phone sign-in): each attempt is an error in the console, and the others
- * carry the messages anyway.
+ * alone for a long while, by every pool (Connect, Listen Together, phone
+ * sign-in): each attempt is an error in the console, and the others carry the
+ * messages anyway. Not for good: after a bad connection that was every one of
+ * them, and nothing worked until the page was loaded again.
  */
 export const GIVE_UP_AFTER = 4;
+/** How long a relay given up on is left alone before one more try. */
+export const DEAD_PAUSE_MS = 15 * 60_000;
 const failures = new Map<string, number>();
+/** Until when each relay given up on is left alone. */
+const restsUntil = new Map<string, number>();
 const everOpened = new Set<string>();
+/** The browser says there's no network at all: a connection that fails then says nothing about the relay. */
+const offline = () => typeof navigator !== 'undefined' && navigator.onLine === false;
+function failed(url: string): void {
+  if (offline()) return;
+  failures.set(url, (failures.get(url) ?? 0) + 1);
+  if (isDeadRelay(url)) restsUntil.set(url, Date.now() + DEAD_PAUSE_MS);
+}
+/** The pools running now, told when the network is back. */
+const running = new Set<RelayPool>();
+/** The network is back: what failed without it is forgotten, and every pool connects now, not after its pause. */
+export function networkBack(): void {
+  failures.clear();
+  restsUntil.clear();
+  for (const pool of [...running]) pool.reconnect();
+}
+if (typeof window !== 'undefined') window.addEventListener?.('online', networkBack);
 export const isDeadRelay = (url: string) => !everOpened.has(url) && (failures.get(url) ?? 0) >= GIVE_UP_AFTER;
 /** For tests. */
 export function resetRelayHealth(): void {
   failures.clear();
+  restsUntil.clear();
   everOpened.clear();
   marks.clear();
   missedAt.clear();
@@ -181,6 +203,8 @@ export class RelayPool {
   private through = new Set<string>();
   private closed = false;
   private timers = new Set<ReturnType<typeof setTimeout>>();
+  /** The relays waiting to be connected to again. */
+  private waiting = new Map<string, ReturnType<typeof setTimeout>>();
   /** Relays whose subscription was closed on their side: open, but heard nothing on. */
   private unsubscribed = new Set<string>();
   /** Each relay's last AUTH challenge (NIP-42), and the relays answered on their current connection. */
@@ -210,18 +234,29 @@ export class RelayPool {
   ) {}
 
   start(): void {
+    running.add(this);
     for (const url of this.urls) this.connect(url, 2_000);
   }
 
-  private connect(url: string, backoff: number): void {
-    if (this.closed || isDeadRelay(url)) return;
-    // Banned, or not wanted there: no connection at all until it's worth trying again.
-    const wait = connectAfter(url) - Date.now();
-    if (wait > 0) {
-      const timer = setTimeout(() => { this.timers.delete(timer); this.connect(url, backoff); }, wait);
-      this.timers.add(timer);
-      return;
+  /** Connects now to every relay waiting for its next try. */
+  reconnect(): void {
+    for (const [url, timer] of [...this.waiting]) {
+      clearTimeout(timer);
+      this.waiting.delete(url);
+      this.connect(url, 2_000);
     }
+  }
+
+  private connectIn(url: string, backoff: number, wait: number): void {
+    clearTimeout(this.waiting.get(url));
+    this.waiting.set(url, setTimeout(() => { this.waiting.delete(url); this.connect(url, backoff); }, wait));
+  }
+
+  private connect(url: string, backoff: number): void {
+    if (this.closed) return;
+    // Banned, not wanted there, or given up on: no connection at all until it's worth trying again.
+    const wait = Math.max(connectAfter(url), restsUntil.get(url) ?? 0) - Date.now();
+    if (wait > 0) return this.connectIn(url, backoff, wait);
     let ws: WebSocket;
     try {
       ws = new WebSocket(url);
@@ -232,6 +267,7 @@ export class RelayPool {
     ws.onopen = () => {
       backoff = 2_000;
       failures.delete(url);
+      restsUntil.delete(url);
       everOpened.add(url);
       this.open.add(url);
       this.through.delete(url);
@@ -248,18 +284,13 @@ export class RelayPool {
       if (this.open.delete(url)) {
         this.onConnected(this.open.size);
         this.counted();
-      } else failures.set(url, (failures.get(url) ?? 0) + 1);
+      } else failed(url);
       this.retry(url, backoff);
     };
   }
 
   private retry(url: string, backoff: number): void {
-    if (this.closed || isDeadRelay(url)) return;
-    const timer = setTimeout(() => {
-      this.timers.delete(timer);
-      this.connect(url, Math.min(backoff * 2, 60_000));
-    }, backoff);
-    this.timers.add(timer);
+    if (!this.closed) this.connectIn(url, Math.min(backoff * 2, 60_000), backoff);
   }
 
   private counted(): void {
@@ -437,7 +468,10 @@ export class RelayPool {
 
   close(): void {
     this.closed = true;
+    running.delete(this);
     this.timers.forEach(clearTimeout);
+    this.waiting.forEach(clearTimeout);
+    this.waiting.clear();
     this.sockets.forEach((ws) => ws.close(1000));
     this.sockets.clear();
     this.open.clear();

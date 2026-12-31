@@ -87,6 +87,9 @@ internal class LookaheadLimiter(
     private val holdFrames: Int = maxOf(1, (HOLD_MS * sampleRate + 500) / 1000)
     private val releaseAlpha: Float = glideAlpha(RELEASE_TAU_MS, sampleRate)
 
+    /** Frames of the sound as it stands now that [delay] holds, up to the whole of it. */
+    private var recorded: Int = 0
+
     // 0 is fully dry, 1 fully limited; travels over one lookahead.
     private var engage: Float = 0f
     private var engageTarget: Float = 0f
@@ -99,11 +102,18 @@ internal class LookaheadLimiter(
         engage = if (enabled) 1f else 0f
         engageTarget = engage
         delay.forEach { it.fill(0f) }
+        // Engaged from the first sample, the silence before it is the history there is.
+        recorded = if (enabled) lookaheadFrames else 0
         at = 0
         dequeHead = 0
         dequeTail = 0
         gain = 1f
         holdLeft = 0
+    }
+
+    /** The sound went on without coming through here: what was recorded is old. */
+    fun stale() {
+        if (idle) recorded = 0
     }
 
     /**
@@ -117,11 +127,15 @@ internal class LookaheadLimiter(
     ) {
         engageTarget = if (enabled) 1f else 0f
         if (idle) {
-            for (c in 0 until channels) {
-                frame[c] = finite(frame[c])
-                delay[c][at] = frame[c]
-            }
-            at = (at + 1) % lookaheadFrames
+            record(frame)
+            return
+        }
+        if (engage == 0f && recorded < lookaheadFrames) {
+            // Nothing true to crossfade to yet: engaging now faded into
+            // silence or old sound. The soft limit guards these few
+            // milliseconds while the delay fills with what is heard.
+            record(frame)
+            for (c in 0 until channels) frame[c] = softLimitSample(frame[c])
             return
         }
         if (engage == 0f && engageTarget > 0f) seedHistory()
@@ -178,6 +192,16 @@ internal class LookaheadLimiter(
             dequeHead = 0
             dequeTail = 0
         }
+    }
+
+    /** Writes [frame] into the delay as history; the frame itself leaves as it came. */
+    private fun record(frame: FloatArray) {
+        for (c in 0 until channels) {
+            frame[c] = finite(frame[c])
+            delay[c][at] = frame[c]
+        }
+        at = (at + 1) % lookaheadFrames
+        if (recorded < lookaheadFrames) recorded++
     }
 
     /**

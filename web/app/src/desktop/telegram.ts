@@ -61,7 +61,8 @@ function useBrowserTdlib(enabled: boolean): boolean | undefined {
     enabled: enabled && !isDesktop,
     staleTime: Infinity,
   });
-  return query.data;
+  // Not reached after a few tries: not offered, until the next time it's asked.
+  return query.data ?? (query.isError ? false : undefined);
 }
 
 /**
@@ -97,7 +98,7 @@ export function useTelegram(options: { start?: boolean } = {}): TelegramInfo | n
     });
   }, [host]);
   useEffect(() => {
-    if (options.start && host?.kind === 'browser' && browserReady) void resumeBrowserTelegram();
+    if (options.start && host?.kind === 'browser' && browserReady) void resumeBrowserTelegram().catch(() => undefined);
   }, [options.start, host, browserReady]);
   return query.data ?? null;
 }

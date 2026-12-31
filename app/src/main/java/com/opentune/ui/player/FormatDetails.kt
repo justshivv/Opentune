@@ -108,16 +108,19 @@ internal fun FormatDetailsDialog(song: Song?, format: AudioFormatInfo?, onDismis
     }
     // The other downloaded copy of this song, when one exists: the A/B
     // comparison lives where the question is asked, one tap, no picking.
-    val otherCopy = remember(song?.videoId, song?.title) {
-        val title = song?.title?.let { com.opentune.data.library.Duplicates.normalize(it) }
-        // Chapters of different books share a title; so can a chapter and a song.
-        if (title == null || com.opentune.data.download.spokenDownload(song.videoId)) null
-        else com.opentune.data.download.Downloads.entries.value.values
-            .filter { entry ->
-                entry.song.videoId != song?.videoId && !com.opentune.data.download.isSpoken(entry) &&
-                        com.opentune.data.library.Duplicates.normalize(entry.song.title) == title
-            }.firstNotNullOfOrNull { entry -> com.opentune.data.download.Downloads.fileFor(entry.song.videoId)?.takeIf { it != downloaded } }
-    }
+    // Over every download's title, so off the main thread.
+    val otherCopy = produceState<java.io.File?>(null, song?.videoId, song?.title) {
+        value = withContext(Dispatchers.Default) {
+            val title = song?.title?.let { com.opentune.data.library.Duplicates.normalize(it) }
+            // Chapters of different books share a title; so can a chapter and a song.
+            if (title == null || com.opentune.data.download.spokenDownload(song.videoId)) null
+            else com.opentune.data.download.Downloads.entries.value.values
+                .filter { entry ->
+                    entry.song.videoId != song?.videoId && !com.opentune.data.download.isSpoken(entry) &&
+                            com.opentune.data.library.Duplicates.normalize(entry.song.title) == title
+                }.firstNotNullOfOrNull { entry -> com.opentune.data.download.Downloads.fileFor(entry.song.videoId)?.takeIf { it != downloaded } }
+        }
+    }.value
     var compareVerdict by remember(song?.videoId) { mutableStateOf<String?>(null) }
     var comparing by remember(song?.videoId) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
