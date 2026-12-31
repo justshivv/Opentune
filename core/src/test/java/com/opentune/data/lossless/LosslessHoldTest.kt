@@ -45,6 +45,18 @@ class LosslessHoldTest {
         assertFalse(hold.holds { false })
     }
 
+    @Test fun itDoesntOutlastWhatItWasFor() {
+        hold.begin(onMobile = false)
+        now += 29 * 60_000
+        assertTrue(hold.holds { false })
+        // Still slow: it's kept from here.
+        hold.fetched(500_000, 10_000)
+        now += 29 * 60_000
+        assertTrue(hold.holds { false })
+        now += 60_000
+        assertFalse("another day, maybe another Wi-Fi", hold.holds { false })
+    }
+
     @Test fun aHiResFileNeedsAFasterConnection() {
         hold.begin(onMobile = true, kbps = 3_000)
         repeat(5) { minute(3_000) }
