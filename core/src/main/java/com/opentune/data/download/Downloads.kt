@@ -742,6 +742,8 @@ object Downloads {
     internal fun enqueueSmart(context: Context, song: Song) {
         if (!com.opentune.data.isYouTubeId(song.videoId)) return
         val rows = _entries.value
+        // Here already, as most of up to 500 are each time: no need to read every download's title to know.
+        if (rows[song.videoId]?.let { !it.smartDownload || it.state != DownloadState.FAILED } == true) return
         // Not the index kept in the background: the song queued just before this one may not be in it yet.
         val existing = DownloadCopies(rows.values).find(SongRef.of(song), rows)
         if (existing != null && (!existing.smartDownload || existing.state != DownloadState.FAILED)) return
