@@ -55,8 +55,9 @@ internal class GainGlide(
     /** The gain for the next frame, one glide step closer to the target. */
     fun next(): Float {
         if (value != target) {
-            value += (target - value) * alpha
-            if (abs(target - value) < SNAP_EPSILON) value = target
+            val next = value + (target - value) * alpha
+            // Also when the step is too small for the number to change, as it is at high sample rates.
+            value = if (next == value || abs(target - next) < SNAP_EPSILON) target else next
         }
         return value
     }

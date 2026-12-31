@@ -160,11 +160,13 @@ class LoudnessMeter(private val channels: Int, private val sampleRateHz: Int) {
         /**
          * How far to oversample for the true peak: 4x at 44.1 and 48 kHz and 2x at 88.2 and 96 kHz,
          * as BS.1770 asks 4x at 48 kHz. That is 176.4 kHz or more; 44.1 kHz material doesn't reach 192.
+         * Lower rates go as far as it takes to get there too: 8x at 22.05 kHz.
          */
         internal fun oversampling(rate: Int): Int = when {
             rate >= 176_400 -> 1
             rate >= 88_200 -> 2
-            else -> 4
+            rate >= 44_100 -> 4
+            else -> (176_400 + rate - 1) / rate
         }
 
         /**

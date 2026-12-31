@@ -462,7 +462,8 @@ internal class RoomSim(
 
         fun updateNotch(fs: Double, freqHz: Double, q: Double, gainDb: Double) {
             val a = 10.0.pow(gainDb / 40.0)
-            val w0 = 2 * PI * freqHz / fs
+            // Kept under half the sample rate: above it the filter runs away, into full-scale noise.
+            val w0 = 2 * PI * freqHz.coerceAtMost(0.45 * fs) / fs
             val alpha = sin(w0) / (2 * q)
             val cw = cos(w0)
             val a0 = 1 + alpha / a

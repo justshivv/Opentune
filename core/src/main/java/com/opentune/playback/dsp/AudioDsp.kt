@@ -532,6 +532,18 @@ private data class ChainConfig(
     /** The rack runs in series, or as a send with its send up. */
     val rackRuns: Boolean
         get() = rack?.anyEnabled == true && (mixer == null || mixer.rackSend > 0f)
+
+    /**
+     * The chain once the mixer stands down. A mixer set below full stays as a
+     * plain cut: its faders went with it, and the music got louder by itself
+     * whenever the phone was busy.
+     */
+    fun withoutMixer(): ChainConfig {
+        val m = mixer ?: return this
+        val heard = m.dry + (if (rackRuns) m.rackSend else 0f) + (if (mixerRoom) m.roomSend else 0f)
+        if (!heard.isFinite() || heard >= 1f) return copy(mixer = null)
+        return copy(mixer = null, loudnessDb = loudnessDb + 20f * kotlin.math.log10(heard.coerceAtLeast(0.1f)))
+    }
 }
 
 /**
@@ -557,10 +569,11 @@ private data class ChainConfig(
  * transient is the watchdog's to catch, not the steady plan's.
  */
 private fun chainBaseCanBoost(p: DspParams, config: ChainConfig): Boolean =
-    p.eqCanBoost(config.eqLevel)
+    p.eqCanBoost(config.eqLevel) || config.loudnessDb > 0f
 
 private fun chainBaseActive(p: DspParams, config: ChainConfig): Boolean =
     chainBaseCanBoost(p, config) ||
+        config.loudnessDb != 0f ||
         p.stageCount(config.eqLevel) > 0 ||
         p.preampGain(config.eqLevel) != 1f
 
@@ -647,9 +660,14 @@ internal fun planEngines(
         rack = rack.withoutDelayChorus()
         degraded += "rack time units"
     }
+    // A send turned all the way down silences what it feeds, also when the
+    // mixer itself isn't needed or stands down: left in, the rack or room came
+    // back in series, at full strength, the moment its slider reached zero.
+    val room = p.room.takeIf { p.mixer == null || p.mixer.roomSend > 0f }
+    if (p.mixer != null && p.mixer.rackSend <= 0f) rack = null
     val mixerWanted = p.mixer != null && (p.mixer.dry != 1f ||
             (p.mixer.rackSend > 0f && rack?.anyEnabled == true) ||
-            (p.mixer.roomSend > 0f && p.room != null && p.stemRoom == null))
+            (p.mixer.roomSend > 0f && room != null && p.stemRoom == null))
     var config = ChainConfig(
         crossfeed = p.crossfeed,
         stemRoom = p.stemRoom,
@@ -657,7 +675,7 @@ internal fun planEngines(
         rack = rack,
         mixer = if (mixerWanted) p.mixer else null,
         loudnessDb = p.loudnessDb,
-        room = p.room,
+        room = room,
         orbit = p.eightDPeriod > 0f || p.spacePeriod > 0f,
         spatialWiden = p.spatial,
         eqLevel = EqLevel.FULL,
@@ -666,14 +684,14 @@ internal fun planEngines(
         // The watchdog's first shed: the newer engines stand down
         // and the older chain plays on, so a pause is heard as the
         // engines resting, not as the sound stopping.
-        config = config.copy(
+        val unmixed = config.withoutMixer()
+        config = unmixed.copy(
             crossfeed = CrossfeedParams(),
             stemRoom = null,
             rack = null,
-            mixer = null,
             // A lift rests; a cut stays, at next to no cost. Without it the
             // music got louder by itself whenever the phone was busy.
-            loudnessDb = config.loudnessDb.coerceAtMost(0f),
+            loudnessDb = unmixed.loudnessDb.coerceAtMost(0f),
         )
         degraded += "engines shed"
     }
@@ -696,7 +714,7 @@ internal fun planEngines(
         .filter { it.ordinal < p.stemTier.ordinal }
         .sortedByDescending { it.ordinal }
     val ladder: List<Pair<String, (ChainConfig) -> ChainConfig>> = buildList {
-        add("mixer" to { c: ChainConfig -> c.copy(mixer = null) })
+        add("mixer" to { c: ChainConfig -> c.withoutMixer() })
         add("rack time units" to { c: ChainConfig ->
             c.copy(rack = c.rack?.withoutDelayChorus())
         })
@@ -1044,6 +1062,7 @@ class DspAudioProcessor : BaseAudioProcessor() {
         lastStemParams = null
         block = FloatArray(BLOCK_FRAMES * 2)
         applied = null
+        heardUntouched = false
         return inputAudioFormat
     }
 
@@ -1057,9 +1076,11 @@ class DspAudioProcessor : BaseAudioProcessor() {
         // gains glide to theirs, so dragging a band never clicks. The
         // first apply snaps: there is no sound to click against yet,
         // and a balance set hard right is hard right from sample one.
+        // Unless the song has been playing past the chain untouched:
+        // then the gains stand at neutral, and glide from there.
         val before = applied
-        val snap = before == null
-        if (snap || before.equalizer != p.equalizer || before.bassBoost != p.bassBoost ||
+        val snap = before == null && !heardUntouched
+        if (before == null || before.equalizer != p.equalizer || before.bassBoost != p.bassBoost ||
             before.clarity != p.clarity || appliedEqLevel != made.eqLevel
         ) {
             // The cascade the plan allows: a shed or re-admitted
@@ -1092,7 +1113,34 @@ class DspAudioProcessor : BaseAudioProcessor() {
     private val smoothing: Boolean
         get() = cascade?.fading == true ||
                 preampGlide?.settled == false || leftGlide?.settled == false ||
-                rightGlide?.settled == false || spatialGlide?.settled == false
+                rightGlide?.settled == false || spatialGlide?.settled == false ||
+                loudnessGain?.settled == false ||
+                // The stereo engines on their way out: cut short, the last
+                // effect switched off clicked, and its tail came back later.
+                (channels == 2 && (roomMix > 0f || stemMix > 0f || crossfeedEngine?.audible == true))
+
+    /** The stream has been heard without coming through here (the sink passed it on as it was). */
+    private var heardUntouched = false
+
+    /** The sink passed a buffer on untouched: the chain's history is no longer what's being heard. */
+    fun passedUntouched() {
+        heardUntouched = true
+        limiter?.stale()
+    }
+
+    /**
+     * The next song follows in the same format, without a gap: the chain plays on, so the
+     * limiter's few milliseconds and a room's tail run across the join. Only what was
+     * counted about the song before starts over.
+     */
+    fun nextSong() {
+        silentFrames = 0
+        silentFromUs = C.TIME_UNSET
+        heardSilentMs = 0L
+        // Each song gives the engines a fresh try, as a new format does.
+        watchdog?.reset()
+        watchdog?.grace(COLD_GRACE_MS)
+    }
 
     /** What a built mixer graph was built for; a change in any of it rebuilds. */
     private data class MixerGraphKey(
@@ -1147,7 +1195,7 @@ class DspAudioProcessor : BaseAudioProcessor() {
         planDegraded = made.degraded
         if (made.rack != rackConfigured) {
             made.rack?.let { studioRack?.configure(it) }
-            if (first) studioRack?.snapBypasses()
+            if (first && !heardUntouched) studioRack?.snapBypasses()
             rackConfigured = made.rack
         }
         if (made.stemRoom != null && (stemEngine == null || stemTierApplied != made.stemTier)) {
@@ -1234,7 +1282,7 @@ class DspAudioProcessor : BaseAudioProcessor() {
                 ReplayGainTags.MIN_GAIN_DB, ReplayGainTags.MAX_GAIN_DB,
             )
             loudnessGain?.setTarget(replayPart, made.loudnessDb - replayPart)
-            if (first) loudnessGain?.snap()
+            if (first && !heardUntouched) loudnessGain?.snap()
             loudnessTargetDb = made.loudnessDb
         }
         if (reportsPlan) {
@@ -1411,6 +1459,7 @@ class DspAudioProcessor : BaseAudioProcessor() {
                 }
             }
             out.flip()
+            limiter?.stale()
             // A paused watchdog counts blocks toward its cooldown even
             // when the chain it paused had nothing else to do.
             if (p.watchdog && channels > 0) {
@@ -1470,6 +1519,9 @@ class DspAudioProcessor : BaseAudioProcessor() {
                 }
                 if (!swapIdle) swap.process(frame)
                 processFrame(p)
+                // A plain level, whatever the layout: without it a mono
+                // file played at another loudness than the stereo one before.
+                loudnessGain?.processFrame(frame, channels)
                 limiter?.process(frame, limit)
                 if (!isFloat) dither16.nextFrame()
                 for (c in 0 until channels) {
@@ -1834,6 +1886,7 @@ class DspAudioProcessor : BaseAudioProcessor() {
     }
 
     override fun onFlush() {
+        heardUntouched = false
         silentFrames = 0
         silentFromUs = C.TIME_UNSET
         heardSilentMs = 0L

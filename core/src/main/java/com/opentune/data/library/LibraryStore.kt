@@ -594,6 +594,8 @@ object LibraryStore {
     const val UNDO_MS = 8_000L
     private var removals = 0L
     private val waiting = HashMap<Long, kotlinx.coroutines.Job>()
+    /** The playlists the waiting removals are in, by the removal's token. */
+    private val removingFrom = HashMap<Long, String>()
 
     /**
      * Takes the song at [index] out of playlist [id] here at once, and on
@@ -605,9 +607,11 @@ object LibraryStore {
         editPlaylist(id) { p -> p.copy(songs = p.songs.filterIndexed { i, _ -> i != index }) }
         val removed = Removed(id, index, gone, ++removals)
         if (isYouTubeId(gone.videoId)) {
+            removingFrom[removed.token] = id
             waiting[removed.token] = scope.launch {
                 kotlinx.coroutines.delay(UNDO_MS)
                 synchronized(this@LibraryStore) {
+                    removingFrom.remove(removed.token)
                     if (waiting.remove(removed.token) == null) return@launch
                     mirror(id) { remote -> PlaylistEdit(PlaylistEdit.Kind.REMOVE, id, remote, videoIds = listOf(gone.videoId), setVideoId = gone.setVideoId) }
                 }
@@ -623,6 +627,7 @@ object LibraryStore {
         val at = removed.index.coerceIn(0, p.songs.size)
         val songs = p.songs.toMutableList().apply { add(at, removed.song) }
         editPlaylist(removed.playlistId) { it.copy(songs = songs) }
+        removingFrom.remove(removed.token)
         val held = waiting.remove(removed.token)
         held?.cancel()
         if (held != null || !isYouTubeId(removed.song.videoId)) return
@@ -769,7 +774,8 @@ object LibraryStore {
      */
     @Synchronized
     internal fun applyRemote(id: String, remote: com.opentune.data.RemotePlaylist, followOrder: Boolean = true) {
-        if (PlaylistSync.isWaiting(id)) return
+        // A song just removed, still in its Undo time, is on YouTube Music yet: read back in, it returned.
+        if (PlaylistSync.isWaiting(id) || id in removingFrom.values) return
         val p = playlist(id)?.takeIf { it.remoteId != null } ?: return
         missing.seen(id, remote.songs.map { it.videoId })
         val merged = PlaylistMerge.pull(p, remote, followOrder) { missing.gone(id, it) }

@@ -42,6 +42,10 @@ import kotlinx.serialization.json.Json
 object SpotifySync {
     private const val TAG = "SpotifySync"
     private const val PARALLEL = 4
+    /** While the app is on screen, so the screen comes first: two when the listener asked for the sync, else one. */
+    private const val PARALLEL_SHOWN = 2
+    /** How often what was found is kept while a sync runs: the whole of it is written each time. */
+    private const val SAVE_EVERY_MS = 60_000L
     /** How often an automatic look for changes on Spotify is due. */
     private const val EVERY_MS = 6 * 60 * 60_000L
     /** After a failed look, automatic looks wait this long before trying again. */
@@ -161,7 +165,8 @@ object SpotifySync {
     private var reconnectTimer: Job? = null
     /** When a sync the listener asked for last succeeded; the manual floor reads it. */
     @Volatile private var lastManualSuccessAt = 0L
-    private var file: File? = null
+    private var file: com.opentune.data.SavedFile? = null
+    @Volatile private var savedAt = 0L
     /** YouTube Music's song for each Spotify song id found so far. */
     private val found = ConcurrentHashMap<String, SongRef>()
     /** When each Spotify song id was last searched for with nothing close enough found (see [spotifyMissStands]). */
@@ -182,10 +187,11 @@ object SpotifySync {
     val mixes: StateFlow<List<Mix>> = _mixes.asStateFlow()
 
     fun init(context: Context) {
-        val f = File(context.applicationContext.filesDir, "spotify-sync.json")
+        // Kept whole: closed in the middle of a save, it lost every song found, and the next sync looked for them all again.
+        val f = com.opentune.data.SavedFile(File(context.applicationContext.filesDir, "spotify-sync.json"), TAG)
         file = f
         loaded = scope.launch {
-            runCatching { json.decodeFromString(Saved.serializer(), f.readText()) }.getOrNull()?.let { saved ->
+            f.read<Saved?>(null) { json.decodeFromString(Saved.serializer(), it) }?.let { saved ->
                 creditsReset = saved.creditsReset
                 // Matches saved before credits were kept whole are searched
                 // again, so their credits come back whole; they are kept aside
@@ -517,7 +523,7 @@ object SpotifySync {
             } else {
                 LibraryStore.putSpotifyPlaylistRefs(list.id, list.name, songs, revision.takeIf { unasked.get() == 0 }, list.imageUrl)
             }
-            save(gen, _status.value.lastSynced)
+            if (android.os.SystemClock.elapsedRealtime() - savedAt >= SAVE_EVERY_MS) save(gen, _status.value.lastSynced)
         }
         // Only after the whole library was listed: a failed read must not empty Library.
         if (isCurrent(gen)) LibraryStore.dropSpotifyPlaylists(lists.mapTo(HashSet()) { it.id })
@@ -571,6 +577,14 @@ object SpotifySync {
      */
     internal suspend fun matchAll(items: List<SpotifyLibrary.Item>, onFailed: () -> Unit = {}): List<SongRef> = coroutineScope {
         val gate = Semaphore(PARALLEL)
+        val shownGate = Semaphore(PARALLEL_SHOWN)
+        val alone = Semaphore(1)
+        /** [search] behind what the listener is doing: fewer at once while the app is on screen. */
+        suspend fun quietly(ask: suspend () -> Song?): Song? {
+            val asked = synchronized(this@SpotifySync) { active?.trigger } == Trigger.MANUAL
+            val turn = if (!com.opentune.playback.AppOnScreen.shown.value) null else if (asked) shownGate else alone
+            return com.opentune.data.QuietWork.run { if (turn == null) ask() else turn.withPermit { ask() } }
+        }
         val now = System.currentTimeMillis()
         // Explicit songs are kept out of the answers then: not finding one says nothing of YouTube Music.
         fun hidden() = com.opentune.data.settings.AppSettings.library.value.hideExplicit
@@ -581,7 +595,7 @@ object SpotifySync {
                         var given = 0
                         val hid = hidden()
                         // An empty answer may be YouTube Music turning searches away, or part of one that failed.
-                        search(item.track) { given = it }.also { if (it == null && given > 0 && !hid && !hidden()) missed[item.uri] = now }
+                        quietly { search(item.track) { given = it } }.also { if (it == null && given > 0 && !hid && !hidden()) missed[item.uri] = now }
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
@@ -602,7 +616,8 @@ object SpotifySync {
     private fun save(gen: Long, lastSynced: Long) {
         if (!isCurrent(gen)) return
         val f = file ?: return
-        runCatching { f.writeText(json.encodeToString(Saved.serializer(), Saved(lastSynced, HashMap(found), _mixes.value, creditsReset, _status.value.lastAttempt, HashMap(missed), if (matcherReset) MATCHER else 0))) }
+        savedAt = android.os.SystemClock.elapsedRealtime()
+        runCatching { f.write(json.encodeToString(Saved.serializer(), Saved(lastSynced, HashMap(found), _mixes.value, creditsReset, _status.value.lastAttempt, HashMap(missed), if (matcherReset) MATCHER else 0))) }
             .onFailure { Log.w(TAG, "couldn't save", it) }
     }
 }

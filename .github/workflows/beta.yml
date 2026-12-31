@@ -91,6 +91,8 @@ jobs:
     needs: due
     if: needs.due.outputs.release == 'true'
     uses: ./.github/workflows/tdlib.yml
+    with:
+      ref: ${{ needs.due.outputs.sha }}
 
   beta:
     needs: [due, tdlib]
