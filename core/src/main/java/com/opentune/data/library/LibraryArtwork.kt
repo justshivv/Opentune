@@ -29,7 +29,20 @@ object LibraryArtwork {
     /** Each cover to keep, and whether it's of a page open now (kept even while saving data). */
     private val queue = Channel<Pair<String, Boolean>>(Channel.UNLIMITED)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    /**
+     * The library's covers already looked for since the app started. Each like or playlist edit
+     * hands over every cover in the library again, and each was hashed and looked up on the phone's
+     * storage every time.
+     */
+    private val seen = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    /** Bytes kept, once counted. Only the one coroutine that fetches touches it. */
+    private var keptBytes = -1L
     private const val MAX_BYTES = 200L * 1024 * 1024
+    /**
+     * How full the store gets from covers not being looked at. Past it they'd only push each other
+     * out: a big library fetched the same covers over and over.
+     */
+    private const val LIBRARY_BYTES = MAX_BYTES * 9 / 10
     private const val MAX_IMAGE_BYTES = 8L * 1024 * 1024
 
     fun init(context: Context) {
@@ -37,7 +50,10 @@ object LibraryArtwork {
         scope.launch {
             for ((url, opened) in queue) {
                 // Saving data since it was asked for: left for later, and asked for again next time.
-                try { if (opened || !DataPolicy.saving()) runCatching { fetch(url) } } finally { pending.remove(url) }
+                try {
+                    if (opened || (!DataPolicy.saving() && kept() < LIBRARY_BYTES)) runCatching { fetch(url) }
+                    if (DataPolicy.saving() || (local(url) == null && kept() < LIBRARY_BYTES)) seen.remove(url)
+                } finally { pending.remove(url) }
             }
         }
     }
@@ -48,8 +64,8 @@ object LibraryArtwork {
         if (dir == null) return
         if (!opened && DataPolicy.saving()) return
         scope.launch {
-        urls.filterNotNull().mapNotNull { it.artworkAt(PLAYER_ART_PX) }.distinct()
-            .filter { it.startsWith("https://") && local(it) == null }
+        urls.filterNotNull().distinct().mapNotNull { it.artworkAt(PLAYER_ART_PX) }.distinct()
+            .filter { it.startsWith("https://") && (seen.add(it) || opened) && local(it) == null }
             .forEach { if (pending.add(it)) queue.trySend(it to opened) }
         }
     }
@@ -101,13 +117,27 @@ object LibraryArtwork {
                 target.delete()
                 if (!tmp.renameTo(target)) return
             }
-            val files = dir?.listFiles()?.filter { !it.name.endsWith(".tmp") }.orEmpty().sortedBy { it.lastModified() }
-            var bytes = files.sumOf { it.length() }
-            for (file in files) {
-                if (bytes <= MAX_BYTES) break
-                val size = file.length()
-                if (file.delete()) bytes -= size
-            }
+            keptBytes = kept() + target.length()
+            if (keptBytes > MAX_BYTES) trim()
         } finally { tmp.delete() }
+    }
+
+    private fun files() = dir?.listFiles()?.filter { !it.name.endsWith(".tmp") }.orEmpty()
+
+    private fun kept(): Long {
+        if (keptBytes < 0) keptBytes = files().sumOf { it.length() }
+        return keptBytes
+    }
+
+    /** Deletes the oldest covers until there's some room again, so the next one needn't. */
+    private fun trim() {
+        val files = files().sortedBy { it.lastModified() }
+        var bytes = files.sumOf { it.length() }
+        for (file in files) {
+            if (bytes <= LIBRARY_BYTES) break
+            val size = file.length()
+            if (file.delete()) bytes -= size
+        }
+        keptBytes = bytes
     }
 }

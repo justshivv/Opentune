@@ -289,7 +289,7 @@ private fun playlistRows(
 @Composable
 fun LibraryScreen(contentPadding: PaddingValues, actions: SongActions, nav: LibraryNav) {
     val liked by LibraryStore.liked.collectAsState()
-    val finished by Downloads.done.collectAsState(Downloads.doneNow())
+    val finished by Downloads.done.collectAsState(remember { Downloads.doneNow() })
     val signedIn by AccountStore.signedIn.collectAsState()
     val account by AccountStore.account.collectAsState()
     val libraryUi by AppSettings.ui.collectAsState()
@@ -1453,10 +1453,14 @@ fun DownloadsScreen(contentPadding: PaddingValues, actions: SongActions, onBack:
     androidx.activity.compose.BackHandler(enabled = group != null) { opened = null }
     // The songs shown, which Play, Shuffle and a tap play: a group's, or all of them.
     var localOrder by remember { mutableStateOf<List<String>?>(null) }
-    val shownSongs = group?.entries ?: spoken ?: localOrder?.let { ids ->
-        val byId = list.associateBy { it.song.videoId }
-        ids.mapNotNull { byId[it] } + list.filter { it.song.videoId !in ids }
-    } ?: list
+    val reordered = remember(localOrder, list) {
+        localOrder?.let { ids ->
+            val byId = list.associateBy { it.song.videoId }
+            val placed = ids.toHashSet()
+            ids.mapNotNull { byId[it] } + list.filter { it.song.videoId !in placed }
+        }
+    }
+    val shownSongs = group?.entries ?: spoken ?: reordered ?: list
     val shownSorted = remember(shownSongs, order) {
         when (order) {
             com.opentune.ui.browse.ListOrder.A_TO_Z -> shownSongs.sortedBy { it.song.title.lowercase() }

@@ -234,7 +234,7 @@ object Downloads {
         private set
 
     /** Finished downloads; progress on others leaves it alone. */
-    val done: Flow<List<DownloadEntry>> = _entries.map(::finished).distinctUntilChanged()
+    val done: Flow<List<DownloadEntry>> = _entries.map(::finished).distinctUntilChanged().flowOn(Dispatchers.Default)
 
     private val _ready = MutableStateFlow(false)
     /** Whether the downloads kept on the phone have been read yet: before that, none listed means not read, not none. */

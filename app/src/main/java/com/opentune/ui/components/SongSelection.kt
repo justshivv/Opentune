@@ -135,7 +135,8 @@ fun SongSelectionBar(
         val liked by LibraryStore.liked.collectAsState()
         val inOrder = rows.filter { selection.picked.containsKey(it.first) }.map { it.second }
         val count = selection.picked.size
-        val allLiked = inOrder.isNotEmpty() && inOrder.all { s -> liked.any { it.videoId == s.videoId } }
+        val likedIds = remember(liked) { liked.mapTo(HashSet()) { it.videoId } }
+        val allLiked = inOrder.isNotEmpty() && inOrder.all { it.videoId in likedIds }
         Column(
             Modifier.fillMaxWidth()
                 .shadow(16.dp, RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp))

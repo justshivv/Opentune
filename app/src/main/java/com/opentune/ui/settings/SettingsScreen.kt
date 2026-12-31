@@ -950,7 +950,7 @@ private fun settingsSections(
     val signedIn by AccountStore.signedIn.collectAsState()
     val account by AccountStore.account.collectAsState()
     val accounts by AccountStore.accounts.collectAsState()
-    val done by Downloads.done.collectAsState(Downloads.doneNow())
+    val done by Downloads.done.collectAsState(remember { Downloads.doneNow() })
     var downloadQualityDialog by remember { mutableStateOf(false) }
     var downloadedPlaybackDialog by remember { mutableStateOf(false) }
     var lyricsSourcesDialog by remember { mutableStateOf(false) }
