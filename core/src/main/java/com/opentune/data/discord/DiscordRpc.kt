@@ -6,6 +6,8 @@ import android.os.Build
 import com.opentune.data.DebugLog as Log
 import com.opentune.data.Http
 import com.opentune.data.KeystoreSealer
+import java.security.MessageDigest
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -63,6 +65,67 @@ object DiscordRpc {
 
     /** Replaced in tests. */
     internal var gatewayUrl = "wss://gateway.discord.gg/?v=10&encoding=json"
+
+    /**
+     * One bounded account check after Discord refuses a sign-in: the HTTP
+     * status of GET /users/@me, or null when Discord didn't answer. No
+     * retry — a second ask teaches nothing the first didn't. Replaced in tests.
+     */
+    internal var probeMe: (String) -> Int? = { token ->
+        runCatching {
+            val client = Http.client.newBuilder()
+                .connectTimeout(5, TimeUnit.SECONDS)
+                .readTimeout(5, TimeUnit.SECONDS)
+                .callTimeout(5, TimeUnit.SECONDS)
+                .build()
+            val request = Request.Builder().url("$API/users/@me").header("Authorization", token).build()
+            client.newCall(request).execute().use { it.code }
+        }.getOrNull()
+    }
+
+    /**
+     * SHA-256 of a token Discord turned away at the gateway (4004). While it
+     * stands, that token never opens another gateway session — asking again
+     * with a refused sign-in only risks the account. Kept across restarts,
+     * cleared by a fresh sign-in or signing out. The hash, never the token.
+     */
+    @Volatile private var refusedHash: String? = null
+
+    private fun hashOf(token: String): String =
+        MessageDigest.getInstance("SHA-256").digest(token.toByteArray()).joinToString("") { "%02x".format(it) }
+
+    private fun isRefused(token: String): Boolean = refusedHash != null && refusedHash == hashOf(token)
+
+    internal fun forgetRefused() {
+        refusedHash = null
+        prefs?.edit()?.remove("refused")?.apply()
+    }
+
+    /**
+     * Discord hung up with 4004: this sign-in was refused. Latch the token
+     * first, so nothing rebuilds the gateway with it, then ask once whether
+     * the account itself is dead (401: forget it honestly) or alive but
+     * refused here (200: keep the name, never ask the gateway again). No
+     * answer either way keeps the account as it was.
+     */
+    private fun onRefused(token: String) {
+        val hash = hashOf(token)
+        _status.value = Status.Error
+        _problem.value = "Discord turned this sign-in away, so nothing shows on your profile. Connecting again may not help."
+        if (refusedHash == hash) return
+        refusedHash = hash
+        prefs?.edit()?.putString("refused", hash)?.apply()
+        scope.launch {
+            val code = probeMe(token)
+            Log.w(TAG, "Discord refused the sign-in (4004); account check: ${code ?: "no answer"}")
+            if (code == 401 && _account.value?.token == token) {
+                gateway = null
+                _account.value = null
+                _problem.value = "This Discord sign-in is no longer valid, so nothing shows on your profile. Connect again to keep showing your song."
+                prefs?.edit()?.remove("account")?.apply()
+            }
+        }
+    }
     private const val API = "https://discord.com/api/v10"
     /** The "Get OpenTune" button's page: the repository link the dashboard last set. */
     private val PROJECT_URL get() = com.opentune.data.config.RemoteConfig.current.github
@@ -118,6 +181,7 @@ object DiscordRpc {
         val p = context.getSharedPreferences("discord", Context.MODE_PRIVATE)
         prefs = p
         _enabled.value = p.getBoolean("enabled", true)
+        refusedHash = p.getString("refused", null)
         p.getString("card", null)?.let { saved ->
             runCatching {
                 val j = JSONObject(saved)
@@ -149,6 +213,10 @@ object DiscordRpc {
                 if (saved == null) p.edit().remove("account").apply()
                 else {
                     _account.value = saved
+                    if (isRefused(saved.token)) {
+                        _status.value = Status.Error
+                        _problem.value = "Discord turned this sign-in away, so nothing shows on your profile. Connecting again may not help."
+                    }
                     // The song that started before the account was read.
                     last?.let { update(it) }
                 }
@@ -176,6 +244,7 @@ object DiscordRpc {
             prefs?.edit()?.putString("account", sealer.seal(json.toString()))?.apply()
             _account.value = account
             _problem.value = null
+            forgetRefused()
             gateway?.close()
             gateway = null
             last?.let { update(it) }
@@ -189,6 +258,7 @@ object DiscordRpc {
         _account.value = null
         _status.value = Status.Off
         _problem.value = null
+        forgetRefused()
         prefs?.edit()?.remove("account")?.apply()
         sealer.forget()
     }
@@ -224,6 +294,8 @@ object DiscordRpc {
         _now.value = now
         val account = _account.value ?: return
         if (!_enabled.value) return
+        // A sign-in Discord turned away never opens another session.
+        if (isRefused(account.token)) return
         pending?.cancel()
         pending = scope.launch {
             // Nothing loaded at all: the card comes down, and the session
@@ -519,8 +591,7 @@ object DiscordRpc {
             if (code == 4004) {
                 // The token was refused: retrying with it never helps.
                 closed = true
-                _status.value = Status.Error
-                _problem.value = "Discord turned this sign-in away, so nothing shows on your profile. Connecting again may not help."
+                onRefused(token)
                 return
             }
             if (code == -1) forget()

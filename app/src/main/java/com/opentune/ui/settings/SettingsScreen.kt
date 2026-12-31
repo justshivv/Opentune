@@ -2984,13 +2984,15 @@ private fun settingsSections(
                     val who = discord
                     ServiceRow(
                         ServiceKind.Discord, "Discord",
-                        connectedAs = who?.let { com.opentune.i18n.Tr.f("Connected as {0}", it.name) },
+                        // While a problem stands the card isn't showing, so
+                        // never claim a connection; tapping starts a fresh sign-in.
+                        connectedAs = who?.takeIf { discordProblem == null }?.let { com.opentune.i18n.Tr.f("Connected as {0}", it.name) },
                         detail = when {
-                            who == null -> "Show the song you play on your Discord profile"
                             discordProblem != null -> discordProblem!!
+                            who == null -> "Show the song you play on your Discord profile"
                             else -> null
                         },
-                        onClick = { if (who == null) onOpenDiscord() }, chevron = false,
+                        onClick = { if (who == null || discordProblem != null) onOpenDiscord() }, chevron = false,
                         actions = listOf(ServiceAction("Disconnect", danger = true) { com.opentune.data.discord.DiscordRpc.signOut() }),
                         trailing = null,
                     )
