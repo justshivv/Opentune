@@ -36,6 +36,7 @@ val sharedFromCore = listOf(
     "com/opentune/data/AppLog.kt",
     "com/opentune/data/TrackIds.kt",
     "com/opentune/data/UnmeteredNetwork.kt",
+    "com/opentune/data/Seasons.kt",
     "com/opentune/data/settings/AppSettings.kt",
     // Output kinds, for the setting that keeps FLAC off a phone's speaker (never true on a desktop).
     "com/opentune/playback/AudioOutputs.kt",

@@ -216,7 +216,8 @@ internal val SETTINGS_CATEGORIES = listOf(
         "motion", "Motion and feel", "Dock, page animations, haptics and tips", AppIcons.Animation,
         listOf(
             "Dock" to listOf("Dock animation", "Dock lens", "Dock slides away", "Hide dock labels"),
-            "Pages and player" to listOf("Opening animation", "Page transitions", "Liquid song start"),
+            "Pages and player" to listOf("Opening animation", "Opening season", "Page transitions", "Liquid song start"),
+            "Winter and Christmas" to listOf("Snow in winter", "Santa at Christmas"),
             "Feel" to listOf("Haptic feedback", "Show tips", "Show tips again"),
         ),
     ),

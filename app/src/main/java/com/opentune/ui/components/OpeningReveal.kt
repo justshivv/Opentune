@@ -6,6 +6,8 @@ import androidx.compose.animation.core.Easing
 import androidx.compose.runtime.withFrameNanos
 import kotlinx.coroutines.delay
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.withInfiniteAnimationFrameNanos
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -75,9 +77,14 @@ val OPENING_FIELD = Color.Black
  * caller opens it once the app has mounted onto the shell, so Home's
  * sections and the publish freeze still release exactly at gate-open,
  * after the opening, as they did when the app mounted under the mark.
+ *
+ * With [season] the mark opens in it: snow, sun, leaves, flowers or rain round it on the field
+ * (see [SeasonScene]), and the settle takes [SEASON_SETTLE_MS] so there's time to see it. It's
+ * asked for as the screen draws, since the season is worked out while the first frame is on its
+ * way; one that comes late only starts later, and nothing waits for it.
  */
 @Composable
-internal fun OpeningReveal(onDive: (Float) -> Unit, onDone: () -> Unit, icon: com.opentune.ui.settings.AppIcon? = null, settleAtElapsedMs: Long? = null, gateOwnedByCaller: Boolean = false) {
+internal fun OpeningReveal(onDive: (Float) -> Unit, onDone: () -> Unit, icon: com.opentune.ui.settings.AppIcon? = null, settleAtElapsedMs: Long? = null, gateOwnedByCaller: Boolean = false, season: (() -> com.opentune.data.Season?)? = null) {
     val context = LocalContext.current
     LaunchedEffect(Unit) { com.opentune.data.OpeningTrace.noteReveal() }
     val density = LocalDensity.current
@@ -94,6 +101,15 @@ internal fun OpeningReveal(onDive: (Float) -> Unit, onDone: () -> Unit, icon: co
     val fullSize = remember { IntSize(MARK_VIEWPORT.toInt(), MARK_VIEWPORT.toInt()) }
     val baseScale = remember(density) { with(density) { 240.dp.toPx() } / MARK_VIEWPORT }
     val rimPx = remember(density) { with(density) { RIM.toPx() } }
+    val around = season?.invoke()
+    val scene = remember(around) { around?.let(::SeasonScene) }
+    // Seconds the season has been going; read only as the canvas draws.
+    val sceneTime = remember { mutableFloatStateOf(0f) }
+    if (scene != null) LaunchedEffect(scene) {
+        val first = withInfiniteAnimationFrameNanos { it }
+        while (true) withInfiniteAnimationFrameNanos { sceneTime.floatValue = (it - first) / 1e9f }
+    }
+    val settleMs = if (season == null) SETTLE_MS else SEASON_SETTLE_MS
     val settle = remember { Animatable(0f) }
     val dive = remember { Animatable(0f) }
     val done by rememberUpdatedState(onDone)
@@ -114,7 +130,7 @@ internal fun OpeningReveal(onDive: (Float) -> Unit, onDone: () -> Unit, icon: co
         // settles at once.
         settleAtElapsedMs?.let { awaitSettleDeadline(it) }
         com.opentune.data.OpeningTrace.mark(com.opentune.data.OpeningTrace.SETTLE_START)
-        runPhase(settle, SETTLE_MS, CubicBezierEasing(0.2f, 0f, 0f, 1f))
+        runPhase(settle, settleMs, CubicBezierEasing(0.2f, 0f, 0f, 1f))
         // Through the mark the camera gathers speed.
         com.opentune.data.OpeningTrace.mark(com.opentune.data.OpeningTrace.DIVE_START)
         runPhase(dive, DIVE_MS, CubicBezierEasing(0.6f, 0f, 0.85f, 0.35f)) { report(it) }
@@ -143,6 +159,8 @@ internal fun OpeningReveal(onDive: (Float) -> Unit, onDone: () -> Unit, icon: co
         val rimColor = androidx.compose.ui.graphics.lerp(Color.White, look?.rim ?: Color.White, discFade)
 
         drawRect(OPENING_FIELD, alpha = fade)
+        // Gone before the mark's edge passes over it, so the app comes up on a clear field.
+        scene?.run { draw(sceneTime.floatValue, 1f - smooth(0.2f, 0.7f, d), d) }
         // An edge that stays the same width on screen however big the icon gets.
         val rimStroke = Stroke(width = rimPx / s, join = StrokeJoin.Round)
         translate(center.x - MARK_VIEWPORT / 2f * s, center.y - MARK_VIEWPORT / 2f * s) {
@@ -257,6 +275,8 @@ private val RIM = 2.5.dp
 /** Settle (the glint) and dive together: 300 + 900 = 1,200ms of real time, no hold between. */
 private const val SETTLE_MS = 300
 private const val DIVE_MS = 900
+/** The settle with a season round the mark: long enough for the snow to be seen falling. */
+private const val SEASON_SETTLE_MS = 1_200
 /** Cached glint positions; one step is well under a frame's travel. */
 private const val GLINT_STEPS = 64
 /** How many times its size the mark grows to by the end of the dive, enough for its band to fill the screen. */
