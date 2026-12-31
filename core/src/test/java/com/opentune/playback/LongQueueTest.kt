@@ -74,8 +74,10 @@ class LongQueueTest {
             val landing = QueueLanding.of(size, start, 150)
             assertTrue(landing.head.count() <= 150 && start in landing.head)
             val queue = landing.head.toMutableList()
+            // Behind and before, each in one go: every change costs a walk through the whole queue.
+            assertTrue(landing.rest.size <= 2)
             for ((part, at) in landing.rest) {
-                assertTrue(part.count() in 1..150 && at <= queue.size)
+                assertTrue(!part.isEmpty() && at <= queue.size)
                 queue.addAll(at, part.toList())
             }
             assertEquals("$size from $start", (0 until size).toList(), queue)

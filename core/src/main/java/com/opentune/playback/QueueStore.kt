@@ -60,8 +60,7 @@ object QueueStore {
     internal fun trimmed(saved: Saved, max: Int = MAX_SONGS): Saved {
         if (saved.songs.size <= max) return saved
         val index = saved.index.coerceIn(saved.songs.indices)
-        // A few of the songs already played stay before it, for Previous; the rest are the ones to come.
-        val start = (index - PLAYED_KEPT).coerceIn(0, saved.songs.size - max)
+        val start = window(saved.songs.size, index, max).first
         return saved.copy(
             songs = saved.songs.subList(start, start + max).toList(),
             index = index - start,
@@ -69,6 +68,13 @@ object QueueStore {
             places = saved.places?.drop(start)?.take(max),
             order = saved.order?.let { ids -> saved.songs.subList(start, start + max).mapTo(HashSet()) { it.videoId }.let { kept -> ids.filter { it in kept } } },
         )
+    }
+
+    /** The places of a queue of [size] songs, at [index], that are kept: a few already played, for Previous, and the ones to come. */
+    internal fun window(size: Int, index: Int, max: Int = MAX_SONGS): IntRange {
+        if (size <= max) return 0 until size
+        val start = (index.coerceIn(0, size - 1) - PLAYED_KEPT).coerceIn(0, size - max)
+        return start until start + max
     }
 
     /**

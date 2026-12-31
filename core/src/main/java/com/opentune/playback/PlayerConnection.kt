@@ -785,7 +785,7 @@ class PlayerConnection(private val context: Context) {
             staysAhead = { if (mixesWithAll) !shuffled(it) else it.queueTier != QueueTier.AUTOPLAY })
         val firstMoved = placed.indices.firstOrNull { placed[it] !== upcoming[it] } ?: return
         controller.removeMediaItems(from + firstMoved, count)
-        placed.drop(firstMoved).chunked(QUEUE_CHUNK).forEach { controller.addMediaItems(it) }
+        addAll(controller, controller.mediaItemCount, placed.drop(firstMoved))
     }
 
     /** Puts the list's songs still to come back in their order; songs added since keep their places. */
@@ -801,12 +801,12 @@ class PlayerConnection(private val context: Context) {
     }
 
     /**
-     * Hands the player [items] as everything after the current song, in chunks for a long queue.
+     * Hands the player [items] as everything after the current song.
      * The song playing stays where it is and keeps playing.
      */
     private fun replaceAfter(controller: Player, from: Int, items: List<MediaItem>) {
         controller.removeMediaItems(from, controller.mediaItemCount)
-        items.chunked(QUEUE_CHUNK).forEach { controller.addMediaItems(it) }
+        addAll(controller, controller.mediaItemCount, items)
     }
 
     /**
@@ -984,7 +984,7 @@ class PlayerConnection(private val context: Context) {
     fun addToQueue(songs: List<Song>) = queueByHand(songs, next = false)
 
     /**
-     * A list goes in as a few big pieces. One song at a time, each of hundreds copied the whole
+     * A list goes in at once. One song at a time, each of hundreds copied the whole
      * queue on the main thread, and with Play next each changed which song comes next, so the
      * player started preparing every one of them: the app lagged for a minute.
      */
@@ -1005,13 +1005,19 @@ class PlayerConnection(private val context: Context) {
                 playAll(wanted)
                 return@launch
             }
-            // All in one go, so nothing can move the queue between two pieces.
-            var at = QueueTimeline.userInsertIndex(tiers(controller), shownIndex(controller), next)
-            items.chunked(QUEUE_CHUNK).forEach {
-                controller.addMediaItems(at, it)
-                at += it.size
-            }
+            addAll(controller, QueueTimeline.userInsertIndex(tiers(controller), shownIndex(controller), next), items)
         }
+    }
+
+    /**
+     * Puts [items] in the queue at [at] in one change: each costs a walk through the whole queue,
+     * so in pieces a long list held the app up many times over. A speaker still gets them in
+     * pieces, as each is sent to it.
+     */
+    private fun addAll(controller: Player, at: Int, items: List<MediaItem>) {
+        if (items.isEmpty()) return
+        if (!onSpeaker(controller)) return controller.addMediaItems(at, items)
+        items.chunked(QUEUE_CHUNK).forEachIndexed { i, part -> controller.addMediaItems(at + i * QUEUE_CHUNK, part) }
     }
 
     private fun queueByHand(song: Song, next: Boolean): Boolean {

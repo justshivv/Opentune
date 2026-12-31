@@ -221,6 +221,7 @@ class PlaybackService : MediaLibraryService() {
     private val tailDsp = DspAudioProcessor()
     private var audioManager: AudioManager? = null
     private val startupSelections = ConcurrentHashMap<String, StartupSelection>()
+    private val startupTokens = java.util.concurrent.atomic.AtomicLong(System.currentTimeMillis())
 
     private var discordJob: Job? = null
 
@@ -530,7 +531,9 @@ class PlaybackService : MediaLibraryService() {
             override fun createMediaSource(mediaItem: MediaItem): MediaSource {
                 val input = mediaItem.localConfiguration?.uri ?: return sources.createMediaSource(mediaItem)
                 if (videoIdOf(input) == null) return sources.createMediaSource(mediaItem)
-                val addonKey = externalStreamKeyOf(input)
+                // Most of a queue: a song's bare address, with nothing in it to read.
+                val bare = input.encodedQuery == null
+                val addonKey = if (bare) null else externalStreamKeyOf(input)
                 val addon = addonKey?.let { ExternalStreams.get(mediaItem.mediaId, it) }?.takeIf { it.addonId != null }
                 if (addon != null) {
                     val http = androidx.media3.datasource.okhttp.OkHttpDataSource.Factory(com.opentune.data.addons.AddonHttp.mediaClient)
@@ -557,9 +560,9 @@ class PlaybackService : MediaLibraryService() {
                         .setFlags(androidx.media3.datasource.cache.CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
                     return FineLoadingSources(data).createMediaSource(mediaItem.buildUpon().setMimeType(addon.mimeType).build())
                 }
-                val uri = withoutStartup(input)
+                val uri = if (bare) input else withoutStartup(input)
                 val id = videoIdOf(uri) ?: return sources.createMediaSource(mediaItem)
-                if (isVideoUri(uri)) {
+                if (!bare && isVideoUri(uri)) {
                     // Video mode: the song's own audio on the rendition it is on
                     // (see audioUriFor — an upgraded song keeps its upgrade under
                     // the picture), chosen by this same factory so its usual
@@ -583,10 +586,10 @@ class PlaybackService : MediaLibraryService() {
                         videoSide, audioSide,
                     )
                 }
-                if (!isYouTubeId(id) || Podcasts.isEpisode(id) || externalStreamKeyOf(uri) != null ||
-                    uri.getQueryParameter("fallback") == "youtube") return sources.createMediaSource(mediaItem)
-                if (!isVideoOnlyUri(uri)) mediaItem.offlineCopy()?.let { return sources.createMediaSource(it) }
-                val token = java.util.UUID.randomUUID().toString()
+                if (!isYouTubeId(id) || Podcasts.isEpisode(id) || !bare && (externalStreamKeyOf(uri) != null ||
+                    uri.getQueryParameter("fallback") == "youtube")) return sources.createMediaSource(mediaItem)
+                if (bare || !isVideoOnlyUri(uri)) mediaItem.offlineCopy()?.let { return sources.createMediaSource(it) }
+                val token = "s${startupTokens.incrementAndGet()}"
                 val tagged = uri.buildUpon().appendQueryParameter("startup", token).build()
                 // Lossless for the song playing now, and for the next two readied ahead with Preload
                 // upcoming songs on (see prefetchAhead): any other song ExoPlayer opens early starts on
@@ -1408,15 +1411,18 @@ class PlaybackService : MediaLibraryService() {
 
     /** The queue as [QueueStore] keeps it: the songs, each one's part of the queue, the place, shuffle and repeat. */
     private fun savedQueue(player: Player): QueueStore.Saved {
-        val items = (0 until player.mediaItemCount).map { player.getMediaItemAt(it) }
+        // Only the songs that will be kept are read: this runs on the main thread after every song.
+        val kept = QueueStore.window(player.mediaItemCount, player.currentMediaItemIndex)
+        val items = kept.map { player.getMediaItemAt(it) }
+        val index = player.currentMediaItemIndex - kept.first
         val tiers = items.map { it.queueTier }
         return QueueStore.Saved(
-            items.map { SongRef.of(it.toSong()) }, player.currentMediaItemIndex, player.currentPosition,
-            source = items.getOrNull(player.currentMediaItemIndex)?.queueSource ?: items.firstNotNullOfOrNull { it.queueSource },
+            items.map { SongRef.of(it.toSong()) }, index, player.currentPosition,
+            source = items.getOrNull(index)?.queueSource ?: items.firstNotNullOfOrNull { it.queueSource },
             tiers = tiers.takeIf { t -> t.any { it != QueueTier.CONTEXT } },
             shuffle = player.shuffleModeEnabled || CarQueue.shuffling(player),
             mixed = !player.shuffleModeEnabled && CarQueue.shuffling(player),
-            order = CarQueue.order(),
+            order = CarQueue.order()?.let { ids -> if (items.size == player.mediaItemCount) ids else items.mapTo(HashSet()) { it.mediaId }.let { here -> ids.filter { it in here } } },
             places = items.map { it.albumSpot.run { trackNumber?.takeIf { n -> n > 0 } ?: listPosition } }.takeIf { p -> p.any { it != null } },
             repeat = player.repeatMode,
         )
@@ -2679,9 +2685,9 @@ class PlaybackService : MediaLibraryService() {
         if (player.shuffleModeEnabled || player.repeatMode == Player.REPEAT_MODE_ONE) return
         val from = player.currentMediaItemIndex + 2
         if (from >= player.mediaItemCount - 1) return
-        val head = (0 until from).map { player.getMediaItemAt(it).toSong() }
+        if ((from until player.mediaItemCount).count { player.getMediaItemAt(it).queueTier == QueueTier.AUTOPLAY } < 2) return
+        val head = (maxOf(0, from - QueueEngine.ARTIST_GAP) until from).map { player.getMediaItemAt(it).toSong() }
         val tail = (from until player.mediaItemCount).map { player.getMediaItemAt(it).toSong() }
-        if (tail.count { it.queueTier == QueueTier.AUTOPLAY } < 2) return
         val records = History.records.value
         val liked = LibraryStore.liked.value
         steerJob?.cancel()
@@ -2715,7 +2721,7 @@ class PlaybackService : MediaLibraryService() {
             if (!skipped) return@launch
             val target = styleTarget(player)
             val order = withContext(Dispatchers.Default) {
-                QueueEngine.steer(tail, com.opentune.data.reco.TasteModel.Taste.now(records, liked), head.takeLast(QueueEngine.ARTIST_GAP), target)
+                QueueEngine.steer(tail, com.opentune.data.reco.TasteModel.Taste.now(records, liked), head, target)
             } ?: return@launch
             if (!unchanged()) return@launch
             // Moved into place one at a time, so each song keeps its item (and what's loaded of it).

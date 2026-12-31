@@ -58,7 +58,10 @@ internal class QueueView {
 
 /**
  * How a long list goes to the player: [head], with the song to start on in it, goes at once, and
- * [rest] follows in parts, each as the list's songs and where they go in the player's queue then.
+ * [rest] follows, each part as the list's songs and where they go in the player's queue then.
+ * What comes behind is one part and what comes before another: each change to the queue costs a
+ * walk through all of it (the media session hands the whole queue to the system again), so 2,500
+ * songs landing 150 at a time stuttered for over a second.
  * A song far down a list used to take every song before it along in the head, thousands of them
  * built and handed over on the main thread while the app stood still.
  */
@@ -77,9 +80,11 @@ internal class QueueLanding(val head: IntRange, val rest: List<Part>) {
             // As ever for a song near the top: the list's first part, whole.
             val from = if (start < chunk || !frontWaits) 0 else start - BEFORE
             val head = from until minOf(maxOf(from + chunk, start + 1), size)
-            val after = (head.last + 1 until size step chunk).map { Part(it until minOf(it + chunk, size), it - from) }
-            // What comes before goes in last, nearest part first, each to the front.
-            val before = (from downTo 1 step chunk).map { Part(maxOf(it - chunk, 0) until it, 0) }
+            // A speaker is sent its songs over the network, a part at a time.
+            val part = if (frontWaits) size else chunk
+            val after = (head.last + 1 until size step part).map { Part(it until minOf(it + part, size), it - from) }
+            // What comes before goes in last, to the front.
+            val before = if (from > 0) listOf(Part(0 until from, 0)) else emptyList()
             return QueueLanding(head, after + before)
         }
     }
