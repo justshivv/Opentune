@@ -977,6 +977,43 @@ class PlayerConnection(private val context: Context) {
     /** Queues [song] after the other songs queued by hand, ahead of the rest of the list and autoplay. */
     fun addToQueue(song: Song) { queueByHand(song, next = false) }
 
+    /** [playNext] for a whole list, which plays next in its own order. */
+    fun playNext(songs: List<Song>) = queueByHand(songs, next = true)
+
+    /** [addToQueue] for a whole list. */
+    fun addToQueue(songs: List<Song>) = queueByHand(songs, next = false)
+
+    /**
+     * A list goes in as a few big pieces. One song at a time, each of hundreds copied the whole
+     * queue on the main thread, and with Play next each changed which song comes next, so the
+     * player started preparing every one of them: the app lagged for a minute.
+     */
+    private fun queueByHand(songs: List<Song>, next: Boolean) {
+        if (controller == null) return
+        val wanted = songs.filterNot(::hidden)
+        if (wanted.size < 2) {
+            wanted.firstOrNull()?.let { queueByHand(it, next) }
+            return
+        }
+        scope.launch {
+            // Built off the main thread: a downloaded song's item looks at its file.
+            val items = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                wanted.map { it.copy(queueTier = QueueTier.USER).toMediaItem() }
+            }
+            val controller = controller ?: return@launch
+            if (controller.mediaItemCount == 0) {
+                playAll(wanted)
+                return@launch
+            }
+            // All in one go, so nothing can move the queue between two pieces.
+            var at = QueueTimeline.userInsertIndex(tiers(controller), shownIndex(controller), next)
+            items.chunked(QUEUE_CHUNK).forEach {
+                controller.addMediaItems(at, it)
+                at += it.size
+            }
+        }
+    }
+
     private fun queueByHand(song: Song, next: Boolean): Boolean {
         val controller = controller ?: return true
         if (hidden(song)) return false

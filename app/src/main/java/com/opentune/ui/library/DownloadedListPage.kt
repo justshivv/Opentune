@@ -281,7 +281,7 @@ fun DownloadedListScreen(
                 com.opentune.ui.components.SongSelectionBar(
                     selection,
                     rows = shown.map { it.song.videoId to it.song },
-                    onAddToQueue = { picked -> picked.forEach(actions.addToQueue) },
+                    onAddToQueue = { picked -> actions.addAllToQueue(picked) },
                     modifier = Modifier.align(Alignment.TopCenter),
                     onRemove = { ids ->
                         Downloads.removeIds(context, ids.mapNotNull { resolved[it]?.song?.videoId }.toSet() + ids)
@@ -570,8 +570,8 @@ private fun DownloadedListMoreSheet(
         val close: () -> Unit = { card?.close() ?: onDismiss() }
         Column {
             if (songs.isNotEmpty()) {
-                MenuRow(ImageVector.vectorResource(AppIcons.PlaylistPlay), "Play next") { close(); songs.asReversed().forEach(actions.playNext) }
-                MenuRow(ImageVector.vectorResource(AppIcons.QueueMusic), "Add to queue") { close(); songs.forEach(actions.addToQueue) }
+                MenuRow(ImageVector.vectorResource(AppIcons.PlaylistPlay), "Play next") { close(); actions.playNextAll(songs) }
+                MenuRow(ImageVector.vectorResource(AppIcons.QueueMusic), "Add to queue") { close(); actions.addAllToQueue(songs) }
                 MenuRow(ImageVector.vectorResource(AppIcons.PlaylistAdd), if (kind == "Album") "Add album to playlist" else "Add all to playlist") { adding = true }
             }
             when (source) {

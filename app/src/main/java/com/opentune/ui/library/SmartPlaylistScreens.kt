@@ -411,7 +411,7 @@ internal fun SmartPlaylistPage(
                 com.opentune.ui.components.SongSelectionBar(
                     selection,
                     rows = songs.map { it.videoId to it },
-                    onAddToQueue = { picked -> picked.forEach(actions.addToQueue) },
+                    onAddToQueue = { picked -> actions.addAllToQueue(picked) },
                     modifier = Modifier.align(Alignment.TopCenter),
                 )
             }) {
@@ -637,8 +637,8 @@ private fun SmartMoreSheet(
         Column {
             com.opentune.ui.components.MenuRow(ImageVector.vectorResource(AppIcons.Tune), "Edit rules") { close(onEdit) }
             if (songs.isNotEmpty()) {
-                com.opentune.ui.components.MenuRow(ImageVector.vectorResource(AppIcons.PlaylistPlay), "Play next") { close { songs.asReversed().forEach(actions.playNext) } }
-                com.opentune.ui.components.MenuRow(ImageVector.vectorResource(AppIcons.QueueMusic), "Add to queue") { close { songs.forEach(actions.addToQueue) } }
+                com.opentune.ui.components.MenuRow(ImageVector.vectorResource(AppIcons.PlaylistPlay), "Play next") { close { actions.playNextAll(songs) } }
+                com.opentune.ui.components.MenuRow(ImageVector.vectorResource(AppIcons.QueueMusic), "Add to queue") { close { actions.addAllToQueue(songs) } }
                 com.opentune.ui.components.MenuRow(ImageVector.vectorResource(AppIcons.PlaylistAdd), "Save as playlist", summary = "A copy that keeps these songs as they are now") { close(onSaveAsPlaylist) }
                 com.opentune.ui.components.MenuRow(ImageVector.vectorResource(AppIcons.Share), "Share") { close(onShare) }
             }

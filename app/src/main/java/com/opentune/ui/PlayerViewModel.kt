@@ -390,6 +390,14 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
     fun playNext(song: Song) { if (!toRoom(song) && !remotePick { Connect.playNextOnRemote(listOf(song)) }) player.playNext(song) }
     fun addToQueue(song: Song) { if (!toRoom(song) && !remotePick { Connect.addToQueueOnRemote(listOf(song)) }) player.addToQueue(song) }
+    fun playNextAll(songs: List<Song>) {
+        val mine = songs.filterNot(::toRoom)
+        if (!remotePick { Connect.playNextOnRemote(mine) }) player.playNext(mine)
+    }
+    fun addAllToQueue(songs: List<Song>) {
+        val mine = songs.filterNot(::toRoom)
+        if (!remotePick { Connect.addToQueueOnRemote(mine) }) player.addToQueue(mine)
+    }
     // While another of the person's devices plays, these act on it (see Connect);
     // in someone else's room they go to the host instead (see Together.intercept).
     fun togglePlayPause() { if (!Connect.togglePlayPause() && !Together.intercept(Together.Control.PlayPause)) player.togglePlayPause() }
