@@ -4891,5 +4891,9 @@
   "Remove 1 copy": "1 件のコピーを削除",
   "Remove {0} copies": "{0} 件のコピーを削除",
   "Tap a copy to keep or remove it": "コピーをタップして残すか削除するかを選びます",
-  "{0} songs appear more than once": "{0} 曲が重複しています"
+  "{0} songs appear more than once": "{0} 曲が重複しています",
+  "Get beta versions": "ベータ版を受け取る",
+  "New features early, with more bugs": "新機能をいち早く。ただし不具合は多めです",
+  "Turn on beta versions?": "ベータ版をオンにしますか？",
+  "Betas bring new features early and may have bugs. Turning this off keeps the beta you have until a newer full version is out.": "ベータ版は新機能をいち早く届けますが、不具合がある場合があります。オフにしても、より新しい正式版が出るまで今のベータ版のままです。"
 }

@@ -4891,5 +4891,9 @@
   "Remove 1 copy": "1 کاپی ہٹائیں",
   "Remove {0} copies": "{0} کاپیاں ہٹائیں",
   "Tap a copy to keep or remove it": "رکھنے یا ہٹانے کے لیے کاپی پر ٹیپ کریں",
-  "{0} songs appear more than once": "{0} گانے ایک سے زیادہ بار ہیں"
+  "{0} songs appear more than once": "{0} گانے ایک سے زیادہ بار ہیں",
+  "Get beta versions": "بیٹا ورژن حاصل کریں",
+  "New features early, with more bugs": "نئی خصوصیات پہلے، مگر زیادہ خرابیوں کے ساتھ",
+  "Turn on beta versions?": "بیٹا ورژن آن کریں؟",
+  "Betas bring new features early and may have bugs. Turning this off keeps the beta you have until a newer full version is out.": "بیٹا میں نئی خصوصیات پہلے ملتی ہیں اور خرابیاں ہو سکتی ہیں۔ اسے بند کرنے پر نیا مکمل ورژن آنے تک آپ کا بیٹا برقرار رہے گا۔"
 }

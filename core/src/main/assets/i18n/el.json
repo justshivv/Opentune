@@ -4891,5 +4891,9 @@
   "Remove 1 copy": "Αφαίρεση 1 αντιγράφου",
   "Remove {0} copies": "Αφαίρεση {0} αντιγράφων",
   "Tap a copy to keep or remove it": "Πάτησε ένα αντίγραφο για να το κρατήσεις ή να το αφαιρέσεις",
-  "{0} songs appear more than once": "{0} τραγούδια εμφανίζονται πάνω από μία φορά"
+  "{0} songs appear more than once": "{0} τραγούδια εμφανίζονται πάνω από μία φορά",
+  "Get beta versions": "Λήψη δοκιμαστικών εκδόσεων",
+  "New features early, with more bugs": "Νέες λειτουργίες νωρίτερα, με περισσότερα σφάλματα",
+  "Turn on beta versions?": "Ενεργοποίηση δοκιμαστικών εκδόσεων;",
+  "Betas bring new features early and may have bugs. Turning this off keeps the beta you have until a newer full version is out.": "Οι εκδόσεις beta φέρνουν νέες λειτουργίες νωρίτερα και μπορεί να έχουν σφάλματα. Αν το απενεργοποιήσετε, η beta που έχετε θα παραμείνει μέχρι να βγει νεότερη πλήρης έκδοση."
 }

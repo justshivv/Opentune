@@ -244,7 +244,7 @@ internal val SETTINGS_CATEGORIES = listOf(
     SettingsCategory(
         "updates", "Updates", "What's new and checking for new versions", AppIcons.Update,
         listOf(
-            "Updates" to listOf("What's new", "Check for updates", "Check for updates automatically"),
+            "Updates" to listOf("What's new", "Check for updates", "Check for updates automatically", "Get beta versions"),
         ),
     ),
     SettingsCategory(

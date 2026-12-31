@@ -4891,5 +4891,9 @@
   "Remove 1 copy": "1 പകർപ്പ് നീക്കം ചെയ്യുക",
   "Remove {0} copies": "{0} പകർപ്പുകൾ നീക്കം ചെയ്യുക",
   "Tap a copy to keep or remove it": "നിലനിർത്താനോ നീക്കം ചെയ്യാനോ പകർപ്പിൽ ടാപ്പ് ചെയ്യുക",
-  "{0} songs appear more than once": "{0} പാട്ടുകൾ ഒന്നിലധികം തവണയുണ്ട്"
+  "{0} songs appear more than once": "{0} പാട്ടുകൾ ഒന്നിലധികം തവണയുണ്ട്",
+  "Get beta versions": "ബീറ്റ പതിപ്പുകൾ നേടുക",
+  "New features early, with more bugs": "പുതിയ ഫീച്ചറുകൾ നേരത്തെ, കൂടുതൽ ബഗുകളോടെ",
+  "Turn on beta versions?": "ബീറ്റ പതിപ്പുകൾ ഓണാക്കണോ?",
+  "Betas bring new features early and may have bugs. Turning this off keeps the beta you have until a newer full version is out.": "ബീറ്റകൾ പുതിയ ഫീച്ചറുകൾ നേരത്തെ എത്തിക്കുന്നു, ബഗുകൾ ഉണ്ടാകാം. ഇത് ഓഫാക്കിയാലും പുതിയ പൂർണ്ണ പതിപ്പ് വരുന്നതുവരെ നിങ്ങളുടെ ബീറ്റ നിലനിൽക്കും."
 }

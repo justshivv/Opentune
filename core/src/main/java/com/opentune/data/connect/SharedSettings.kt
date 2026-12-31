@@ -97,7 +97,7 @@ object SharedSettings {
      *   this device can draw), materialLook and materialSnapshot (tied to dynamicColor),
      *   recognizeOverApps, hideDeviceVolumeBar, solidSystemBars, hideNavigationBarOnLyrics,
      *   hideStatusBarOnLyrics, keepScreenOnLyrics, hapticStrength (Android's own), wideLayout and
-     *   sidePlayer (the window's size), welcome, checkForUpdates, countUsage (each install's own)
+     *   sidePlayer (the window's size), welcome, checkForUpdates, betaUpdates, countUsage (each install's own)
      *   and glassStyleVersion.
      * - library: localFolder, localTree, localTreeName, filterNonMusic (this device's own files),
      *   songCacheMb, cachePlaylists, downloadWifiOnly, smartDownloads, smartDownloadLimit,
@@ -171,6 +171,7 @@ object SharedSettings {
                 sidePlayer = u.sidePlayer,
                 welcome = u.welcome,
                 checkForUpdates = u.checkForUpdates,
+                betaUpdates = u.betaUpdates,
                 countUsage = u.countUsage,
                 glassStyleVersion = u.glassStyleVersion,
             ),

@@ -4891,5 +4891,9 @@
   "Remove 1 copy": "นำสำเนาออก 1 รายการ",
   "Remove {0} copies": "นำสำเนาออก {0} รายการ",
   "Tap a copy to keep or remove it": "แตะสำเนาเพื่อเก็บไว้หรือนำออก",
-  "{0} songs appear more than once": "มี {0} เพลงที่ซ้ำกัน"
+  "{0} songs appear more than once": "มี {0} เพลงที่ซ้ำกัน",
+  "Get beta versions": "รับรุ่นเบต้า",
+  "New features early, with more bugs": "ได้ฟีเจอร์ใหม่ก่อน แต่มีบั๊กมากกว่า",
+  "Turn on beta versions?": "เปิดรุ่นเบต้าไหม",
+  "Betas bring new features early and may have bugs. Turning this off keeps the beta you have until a newer full version is out.": "รุ่นเบต้าให้ฟีเจอร์ใหม่ก่อนและอาจมีบั๊ก หากปิด คุณจะใช้เบต้าที่มีอยู่ต่อจนกว่าจะมีรุ่นเต็มที่ใหม่กว่า"
 }

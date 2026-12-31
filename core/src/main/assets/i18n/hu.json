@@ -4891,5 +4891,9 @@
   "Remove 1 copy": "1 másolat eltávolítása",
   "Remove {0} copies": "{0} másolat eltávolítása",
   "Tap a copy to keep or remove it": "Koppints egy másolatra a megtartásához vagy eltávolításához",
-  "{0} songs appear more than once": "{0} dal többször is szerepel"
+  "{0} songs appear more than once": "{0} dal többször is szerepel",
+  "Get beta versions": "Béta verziók letöltése",
+  "New features early, with more bugs": "Új funkciók hamarabb, több hibával",
+  "Turn on beta versions?": "Bekapcsolja a béta verziókat?",
+  "Betas bring new features early and may have bugs. Turning this off keeps the beta you have until a newer full version is out.": "A béták hamarabb hoznak új funkciókat, és lehetnek bennük hibák. Ha kikapcsolja, a meglévő béta megmarad, amíg újabb teljes verzió nem jelenik meg."
 }
