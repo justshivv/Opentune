@@ -29,7 +29,7 @@ class PodcastTranscriptsTest {
         assertEquals("ends where the next word starts", first.words[2].startMs, first.words[1].endMs)
         assertEquals("Tady je podcast Kecia politika 292.", lines[1].text)
         // The empty captions between the shown ones leave no blank lines, and lines don't overlap.
-        assertTrue(lines.all { it.text.isNotBlank() && it.text.length <= 70 })
+        assertTrue(lines.all { it.text.isNotBlank() && it.text.length <= 120 })
         lines.zipWithNext().forEach { (a, b) -> assertTrue("${a.text} / ${b.text}", a.endMs <= b.startMs) }
     }
 
@@ -42,11 +42,11 @@ Preston Stewart</p>
             <p t="12000" d="3000">Here we go.</p>
             </body></timedtext>"""
         val lines = PodcastTranscripts.lines(xml)
-        // Too long for one line together, so the sentence goes over two.
-        assertEquals(listOf("- The following is a conversation with Preston Stewart", "about the war & its drones.", "Here we go."), lines.map { it.text })
+        // The sentence's two captions are one line.
+        assertEquals(listOf("- The following is a conversation with Preston Stewart about the war & its drones.", "Here we go."), lines.map { it.text })
         assertFalse(lines.first().wordSynced)
         assertEquals(140L, lines.first().startMs)
-        assertEquals("the words are spread over each caption's own time", 4180L, lines[1].words.first().startMs)
+        assertEquals("the words are spread over each caption's own time", 4180L, lines.first().words.first { it.text.startsWith("about") }.startMs)
     }
 
     @Test fun anotherSpeakerStartsALineAndDatesDontEndSentences() {
@@ -57,6 +57,34 @@ Preston Stewart</p>
         val lines = PodcastTranscripts.lines(xml)
         assertEquals(listOf("Bylo to v neděli 15. listopadu.", "No", "je to tak."), lines.map { it.text })
         assertEquals(2000L, lines[2].startMs)
+    }
+
+    private fun words(text: String) = text.split(' ').mapIndexed { i, w -> "<s t=\"${i * 200}\"> $w</s>" }
+        .joinToString("", "<timedtext format=\"3\"><body><p t=\"0\" d=\"20000\" w=\"1\">", "</p></body></timedtext>")
+    private fun lineTexts(text: String) = PodcastTranscripts.lines(words(text)).map { it.text }
+
+    private val sentence = "Time passes and they are too busy playing some silly game to check any of their text messages."
+    private val long = "I try to keep my thoughts focused on hoping they're just having a good time and too busy playing some silly game to check their text messages."
+
+    @Test fun aSentenceIsLetFinish() {
+        assertEquals(listOf(sentence), lineTexts(sentence))
+    }
+
+    @Test fun aSentenceTooLongForALineIsSplitEvenly() {
+        val lines = lineTexts(long)
+        assertEquals(2, lines.size)
+        assertEquals(long, lines.joinToString(" "))
+        assertTrue(lines.toString(), lines.all { it.length in 55..90 })
+    }
+
+    @Test fun severalSentencesShareALineOnlyUpToTheShorterLimit() {
+        assertEquals(listOf("Yes. It was a really good day."), lineTexts("Yes. It was a really good day."))
+        assertEquals(listOf("Yes.", sentence), lineTexts("Yes. $sentence"))
+    }
+
+    @Test fun wordsThatEndNoSentenceKeepTheShorterLimit() {
+        val lines = lineTexts(long.dropLast(1))
+        assertTrue(lines.toString(), lines.size == 2 && lines.all { it.length <= 70 })
     }
 
     @Test fun thePodcastsOwnLanguageIsChosenNotTheFirstListed() {
