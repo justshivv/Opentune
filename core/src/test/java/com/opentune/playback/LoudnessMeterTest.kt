@@ -123,9 +123,15 @@ class LoudnessMeterTest {
         assertEquals(1.0, LoudnessMeter.channelWeight(8, 2), 0.0)
     }
 
+    @Test fun lowRatesAreOversampledAsFarAsTheOthers() {
+        for (rate in listOf(8_000, 11_025, 16_000, 22_050, 24_000, 32_000, 44_100, 48_000, 96_000)) {
+            assertEquals("$rate Hz", true, LoudnessMeter.oversampling(rate) * rate >= 176_400)
+        }
+    }
+
     /** Points that can't raise the peak are skipped: the figure is still the one of working out every point. */
     @Test fun theTruePeakIsThatOfEveryPointInterpolated() {
-        for (rate in listOf(44_100, 96_000)) for (seed in 1..6) {
+        for (rate in listOf(22_050, 44_100, 96_000)) for (seed in 1..6) {
             val random = java.util.Random(seed.toLong())
             val frames = rate / 2
             // Swells and dies away, so the peak so far is passed again and again.
