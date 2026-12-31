@@ -41,9 +41,9 @@ class SearchResultsScreenshotTest {
     )
     private val mine = LibraryFound("tame impala", listOf(song("m", "Borderline")), listOf(LibraryList("pl:1", "Tame Impala nights", "24 songs", null, emptyList(), playlistId = "1")))
 
-    private fun draw(page: ShownPage, onShowAll: (SearchFilter) -> Unit = {}) = compose.setContent {
+    private fun draw(page: ShownPage, onPlay: (Song) -> Unit = {}, onShowAll: (SearchFilter) -> Unit = {}) = compose.setContent {
         MaterialTheme(darkColorScheme(primary = Color(0xFFFF8A65))) {
-            Surface(color = Color(0xFF0B0B0E), contentColor = Color(0xFFECE6F0)) { Results(page, PaddingValues(), "b", true, {}, {}, {}, {}, {}, onShowAll = onShowAll) }
+            Surface(color = Color(0xFF0B0B0E), contentColor = Color(0xFFECE6F0)) { Results(page, PaddingValues(), "b", true, onPlay, {}, {}, {}, {}, onShowAll = onShowAll) }
         }
     }
 
@@ -53,6 +53,17 @@ class SearchResultsScreenshotTest {
         save("search-results")
         compose.onAllNodesWithText("Show all")[0].performClick()
         assertEquals(listOf(SearchFilter.SONGS), asked)
+    }
+
+    /** An episode opened an empty page, "0 songs": it plays from its row, and is kept as an episode. */
+    @Test fun anEpisodePlaysFromItsRow() {
+        val episode = SearchResult.Episode(song("ep1", "Rahen Na Rahen").copy(artist = "Lata Mangeshkar"), "Episode \u2022 Jul 24 \u2022 Lata Mangeshkar", "Jul 24", "MPSP1")
+        val played = mutableListOf<Song>()
+        draw(shownPage(FoundPage("rahe na rahe", SearchFilter.ALL, UiState.Success(listOf(rows[1], episode, rows[3]))), LibraryFound("rahe na rahe", emptyList())) { true }, onPlay = { played += it })
+        save("search-episode")
+        compose.onAllNodesWithText("Rahen Na Rahen")[0].performClick()
+        assertEquals(listOf("ep1"), played.map { it.videoId })
+        assertEquals(true, com.opentune.data.podcasts.Podcasts.isEpisode("ep1"))
     }
 
     @Test fun offlineStillShowsTheLibrary() {

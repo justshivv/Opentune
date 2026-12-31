@@ -336,6 +336,24 @@ object StreamResolver {
     }
 
     /**
+     * As [resolve], for a song nobody waits for yet: not asked while it, or everything, failed a
+     * moment ago ([NotNowException]). On a connection that answered nothing, the songs ahead were
+     * looked up again and again for hours, each walk over a minute of requests.
+     */
+    suspend fun resolveAhead(videoId: String): String {
+        if (recent[videoId]?.let { SystemClock.elapsedRealtime() - it.at < URL_TTL_MS } != true && !later.due(videoId)) throw com.opentune.data.NotNowException()
+        return resolve(videoId)
+    }
+
+    private val later = com.opentune.data.TryLater(SystemClock::elapsedRealtime)
+
+    /** Whether the last lookups all failed, so work ahead of need waits. */
+    internal val struggling: Boolean get() = later.allWait
+
+    /** Another network: what failed on the last one is worth asking for again. */
+    internal fun onNetworkChanged() = later.networkChanged()
+
+    /**
      * The playable URL of [videoId]'s best video-only format, or null when no
      * client offers one that unlocks. Video-only, not the muxed file: the
      * muxed formats ride the clients whose copies are signature-ciphered,
@@ -994,8 +1012,10 @@ object StreamResolver {
                 TrackLog.w(TAG, "$videoId is not playable: $reason; not asking again for 10 minutes")
                 throw PermanentlyUnplayableException(reason)
             }
+            later.failed(videoId)
             throw e
         }
+        later.worked(videoId)
         TrackLog.d(TAG, "TIMING $videoId total resolve: ${SystemClock.elapsedRealtime() - resolveStart}ms")
         return stream
     }

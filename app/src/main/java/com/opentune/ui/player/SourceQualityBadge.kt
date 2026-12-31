@@ -152,8 +152,7 @@ private fun RemoteQualityBadge(label: String?, modifier: Modifier) {
     val dolby = label.contains("Dolby", ignoreCase = true)
     val colors = MaterialTheme.colorScheme
     val still = com.opentune.data.settings.AppSettings.ui.collectAsState().value.reduceAnimation
-    val phase = if (still || !(lossless || dolby)) null else rememberInfiniteTransition(label = "remote quality light")
-        .animateFloat(-0.15f, 1.15f, infiniteRepeatable(tween(2800, easing = LinearEasing)), label = "remote quality sweep")
+    val phase = if (still || !(lossless || dolby)) null else rememberRestingSweep()
     Box(
         modifier.widthIn(max = 280.dp).heightIn(min = 40.dp),
         contentAlignment = Alignment.Center,
@@ -207,6 +206,27 @@ private fun LosslessMark(color: Color) {
     )
 }
 
+/** How long the light stays away between two passes. */
+internal const val SWEEP_REST_MS = 5_000L
+
+/**
+ * Where the light is: one pass across, then a rest. An endless animation asks
+ * for every frame even while it waits, so each pass is one that ends, and
+ * nothing is drawn for the badge until the next.
+ */
+@Composable
+internal fun rememberRestingSweep(): State<Float> {
+    val at = remember { androidx.compose.animation.core.Animatable(-0.15f) }
+    LaunchedEffect(at) {
+        while (true) {
+            at.snapTo(-0.15f)
+            at.animateTo(1.15f, tween(2800, easing = LinearEasing))
+            kotlinx.coroutines.delay(SWEEP_REST_MS)
+        }
+    }
+    return at.asState()
+}
+
 /**
  * The light sweep: a narrow upright line of light crossing whatever it is
  * applied to, clipped to the drawn shapes themselves (SrcAtop over an
@@ -218,10 +238,14 @@ private fun Modifier.lightSweep(phase: State<Float>?, color: Color): Modifier =
     if (phase == null) this else graphicsLayer {
         compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen
     }.drawWithCache {
+        val half = 9.dp.toPx()
+        // Before the light comes in and after it has gone there is nothing new to draw.
+        val at = androidx.compose.runtime.derivedStateOf {
+            (phase.value * size.width).takeIf { it > -half && it < size.width + half }
+        }
         onDrawWithContent {
             drawContent()
-            val x = phase.value * size.width
-            val half = 9.dp.toPx()
+            val x = at.value ?: return@onDrawWithContent
             drawRect(
                 androidx.compose.ui.graphics.Brush.horizontalGradient(
                     0f to color.copy(alpha = 0f),
@@ -248,8 +272,8 @@ private fun QualityBadge(mediaId: String, format: AudioFormatInfo?, onClick: () 
     val dolby = source != null && com.opentune.playback.dolbyName(format) != null
     val tier = isHighestQuality(source, format)
     val lit = tier || dolby
-    val phase = if (ui.reduceAnimation || !lit) null else rememberInfiniteTransition(label = "quality light")
-        .animateFloat(-0.15f, 1.15f, infiniteRepeatable(tween(2800, easing = LinearEasing)), label = "quality sweep")
+    // Lite mode is for phones where a light that never stops is felt by everything else.
+    val phase = if (ui.reduceAnimation || ui.liteMode || !lit) null else rememberRestingSweep()
     // The press lights the plate itself; a ripple across the whole touch
     // band would paint far outside the small plate the eye is on.
     val interaction = remember { MutableInteractionSource() }

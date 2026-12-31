@@ -329,6 +329,8 @@ class CarLibrary(
                 is SearchResult.TopTrack -> result.song.takeIf { it in tracks }?.let { song(SEARCH, it) }
                 is SearchResult.Track -> result.song.takeIf { it in tracks }?.let { song(SEARCH, it) }
                 is SearchResult.Browse -> browseFolder(result.item.browseId, result.item.title, result.item.subtitle, result.item.thumbnailUrl, null)
+                // Podcasts have a page of their own in the car.
+                is SearchResult.Episode -> null
             }
         }.take(MAX_SONGS)
         grantArtwork(items, browser)
@@ -1421,7 +1423,7 @@ class CarLibrary(
     private fun songOf(result: SearchResult): Song? = when (result) {
         is SearchResult.TopTrack -> result.song
         is SearchResult.Track -> result.song
-        is SearchResult.Browse -> null
+        is SearchResult.Browse, is SearchResult.Episode -> null
     }
 
     private fun split(mediaId: String): Pair<String, String>? {

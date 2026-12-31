@@ -8,6 +8,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.withFrameNanos
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.takeWhile
 import kotlin.math.abs
 
 /*
@@ -283,15 +284,25 @@ internal fun rememberLyricsClock(
     playing: () -> Boolean,
     discontinuity: () -> Long,
     trackKey: Any?,
+    /** Out of sight: the words stand where [raw] says, with no frames asked for in between. */
+    parked: () -> Boolean = { false },
 ): () -> Long {
+    val away by rememberUpdatedState(parked)
     val read by rememberUpdatedState(raw)
     val isPlaying by rememberUpdatedState(playing)
     val jump by rememberUpdatedState(discontinuity)
     val shown = remember { mutableLongStateOf(read()) }
     LaunchedEffect(trackKey) {
-        val driver = LyricClockDriver(read())
+        var driver = LyricClockDriver(read())
         shown.longValue = read()
         while (true) {
+            if (away()) {
+                // A reading that steps once a second would otherwise be carried forward
+                // frame by frame, as a player that seldom reports is.
+                androidx.compose.runtime.snapshotFlow { if (away()) read() else null }
+                    .takeWhile { it != null }.collect { shown.longValue = it!! }
+                driver = LyricClockDriver(read())
+            }
             val nowNs = withFrameNanos { it }
             val moving = driver.frame(nowNs / 1_000_000.0, read(), isPlaying(), jump())
             shown.longValue = driver.shownMs

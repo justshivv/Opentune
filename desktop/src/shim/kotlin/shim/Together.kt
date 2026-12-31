@@ -32,6 +32,8 @@ object Together {
         "wss://nostr-pub.wellorder.net",
         "wss://offchain.pub",
     )
+    /** For Connect and pairing, which offchain.pub no longer passes on for free (see the app's Together). */
+    val CONNECT_RELAYS = RELAYS - "wss://offchain.pub"
 
     enum class Phase { Connecting, FindingHost, Waiting, Live, LostHost, Ended }
 

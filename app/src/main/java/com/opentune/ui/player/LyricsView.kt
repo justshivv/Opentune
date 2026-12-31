@@ -138,6 +138,8 @@ fun LyricsView(
     playing: () -> Boolean = { true },
     /** Rises on each seek or skip, so the sync clock takes those jumps cleanly. */
     seeks: () -> Long = { 0L },
+    /** Out of sight, ready to come in: the words follow the song without being drawn on every frame. */
+    parked: () -> Boolean = { false },
     /** Follow the player's existing focus timer and touch-to-reveal controls. */
     controlsVisible: Boolean = true,
     /** For a lyric video: the Canvas or animated cover the player found, and the song's lyrics offset. */
@@ -178,7 +180,7 @@ fun LyricsView(
             is LyricsState.Found -> when (val lyrics = state.lyrics) {
                 is Lyrics.Synced ->
                     if (synced) SyncedLyrics(
-                        lyrics.lines, position, onSeek, blur, lyrics.source, onSyncLine, playing, seeks,
+                        lyrics.lines, position, onSeek, blur, lyrics.source, onSyncLine, playing, seeks, parked,
                         selection = selection.takeIf { shareSong != null },
                         onShareSelection = shareSong?.let { song ->
                             {
@@ -426,6 +428,8 @@ private fun SyncedLyrics(
     onSyncLine: ((Long) -> Unit)? = null,
     playing: () -> Boolean = { true },
     seeks: () -> Long = { 0L },
+    /** Out of sight, ready to come in: the words follow the song without being drawn on every frame. */
+    parked: () -> Boolean = { false },
     /** Lines picked for a lyric card, by index; null where there's no song to share. */
     selection: androidx.compose.runtime.snapshots.SnapshotStateList<Int>? = null,
     onShareSelection: (() -> Unit)? = null,
@@ -460,7 +464,7 @@ private fun SyncedLyrics(
     // moves the words back without an announced seek, coasts through a buffer stall, and
     // restarts for each new set of lines (a new song). Only drawing and a few derived
     // states read it, so the list itself doesn't recompose as it runs.
-    val clock = rememberLyricsClock(position, playing, seeks, trackKey = lines)
+    val clock = rememberLyricsClock(position, playing, seeks, trackKey = lines, parked = parked)
     // The lines with instrumental breaks folded in: a long stretch with no
     // singing becomes a row of breathing dots, so the last sung line doesn't
     // sit lit through a passage with no vocals.
@@ -1309,22 +1313,21 @@ internal fun SungLine(line: LyricLine, position: () -> Long, style: androidx.com
             .graphicsLayer { compositingStrategy = if (line.wordSynced) CompositingStrategy.Offscreen else CompositingStrategy.Auto }
             .drawWithCache {
                 val sweep = layout.value?.takeIf { line.wordSynced }?.let { lineSweep(it, line, text, rtl, style.fontSize.toPx(), wash = false, pad = 0f) }
+                // Told apart from the clock: between words and lines the light stands still,
+                // and a line that looks the same needn't be drawn again on every frame.
+                val front = sweep?.let { androidx.compose.runtime.derivedStateOf { quarterPixel(it.timeline.frontAt(position().toDouble())) } }
+                val ahead = sweep?.takeIf { probe != null && probeLeadMs > 0L }
+                    ?.let { androidx.compose.runtime.derivedStateOf { quarterPixel(it.timeline.frontAt((position() + probeLeadMs).toDouble())) } }
                 onDrawWithContent {
                     drawContent()
-                    if (sweep != null) {
-                        val now = position()
-                        val front = sweep.timeline.frontAt(now.toDouble())
+                    if (sweep != null && front != null) {
                         // The preview is a single row, so the front's place on
                         // the strip is its x in the text.
                         if (probe != null) {
-                            probe.headX = sweep.strip.xOn(0, front)
-                            probe.headAheadX = if (probeLeadMs > 0L) {
-                                sweep.strip.xOn(0, sweep.timeline.frontAt((now + probeLeadMs).toDouble()))
-                            } else {
-                                probe.headX
-                            }
+                            probe.headX = sweep.strip.xOn(0, front.value)
+                            probe.headAheadX = ahead?.let { sweep.strip.xOn(0, it.value) } ?: probe.headX
                         }
-                        sweep.painter.draw(this, front, 0.55f)
+                        sweep.painter.draw(this, front.value, 0.55f)
                     }
                 }
             }
@@ -1332,6 +1335,9 @@ internal fun SungLine(line: LyricLine, position: () -> Long, style: androidx.com
             .graphicsLayer(),
     )
 }
+
+/** [x] to the nearest quarter of a pixel, so rounding in the sums isn't taken for the light moving. */
+private fun quarterPixel(x: Float): Float = Math.round(x * 4f) / 4f
 
 /** While the sources are asked: a small pill saying the lyrics are on their way, with a turning mark. */
 @Composable

@@ -61,6 +61,7 @@ internal object ChromeSearchHits {
             when (row) {
                 is SearchResult.TopTrack -> ChromeSearchHit.Track(row.song)
                 is SearchResult.Track -> ChromeSearchHit.Track(row.song)
+                is SearchResult.Episode -> null
                 is SearchResult.Browse -> row.item.let {
                     ChromeSearchHit.Item(
                         ShelfItem(it.title, it.subtitle, it.thumbnailUrl, null, it.browseId, it.explicit),

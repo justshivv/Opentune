@@ -1,7 +1,7 @@
 import { ListenLog, type PlayRecord } from '@/reco/listenLog';
 import { debounced, readStored, writeStored } from '@/reco/storage';
 import { RelayPool, type NostrEvent } from '@/together/nostr';
-import { RELAYS } from '@/together/session';
+import { CONNECT_RELAYS } from '@/together/session';
 import { boxesOf, fingerprint, keepFrom, type PlayMail, type SharedPlay } from './playMail';
 
 /** A play counted in Replay: this browser's own, or one shared by another device ([device]). */
@@ -130,7 +130,7 @@ export interface PlaysTransport {
 
 export type PlaysTransportFactory = (filter: Record<string, unknown>, onEvent: (e: NostrEvent) => void, onConnected: (n: number) => void) => PlaysTransport;
 
-const relays: PlaysTransportFactory = (filter, onEvent, onConnected) => new RelayPool(RELAYS, filter, onEvent, onConnected);
+const relays: PlaysTransportFactory = (filter, onEvent, onConnected) => new RelayPool(CONNECT_RELAYS, filter, onEvent, onConnected);
 
 /**
  * Plays shared between the person's devices while Connect runs, as PlaysSync.kt on the phone:

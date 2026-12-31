@@ -53,6 +53,15 @@ class SearchSectionsTest {
         assertNull(shownPage(page.copy(filter = SearchFilter.SONGS), LibraryFound("new", listOf(song("m")))) { true }.library)
     }
 
+    @Test fun episodesComeAfterEverythingAndAreNeverTheTopResult() {
+        val episode = SearchResult.Episode(song("e"), "Episode • Jul 24 • Show")
+        val rows = listOf(episode, track("a"), browse("MPRE1", "Album", BrowseType.ALBUM))
+        val found = sections(rows, "Song e")
+        assertEquals(listOf("Songs", "Albums", EPISODES), found.map { it.title })
+        assertEquals(listOf(episode), found.last().rows)
+        assertNull(found.last().all)
+    }
+
     @Test fun theSameRecordingIsListedOnce() {
         val rows = listOf(track("a", "Halo", "4:21"), track("b", "Halo", "4:22"), track("c", "Halo", "3:02"), track("d", "Halo", "4:21", explicit = true), track("e", "Halo", null))
         assertEquals(listOf("a", "c", "d", "e"), withoutCopies(rows).map { it.song()!!.videoId })

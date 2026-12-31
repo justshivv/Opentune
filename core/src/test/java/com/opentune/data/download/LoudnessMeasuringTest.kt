@@ -59,10 +59,24 @@ class LoudnessMeasuringTest {
     }
 
     @Test fun backgroundMeasuringNeedsLevellingOnAndTheChargerAndNoBatterySaver() {
-        assertTrue(Downloads.backgroundMeasuring(levelling = true, charging = true, saver = false))
-        assertFalse(Downloads.backgroundMeasuring(levelling = false, charging = true, saver = false))
-        assertFalse(Downloads.backgroundMeasuring(levelling = true, charging = false, saver = false))
-        assertFalse(Downloads.backgroundMeasuring(levelling = true, charging = true, saver = true))
+        assertTrue(Downloads.backgroundMeasuring(levelling = true, charging = true, saver = false, playing = false, warm = false))
+        assertFalse(Downloads.backgroundMeasuring(levelling = false, charging = true, saver = false, playing = false, warm = false))
+        assertFalse(Downloads.backgroundMeasuring(levelling = true, charging = false, saver = false, playing = false, warm = false))
+        assertFalse(Downloads.backgroundMeasuring(levelling = true, charging = true, saver = true, playing = false, warm = false))
+        // Decoding on top of playing and charging made the phone hot.
+        assertFalse(Downloads.backgroundMeasuring(levelling = true, charging = true, saver = false, playing = true, warm = false))
+        assertFalse(Downloads.backgroundMeasuring(levelling = true, charging = true, saver = false, playing = false, warm = true))
+    }
+
+    /** With the volume at nothing the system says no music plays; the app's own player knows better. */
+    @Test fun backgroundMeasuringWaitsForTheAppsOwnPlayer() {
+        assertTrue(Downloads.backgroundMeasuring(levelling = true, charging = true, saver = false, warm = false))
+        com.opentune.playback.SongFirst.playing = true
+        try {
+            assertFalse(Downloads.backgroundMeasuring(levelling = true, charging = true, saver = false, warm = false))
+        } finally {
+            com.opentune.playback.SongFirst.playing = false
+        }
     }
 
     @Test fun aRecordedSourceFlagWinsOverTheGuess() {

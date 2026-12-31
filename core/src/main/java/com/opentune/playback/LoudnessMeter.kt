@@ -38,7 +38,14 @@ class LoudnessMeter(private val channels: Int, private val sampleRateHz: Int) {
     private val factor = oversampling(sampleRateHz)
     private val taps = interpolator(factor)
     private val tapsPerPhase = taps.size / factor
-    private val history = Array(channels) { DoubleArray(tapsPerPhase) }
+    /** Each phase's taps, oldest sample first, as they meet the samples in [history]. */
+    private val phases = Array(factor) { p -> DoubleArray(tapsPerPhase) { taps[p + (tapsPerPhase - 1 - it) * factor] } }
+    /** The most an interpolated point can rise above the loudest of the samples it's made from. */
+    private val reach = phases.maxOf { phase -> phase.sumOf { abs(it) } } * (1 + 1e-9)
+    /** The last samples, each written twice so they can be read in a row wherever the newest stands. */
+    private val history = Array(channels) { DoubleArray(tapsPerPhase * 2) }
+    /** How many more samples of each channel can still raise the peak (see [truePeak]). */
+    private val near = IntArray(channels)
     private var historyAt = 0
     private var peak = 0.0
 
@@ -47,7 +54,7 @@ class LoudnessMeter(private val channels: Int, private val sampleRateHz: Int) {
         var at = offset
         repeat(count) {
             var energy = 0.0
-            historyAt = (historyAt + 1) % tapsPerPhase
+            historyAt = if (historyAt + 1 == tapsPerPhase) 0 else historyAt + 1
             for (ch in 0 until channels) {
                 val x = samples[at + ch].toDouble()
                 val s = state[ch]
@@ -56,8 +63,7 @@ class LoudnessMeter(private val channels: Int, private val sampleRateHz: Int) {
                 val v = highPass.b0 * y + highPass.b1 * s[4] + highPass.b2 * s[5] - highPass.a1 * s[6] - highPass.a2 * s[7]
                 s[5] = s[4]; s[4] = y; s[7] = s[6]; s[6] = v
                 energy += weights[ch] * v * v
-                history[ch][historyAt] = x
-                truePeak(history[ch])
+                truePeak(ch, x)
             }
             at += channels
             stepEnergy += energy
@@ -71,22 +77,27 @@ class LoudnessMeter(private val channels: Int, private val sampleRateHz: Int) {
     }
 
     /**
-     * The newest sample in [h] and the points interpolated before it, checked for the peak. The
-     * filter's length is even, so no interpolated point falls on a sample itself: the sample is
-     * checked on its own, or the peak could read lower than the file's own highest sample.
+     * Takes in [channel]'s newest sample [x] and checks it and the points interpolated before it
+     * for the peak. The filter's length is even, so no interpolated point falls on a sample itself:
+     * the sample is checked on its own, or the peak could read lower than the file's own highest
+     * sample. Points are only worked out while a sample loud enough to lift one of them past the
+     * peak so far is among those they're made from: the same figure for an eighth of the work, and
+     * this is run over every downloaded song.
      */
-    private fun truePeak(h: DoubleArray) {
-        val sample = abs(h[historyAt]); if (sample > peak) peak = sample
+    private fun truePeak(channel: Int, x: Double) {
+        val h = history[channel]
+        h[historyAt] = x
+        h[historyAt + tapsPerPhase] = x
+        val sample = abs(x)
+        if (sample > peak) peak = sample
         if (factor == 1) return
-        for (phase in 0 until factor) {
+        if (sample * reach > peak) near[channel] = tapsPerPhase
+        if (near[channel] == 0) return
+        near[channel]--
+        val oldest = historyAt + 1
+        for (phase in phases) {
             var sum = 0.0
-            var index = historyAt
-            var tap = phase
-            while (tap < taps.size) {
-                sum += taps[tap] * h[index]
-                index = if (index == 0) tapsPerPhase - 1 else index - 1
-                tap += factor
-            }
+            for (k in phase.indices) sum += phase[k] * h[oldest + k]
             val v = abs(sum); if (v > peak) peak = v
         }
     }

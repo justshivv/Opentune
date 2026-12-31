@@ -1,6 +1,7 @@
 package com.opentune.playback
 
 import androidx.media3.common.PlaybackException
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -28,5 +29,10 @@ class NetworkFailureTest {
         assertFalse(NetworkFailure.of(error(null, PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS)))
         assertFalse(NetworkFailure.of(error(javax.net.ssl.SSLHandshakeException("bad certificate"))))
         assertFalse(NetworkFailure.of(error(IllegalStateException("no stream"), PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED)))
+    }
+
+    @Test fun aRefusedStreamIsTriedFromOtherClientsBeforeTheSongIsSkipped() {
+        assertEquals(3, RetryRule.tries(error(null, PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS)))
+        assertEquals(1, RetryRule.tries(error(IllegalStateException("no stream"), PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED)))
     }
 }

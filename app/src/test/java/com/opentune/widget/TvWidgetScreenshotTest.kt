@@ -29,6 +29,7 @@ class TvWidgetScreenshotTest {
     private val context: Application = ApplicationProvider.getApplicationContext()
 
     @Test fun nothingPlayedYet() {
+        assumeIconsCanBeRead()
         LibraryStore.init(context)
         AppSettings.init(context)
         context.getSharedPreferences("widget", 0).edit().clear().commit()
@@ -41,6 +42,7 @@ class TvWidgetScreenshotTest {
     }
 
     @Test fun aSongOn() {
+        assumeIconsCanBeRead()
         LibraryStore.init(context)
         AppSettings.init(context)
         val thumb = "https://example.invalid/cover.jpg"

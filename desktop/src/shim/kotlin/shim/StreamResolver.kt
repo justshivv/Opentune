@@ -5,4 +5,7 @@ package com.opentune.data.innertube
 
 object StreamResolver {
     fun onSessionChanged() = Unit
+
+    /** The desktop looks up no songs here, so its requests are never held back for lookups that failed. */
+    val struggling: Boolean get() = false
 }

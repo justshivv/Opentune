@@ -8,6 +8,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
@@ -77,7 +78,7 @@ internal object SpokenDownload {
         progress: (Float) -> Unit,
     ) {
         val id = entry.song.videoId
-        val file = fetch(id, dir, http, progress)
+        val file = fetch(id, dir, http, progress = progress)
         val duration = Downloads.fileDuration(entry.song, file)
         val art = withContext(Dispatchers.IO) { runCatching(cover).getOrNull() }
         currentCoroutineContext().ensureActive()
@@ -89,49 +90,89 @@ internal object SpokenDownload {
         Downloads.measureSoon(id)
     }
 
-    // Enclosures are single HTTP resources. Many podcast hosts redirect or ignore ranges, so one cut off is fetched again whole.
+    // Enclosures are single HTTP resources, and many podcast hosts redirect or ignore ranges.
+    /** One cut off goes on from where it was, with a host that can send the rest of the same file. */
     suspend fun fetch(
         id: String,
         dir: File,
         http: OkHttpClient = com.opentune.data.Http.client,
+        waitMs: Long = 2_000L,
         progress: (Float) -> Unit,
     ): File = withContext(Dispatchers.IO) {
         val url = if (Audiobooks.isChapter(id)) Audiobooks.urlOf(id) else PodcastFeeds.urlOf(id)
+        val first = url.toHttpUrlOrNull() ?: throw IOException("Audio unavailable")
         val key = downloadKey(id)
         val part = File(dir, "$key.part")
+        /** The file what's in [part] is of; null when its rest can't be asked for. */
+        var rest: Rest? = null
         try {
-            // As it's streamed: some podcast hosts turn OkHttp's own agent away.
-            http.newCall(Request.Builder().url(url).header("User-Agent", com.opentune.playback.DIRECT_AGENT).header("Accept-Encoding", "identity").build()).execute().use { response ->
-                if (response.code != 200) throw IOException("Audio unavailable")
-                if (response.header("Content-Type").orEmpty().substringBefore(';').trim().lowercase() in PAGES) throw IOException("Expected audio")
-                val body = response.body ?: throw IOException("Missing audio")
-                val length = body.contentLength()
-                val buffer = ByteArray(64 * 1024)
-                var total = 0L
-                val input = body.byteStream()
-                part.outputStream().use { output ->
-                    while (true) {
-                        currentCoroutineContext().ensureActive()
-                        // The song being waited for goes first.
-                        com.opentune.playback.SongFirst.await()
-                        val count = input.read(buffer)
-                        if (count == -1) break
-                        output.write(buffer, 0, count)
-                        total += count
-                        progress(if (length > 0) total.toFloat() / length else 0f)
+            goingOn(here = { if (rest != null) part.length() else 0L }, waitMs) {
+                val from = rest
+                val have = if (from != null) part.length() else 0L
+                // Off Wi-Fi by now, say: that's found out here, before asking for more.
+                if (from != null) progress(have.toFloat() / from.size)
+                // As it's streamed: some podcast hosts turn OkHttp's own agent away.
+                val request = Request.Builder().url(from?.url ?: first).header("User-Agent", com.opentune.playback.DIRECT_AGENT).header("Accept-Encoding", "identity")
+                if (from != null) request.header("Range", "bytes=$have-").header("If-Range", from.tag)
+                http.newCall(request.build()).execute().use { response ->
+                    // Refused, or another file by now: the next try is from the start, as it would be without this.
+                    if (from != null && response.code < 500 && response.code !in BUSY && !from.goesOn(response, have)) {
+                        // A redirect's own address may only work for a while: the feed's gives a new one.
+                        rest = first.takeIf { response.code >= 400 && it != from.url }?.let { Rest(it, from.tag, from.size) }
+                        throw IOException("Audio unavailable")
                     }
+                    if (response.code != (if (from == null) 200 else 206)) throw IOException("Audio unavailable")
+                    if (response.header("Content-Type").orEmpty().substringBefore(';').trim().lowercase() in PAGES) {
+                        rest = null
+                        throw IOException("Expected audio")
+                    }
+                    val body = response.body ?: throw IOException("Missing audio")
+                    // Not every host gives the length of the rest: the whole file's is known.
+                    val length = from?.size ?: body.contentLength()
+                    val buffer = ByteArray(64 * 1024)
+                    var total = have
+                    val input = body.byteStream()
+                    java.io.FileOutputStream(part, from != null).use { output ->
+                        if (from == null) rest = Rest.of(response, length)
+                        while (true) {
+                            currentCoroutineContext().ensureActive()
+                            // The song being waited for goes first.
+                            com.opentune.playback.SongFirst.await()
+                            val count = input.read(buffer)
+                            if (count == -1) break
+                            output.write(buffer, 0, count)
+                            total += count
+                            progress(if (length > 0) total.toFloat() / length else 0f)
+                        }
+                    }
+                    if (length >= 0 && total != length) throw IOException("Incomplete audio")
                 }
-                if (length >= 0 && total != length) throw IOException("Incomplete audio")
-                // Named by what it is: hosts send all kinds of types, and casting goes by the name.
-                val target = File(dir, "$key.${DownloadAudio.validate(part, spoken = true)}")
-                currentCoroutineContext().ensureActive()
-                if (!part.renameTo(target)) throw IOException("Could not save audio")
-                target
             }
+            // Named by what it is: hosts send all kinds of types, and casting goes by the name.
+            val target = File(dir, "$key.${DownloadAudio.validate(part, spoken = true)}")
+            currentCoroutineContext().ensureActive()
+            if (!part.renameTo(target)) throw IOException("Could not save audio")
+            target
         } finally {
             part.delete()
         }
     }
 
+    /** How the rest of a file is asked for: where it came from after any redirects, by its own label, and its whole size. */
+    private class Rest(val url: okhttp3.HttpUrl, val tag: String, val size: Long) {
+        fun goesOn(response: okhttp3.Response, have: Long) =
+            response.code == 206 && response.header("Content-Range") == "bytes $have-${size - 1}/$size"
+
+        companion object {
+            /** Null without a size or a label sure to name this very file (a weak ETag isn't). */
+            fun of(response: okhttp3.Response, size: Long): Rest? {
+                val tag = response.header("ETag")?.takeUnless { it.startsWith("W/") } ?: response.header("Last-Modified")
+                return if (tag == null || size <= 0) null else Rest(response.request.url, tag, size)
+            }
+        }
+    }
+
+    /** Too slow, or too many requests: the same is asked again. */
+    private val BUSY = setOf(408, 429)
     private val PAGES = setOf("text/html", "application/xhtml+xml")
 }
