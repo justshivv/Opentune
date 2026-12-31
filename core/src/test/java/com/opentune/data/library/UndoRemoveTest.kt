@@ -48,6 +48,31 @@ class UndoRemoveTest {
         assertEquals(null, LibraryStore.removeLikesUndoably(setOf("gone")))
     }
 
+    @Test fun likingManyAtOnceEndsAsOneByOne() {
+        val ids = listOf("a", "b", "c", "d")
+        fun after(like: () -> Unit): List<String> {
+            LibraryStore.importJson(Json.parseToJsonElement("{}"))
+            LibraryStore.setLiked(song("b"), true)
+            Thread.sleep(10)
+            like()
+            return LibraryStore.liked.value.map { it.videoId }
+        }
+        assertEquals(listOf("d", "c", "b", "a"), after { LibraryStore.setLiked(ids.map(::song), true) })
+        assertEquals(listOf("d", "c", "b", "a"), after { ids.forEach { LibraryStore.setLiked(song(it), true); Thread.sleep(2) } })
+        LibraryStore.setLiked(listOf(song("a"), song("d")), false)
+        assertEquals(listOf("c", "b"), LibraryStore.liked.value.map { it.videoId })
+    }
+
+    @Test fun manyRowsLeaveAPlaylistTogether() {
+        LibraryStore.importJson(Json.parseToJsonElement("{}"))
+        val id = LibraryStore.createPlaylist("Mine")
+        LibraryStore.addAllToPlaylist(id, listOf("a", "b", "c", "d", "e").map(::song))
+        LibraryStore.removeFromPlaylist(id, listOf(0, 3, 9))
+        assertEquals(listOf("b", "c", "e"), LibraryStore.playlist(id)!!.songs.map { it.videoId })
+        LibraryStore.removeSongsFromPlaylist(id, listOf("c", "gone"))
+        assertEquals(listOf("b", "e"), LibraryStore.playlist(id)!!.songs.map { it.videoId })
+    }
+
     @Test fun aSongInItsUndoTimeIsNotReadBackIn() {
         fun ref(id: String) = """{"videoId":"$id","title":"$id","artist":"Artist"}"""
         val gone = "aaaaaaaaaaa"

@@ -1583,7 +1583,7 @@ fun DownloadsScreen(contentPadding: PaddingValues, actions: SongActions, onBack:
                     onAddToQueue = { picked -> picked.forEach(actions.addToQueue) },
                     modifier = Modifier.align(Alignment.TopCenter),
                     onRemove = { ids ->
-                        ids.forEach { Downloads.remove(context, it) }
+                        Downloads.removeIds(context, ids)
                         com.opentune.data.Pills.done(
                             if (ids.size == 1) com.opentune.i18n.Tr.t("Removed 1 download") else com.opentune.i18n.Tr.f("Removed {0} downloads", ids.size),
                             context,
@@ -2125,7 +2125,7 @@ fun LikedScreen(contentPadding: PaddingValues, actions: SongActions, onBack: () 
                         modifier = Modifier.align(Alignment.TopCenter),
                         onRemove = { keys ->
                             val gone = songs.filter { it.videoId in keys }
-                            gone.forEach { LibraryStore.setLiked(it, false) }
+                            LibraryStore.setLiked(gone, false)
                             com.opentune.data.Pills.done(com.opentune.i18n.Tr.f("Removed {0} from Liked", gone.size), context)
                         },
                         removeLabel = "Unlike",
@@ -2623,7 +2623,7 @@ fun LocalPlaylistScreen(id: String, contentPadding: PaddingValues, actions: Song
                         // Out of this playlist, from the bottom up so each place still points at its song.
                         onRemove = if (playlist.spotifyId == null) ({ keys ->
                             val at = everySong.indices.filter { selectKeys[it] in keys }.sortedDescending()
-                            at.forEach { LibraryStore.removeFromPlaylist(id, it) }
+                            LibraryStore.removeFromPlaylist(id, at)
                             com.opentune.data.Pills.done(com.opentune.i18n.Tr.f("Removed {0} from {1}", at.size, playlist.name), context)
                         }) else null,
                         removeLabel = "Remove",

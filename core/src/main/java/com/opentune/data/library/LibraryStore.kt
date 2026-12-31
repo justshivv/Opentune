@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
@@ -463,11 +464,37 @@ object LibraryStore {
         }
     }
 
+    /**
+     * [setLiked] for many songs in one write, each new like going in ahead of the one before. One
+     * by one, each wrote out the whole library's lists again: hundreds held the app up.
+     */
+    @Synchronized
+    fun setLiked(songs: List<Song>, liked: Boolean) {
+        val each = songs.distinctBy { it.videoId }
+        if (each.isEmpty()) return
+        val ids = each.mapTo(HashSet()) { it.videoId }
+        update { d ->
+            val rest = d.liked.filterNot { it.videoId in ids }
+            val now = System.currentTimeMillis()
+            // Liked shows the latest first by its time, so each gets its own.
+            val fresh = if (liked) each.mapIndexed { i, song -> SongRef.of(song).copy(likedAt = now - (each.lastIndex - i)) }.asReversed() else emptyList()
+            d.copy(liked = fresh + rest, disliked = if (liked) d.disliked - ids else d.disliked)
+        }
+        each.forEach { tellOfLike(it, liked) }
+        if (liked && com.opentune.data.settings.AppSettings.playback.value.downloadOnLike) {
+            val songsOnly = each.filterNot { com.opentune.data.download.spokenDownload(it.videoId) }
+            appContext?.let { com.opentune.data.download.Downloads.enqueueAll(it, songsOnly) }
+        }
+    }
+
+    /** Ratings on their way to YouTube Music at once; more waited in line ahead of the song playing's own requests. */
+    private val rating = kotlinx.coroutines.sync.Semaphore(2)
+
     /** Passes a like made or taken back here on to YouTube Music and Spotify, where they're connected. */
     private fun tellOfLike(song: Song, liked: Boolean) {
         if (AccountStore.signedIn.value && !song.videoId.startsWith("local:")) {
             scope.launch {
-                runCatching { Innertube.rate(song.videoId, if (liked) LikeStatus.LIKE else LikeStatus.INDIFFERENT) }
+                runCatching { rating.withPermit { Innertube.rate(song.videoId, if (liked) LikeStatus.LIKE else LikeStatus.INDIFFERENT) } }
                     .onFailure { Log.w("LibraryStore", "Couldn't rate ${song.videoId} on YouTube Music", it) }
             }
         }
@@ -584,7 +611,21 @@ object LibraryStore {
     @Synchronized
     fun removeSongsFromPlaylist(id: String, videoIds: Collection<String>) {
         val p = playlist(id) ?: return
-        p.songs.withIndex().filter { it.value.videoId in videoIds }.map { it.index }.sortedDescending().forEach { removeFromPlaylist(id, it) }
+        val ids = videoIds.toHashSet()
+        removeFromPlaylist(id, p.songs.indices.filter { p.songs[it].videoId in ids })
+    }
+
+    /** Takes the songs at [indices] out of playlist [id] in one write. */
+    @Synchronized
+    fun removeFromPlaylist(id: String, indices: Collection<Int>) {
+        val songs = playlist(id)?.songs ?: return
+        val at = indices.filter { it in songs.indices }.toHashSet()
+        if (at.isEmpty()) return
+        editPlaylist(id) { p -> p.copy(songs = p.songs.filterIndexed { i, _ -> i !in at }) }
+        val p = playlist(id)?.takeIf { it.synced } ?: return
+        // From the bottom up, as one by one.
+        PlaylistSync.enqueue(at.sortedDescending().map { songs[it] }.filter { isYouTubeId(it.videoId) }
+            .map { PlaylistEdit(PlaylistEdit.Kind.REMOVE, id, p.remoteId, videoIds = listOf(it.videoId), setVideoId = it.setVideoId) })
     }
 
     /** A song just taken out of a playlist, which [undoRemove] can put back where it was. */

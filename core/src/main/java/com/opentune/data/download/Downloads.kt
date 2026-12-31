@@ -1029,6 +1029,14 @@ object Downloads {
                 (!onlyActive || entry.state == DownloadState.QUEUED || entry.state == DownloadState.DOWNLOADING)
         val entry = _entries.getAndUpdate { if (eligible(it[videoId])) it - videoId else it }[videoId]
             ?.takeIf { eligible(it) } ?: return
+        discard(context, videoId, entry)
+        val hadJob = ((entry.state == DownloadState.QUEUED || entry.state == DownloadState.DOWNLOADING) &&
+                entry.workId != null) || entry.upgrade != null
+        if (refill && hadJob) pumpQueue(context.applicationContext)
+    }
+
+    /** Stops [entry]'s work and deletes its files, once its row is gone. */
+    private fun discard(context: Context, videoId: String, entry: DownloadEntry) {
         val manager = WorkManager.getInstance(context)
         val workId = entry.workId?.let { runCatching { java.util.UUID.fromString(it) }.getOrNull() }
         if (workId != null) manager.cancelWorkById(workId) else manager.cancelUniqueWork(workName(videoId))
@@ -1046,9 +1054,6 @@ object Downloads {
                 if (entry.workId == null) File(d, "$key.lyrics.json").delete()
             }
         }
-        val hadJob = ((entry.state == DownloadState.QUEUED || entry.state == DownloadState.DOWNLOADING) &&
-                entry.workId != null) || entry.upgrade != null
-        if (refill && hadJob) pumpQueue(context.applicationContext)
     }
 
     /**
@@ -1083,8 +1088,12 @@ object Downloads {
         val here = ids.filter { it in _entries.value }
         if (here.isEmpty()) return
         synchronized(this) {
+            // All the rows in one change: one by one, each copied the whole list of downloads.
+            fun goes(entry: DownloadEntry?) = entry != null &&
+                    (!onlyActive || entry.state == DownloadState.QUEUED || entry.state == DownloadState.DOWNLOADING)
+            val before = _entries.getAndUpdate { rows -> rows - here.filterTo(HashSet()) { goes(rows[it]) } }
+            here.forEach { id -> before[id]?.takeIf(::goes)?.let { discard(context, id, it) } }
             // The queue moves up once they're all gone, not onto the next of them.
-            here.forEach { remove(context, it, onlyActive = onlyActive, refill = false) }
             pumpQueue(context.applicationContext)
         }
     }
