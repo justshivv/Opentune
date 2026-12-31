@@ -327,7 +327,8 @@ fun LibraryScreen(contentPadding: PaddingValues, actions: SongActions, nav: Libr
     }
     var naming by remember { mutableStateOf(false) }
     var showDuplicates by remember { mutableStateOf(false) }
-    val duplicateGroups = remember(liked) { com.opentune.data.library.Duplicates.find(liked) }
+    // Every liked song's title is taken apart for it: off the main thread, as the play counts are.
+    val duplicateGroups = com.opentune.ui.home.rememberHomeDerived("library:duplicates", liked, initial = emptyList<com.opentune.data.library.Duplicates.Group>()) { com.opentune.data.library.Duplicates.find(liked) }
     if (showDuplicates) DuplicatesSheet(duplicateGroups) { showDuplicates = false }
     if (naming) NewPlaylistDialog(signedIn, onDismiss = { naming = false }) { name, privacy -> naming = false; nav.playlist(LibraryStore.createPlaylist(name, privacy = privacy)) }
     // The page's faces: the page itself, its playlists, its artists, its smart playlists, and Spotify's own.
@@ -419,12 +420,12 @@ fun LibraryScreen(contentPadding: PaddingValues, actions: SongActions, nav: Libr
     val showAllPlaylists: () -> Unit = { scope.launch { pagerState.animateScrollToPage(1, animationSpec = androidx.compose.animation.core.tween(450, easing = androidx.compose.animation.core.FastOutSlowInEasing)); playlistsListState.scrollToItem(0) } }
     val showAllArtists: () -> Unit = { scope.launch { pagerState.scrollToPage(2); artistsListState.scrollToItem(0) } }
     val rows = rememberPlaylistRows(nav)
-    var spotifyOrder by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(PlaylistOrder.LIBRARY) }
+    var spotifyOrder by remember { mutableStateOf(savedFaceOrder("library:spotify", PlaylistOrder.LIBRARY)) }
     var spotifySorting by remember { mutableStateOf(false) }
     val spotifyRows = remember(rows) { rows.filter { it.source == "Spotify" } }
-    var playlistsOrder by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(PlaylistOrder.LIBRARY) }
+    var playlistsOrder by remember { mutableStateOf(savedFaceOrder("library:playlists", PlaylistOrder.LIBRARY)) }
     var playlistsSorting by remember { mutableStateOf(false) }
-    var smartOrder by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(SmartOrder.NEWEST) }
+    var smartOrder by remember { mutableStateOf(savedFaceOrder("library:smart", SmartOrder.NEWEST)) }
     var smartSorting by remember { mutableStateOf(false) }
     val allRows = remember(rows) { rows.filter { it.source != "Spotify" } }
     val shownPlaylists = remember(allRows, playlistsOrder, libraryUi.pinnedPlaylists) {
@@ -459,9 +460,9 @@ fun LibraryScreen(contentPadding: PaddingValues, actions: SongActions, nav: Libr
     // faces it sorts instead, as on their old pages; the button crossfades as the face changes.
     val tabPill = com.opentune.ui.components.rememberTabPill(key = if (pillFace == 1 || pillFace == 3 || pillFace == 4) "sort" else "history") {
         when (pillFace) {
-            1 -> SortPill(playlistsOrder, playlistsSorting, { playlistsSorting = it }, { playlistsOrder = it })
-            3 -> SmartSortPill(smartOrder, smartSorting, { smartSorting = it }, { smartOrder = it })
-            4 -> SortPill(spotifyOrder, spotifySorting, { spotifySorting = it }, { spotifyOrder = it })
+            1 -> SortPill(playlistsOrder, playlistsSorting, { playlistsSorting = it }, { playlistsOrder = it; AppSettings.setListOrder("library:playlists", it.name) })
+            3 -> SmartSortPill(smartOrder, smartSorting, { smartSorting = it }, { smartOrder = it; AppSettings.setListOrder("library:smart", it.name) })
+            4 -> SortPill(spotifyOrder, spotifySorting, { spotifySorting = it }, { spotifyOrder = it; AppSettings.setListOrder("library:spotify", it.name) })
             else -> IconButton(onClick = nav.history) { Icon(ImageVector.vectorResource(AppIcons.History), "Listening history") }
         }
     }
@@ -1029,6 +1030,10 @@ private fun SwitchPill(label: String, selected: Boolean, glyph: @Composable (Col
     }
 }
 
+/** The order one of Library's faces was left in, kept with the lists' own orders. */
+private inline fun <reified T : Enum<T>> savedFaceOrder(key: String, initial: T): T =
+    AppSettings.listOrder(key)?.let { name -> enumValues<T>().firstOrNull { it.name == name } } ?: initial
+
 /** The orders "Show all" can put playlists in. Pinned ones stay first in each. */
 private enum class PlaylistOrder(val label: String) {
     LIBRARY("Where they're from"), PLAYED("Most played"), NEWEST("Newest first"), NAME("A to Z"), SONGS("Most songs");
@@ -1452,15 +1457,18 @@ fun DownloadsScreen(contentPadding: PaddingValues, actions: SongActions, onBack:
         val byId = list.associateBy { it.song.videoId }
         ids.mapNotNull { byId[it] } + list.filter { it.song.videoId !in ids }
     } ?: list
-    val shownFiltered = remember(shownSongs, query, order) {
-        val q = query.trim()
-        val found = if (q.isEmpty()) shownSongs else shownSongs.filter { it.song.title.contains(q, true) || it.song.artist.contains(q, true) }
+    val shownSorted = remember(shownSongs, order) {
         when (order) {
-            com.opentune.ui.browse.ListOrder.A_TO_Z -> found.sortedBy { it.song.title.lowercase() }
-            com.opentune.ui.browse.ListOrder.Z_TO_A -> found.sortedByDescending { it.song.title.lowercase() }
-            else -> found
+            com.opentune.ui.browse.ListOrder.A_TO_Z -> shownSongs.sortedBy { it.song.title.lowercase() }
+            com.opentune.ui.browse.ListOrder.Z_TO_A -> shownSongs.sortedByDescending { it.song.title.lowercase() }
+            else -> shownSongs
         }
     }
+    val shownFiltered = remember(shownSorted, query) {
+        val q = query.trim()
+        if (q.isEmpty()) shownSorted else shownSorted.filter { it.song.title.contains(q, true) || it.song.artist.contains(q, true) }
+    }
+    val pickOrder: (com.opentune.ui.browse.ListOrder) -> Unit = { order = it; AppSettings.setListOrder("downloads", it.name) }
     var fileSeconds by remember { mutableStateOf(0L) }
     // Progress changes replace the entries map on every tick; only a changed file or duration
     // should restart reading this list's lengths.
@@ -1483,7 +1491,9 @@ fun DownloadsScreen(contentPadding: PaddingValues, actions: SongActions, onBack:
             }
         }
     }
-    val ready = remember(shownSongs) { shownSongs.filter { it.state == DownloadState.DONE }.map { it.song.toSong() } }
+    // In the order shown; a book's chapters and episodes in their own.
+    val playable = if (spoken != null && group == null) shownSongs else shownSorted
+    val ready = remember(playable) { playable.filter { it.state == DownloadState.DONE }.map { it.song.toSong() } }
     // A name of their own for books and episodes, or Play there would pause the songs playing from here.
     val queueName = group?.title ?: if (spoken != null) tab.label else "Downloads"
     /** Plays the song or chapter at [at] with the rest of this list, a chapter only with its own book. */
@@ -1524,7 +1534,11 @@ fun DownloadsScreen(contentPadding: PaddingValues, actions: SongActions, onBack:
     }
     val band = com.opentune.ui.components.rememberRubberBand()
     com.opentune.ui.browse.ListPageTint(coverUrl = (spoken ?: list).firstOrNull()?.song?.thumbnailUrl, seed = LIKED_SEED) {
-        if (moreOpen) DownloadsMoreSheet(ready, (spoken ?: list).firstOrNull()?.song?.thumbnailUrl, actions, reordering, { on: Boolean -> reordering = on }.takeIf { spoken == null }) { moreOpen = false }
+        if (moreOpen) DownloadsMoreSheet(ready, (spoken ?: list).firstOrNull()?.song?.thumbnailUrl, actions, reordering, { on: Boolean ->
+            // Songs are moved in the list's own order: sorted by title, a move showed nothing and mixed that order up.
+            if (on) pickOrder(com.opentune.ui.browse.ListOrder.RECENT)
+            reordering = on
+        }.takeIf { spoken == null }) { moreOpen = false }
         androidx.compose.runtime.CompositionLocalProvider(com.opentune.ui.components.LocalSongSelection provides selection) { com.opentune.ui.components.PageBackdropScope {
             com.opentune.ui.components.GlassPage(Modifier.fillMaxSize(), overlay = {
                 if (group == null) com.opentune.ui.browse.PlaylistSearchHeader(search) {
@@ -1554,7 +1568,7 @@ fun DownloadsScreen(contentPadding: PaddingValues, actions: SongActions, onBack:
                                         androidx.compose.material3.DropdownMenuItem(
                                             text = { Text(com.opentune.ui.theme.tr(label), fontWeight = if (o == order) FontWeight.SemiBold else null) },
                                             trailingIcon = if (o == order) ({ Icon(ImageVector.vectorResource(AppIcons.Check), null) }) else null,
-                                            onClick = { order = o; sortOpen = false },
+                                            onClick = { pickOrder(o); if (o != com.opentune.ui.browse.ListOrder.RECENT) reordering = false; sortOpen = false },
                                         )
                                     }
                                 }

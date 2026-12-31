@@ -20,12 +20,20 @@ internal interface PlaysStore {
     var lastFull: Long
 }
 
-internal class PrefsPlaysStore(private val prefs: android.content.SharedPreferences) : PlaysStore {
+/** Kept for one [group] at a time: another group has heard none of it, and is told every box again. */
+internal class PrefsPlaysStore(private val prefs: android.content.SharedPreferences, private val group: String) : PlaysStore {
+    private val same get() = prefs.getString("plays_said_to", null) == group
     override var said: Map<String, String>
-        get() = prefs.getStringSet("plays_said", null).orEmpty().mapNotNull { e -> e.split('=', limit = 2).takeIf { it.size == 2 }?.let { it[0] to it[1] } }.toMap()
-        set(value) { prefs.edit().putStringSet("plays_said", value.map { "${it.key}=${it.value}" }.toSet()).apply() }
+        get() = if (!same) emptyMap() else prefs.getStringSet("plays_said", null).orEmpty().mapNotNull { e -> e.split('=', limit = 2).takeIf { it.size == 2 }?.let { it[0] to it[1] } }.toMap()
+        set(value) {
+            val moved = !same
+            prefs.edit().apply {
+                if (moved) putString("plays_said_to", group).remove("plays_last_full")
+                putStringSet("plays_said", value.map { "${it.key}=${it.value}" }.toSet())
+            }.apply()
+        }
     override var lastFull: Long
-        get() = prefs.getLong("plays_last_full", 0L)
+        get() = if (same) prefs.getLong("plays_last_full", 0L) else 0L
         set(value) { prefs.edit().putLong("plays_last_full", value).apply() }
 }
 

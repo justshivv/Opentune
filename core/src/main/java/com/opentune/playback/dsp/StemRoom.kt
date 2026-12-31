@@ -299,8 +299,8 @@ internal class StemRoom(
             outL += echoOut[0]
             outR += echoOut[1]
         }
-        earAt = (earAt + 1) % earSlots
-        echoAt = (echoAt + 1) % echoRing[0].size
+        if (++earAt == earSlots) earAt = 0
+        if (++echoAt == echoRing[0].size) echoAt = 0
 
         runTail(tailFeed / voiceBudget)
         frame[0] = outL + tailOut[0] * wet
@@ -570,7 +570,7 @@ internal class StemRoom(
             tailLines[i][tailAt] = input + out - 2f * sum / tailLineCount
             if (i % 2 == 0) tailL += out else tailR += out
         }
-        tailAt = (tailAt + 1) % tailLines[0].size
+        if (++tailAt == tailLines[0].size) tailAt = 0
         val even = 2f / tailLineCount
         tailOut[0] = tailL * even
         tailOut[1] = tailR * even
@@ -583,10 +583,7 @@ internal class StemRoom(
     ): Float {
         val ring = earRing[stem][channel]
         val whole = lag.toInt().coerceIn(0, earSlots - 2)
-        val frac = lag - whole
-        val a = ring[(earAt - whole + earSlots) % earSlots]
-        val b = ring[(earAt - whole - 1 + earSlots) % earSlots]
-        return a + (b - a) * frac
+        return ring.between(0, earSlots, earAt - whole, lag - whole)
     }
 
     private fun readEcho(
@@ -595,19 +592,13 @@ internal class StemRoom(
     ): Float {
         val ring = echoRing[stem]
         val whole = lag.toInt().coerceIn(0, ring.size - 2)
-        val frac = lag - whole
-        val a = ring[(echoAt - whole + ring.size) % ring.size]
-        val b = ring[(echoAt - whole - 1 + ring.size) % ring.size]
-        return a + (b - a) * frac
+        return ring.between(0, ring.size, echoAt - whole, lag - whole)
     }
 
     private fun readTail(line: Int): Float {
         val ring = tailLines[line]
         val whole = tailDelay[line].toInt().coerceIn(0, ring.size - 2)
-        val frac = tailDelay[line] - whole
-        val a = ring[(tailAt - whole + ring.size) % ring.size]
-        val b = ring[(tailAt - whole - 1 + ring.size) % ring.size]
-        return a + (b - a) * frac
+        return ring.between(0, ring.size, tailAt - whole, tailDelay[line] - whole)
     }
 
     private fun echoSlots(): Int = (sampleRate * MAX_ECHO_SECONDS).toInt().coerceIn(1_024, 65_536)

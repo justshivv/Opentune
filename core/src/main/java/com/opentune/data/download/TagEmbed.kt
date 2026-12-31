@@ -5,6 +5,26 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 
 /**
+ * What an exported copy's ReplayGain 2.0 tags say of its loudness: the gain to
+ * [REFERENCE_LUFS], which players read the tag by, and the true peak (1 is full scale) where it was measured.
+ */
+internal data class TrackGain(val gainDb: Double, val peak: Double? = null) {
+    fun tags(): List<Pair<String, String>> = listOfNotNull(
+        "REPLAYGAIN_TRACK_GAIN" to String.format(java.util.Locale.ROOT, "%.2f dB", gainDb),
+        peak?.let { "REPLAYGAIN_TRACK_PEAK" to String.format(java.util.Locale.ROOT, "%.6f", it) },
+    )
+
+    companion object {
+        const val REFERENCE_LUFS = -18.0
+
+        /** From a loudness and true peak [measured] on the file, or else how far it is above the app's own level, [aboveOursDb]. */
+        fun of(measured: MeasuredLoudness?, aboveOursDb: Double?): TrackGain? =
+            measured?.let { TrackGain(REFERENCE_LUFS - it.lufs, Math.pow(10.0, it.truePeakDb / 20)) }
+                ?: aboveOursDb?.let { TrackGain(REFERENCE_LUFS - com.opentune.playback.LoudnessCheck.REFERENCE_LUFS - it) }
+    }
+}
+
+/**
  * Tags written into the exported copy itself, so other music apps read the
  * song's real title, artist and album from the file instead of guessing
  * from its name. The app's own download is never touched: tagging happens
@@ -18,11 +38,11 @@ import java.io.File
 object TagEmbed {
 
     /** A tagged copy of [file] in a temp file, or [file] itself when unsupported. */
-    fun taggedCopy(file: File, song: SongRef, cover: ByteArray? = null, lyrics: String? = null, replayGainDb: Double? = null): File {
+    internal fun taggedCopy(file: File, song: SongRef, cover: ByteArray? = null, lyrics: String? = null, gain: TrackGain? = null): File {
         val tagged = runCatching {
             when (file.extension.lowercase()) {
-                "flac" -> flac(file.readBytes(), song, cover, lyrics, replayGainDb)
-                "mp3" -> mp3(file.readBytes(), song, cover, lyrics, replayGainDb)
+                "flac" -> flac(file.readBytes(), song, cover, lyrics, gain)
+                "mp3" -> mp3(file.readBytes(), song, cover, lyrics, gain)
                 "m4a", "mp4" -> mp4(file.readBytes(), song, cover, lyrics)
                 else -> null
             }
@@ -34,7 +54,7 @@ object TagEmbed {
 
     // ---- FLAC: replace the Vorbis comment block, keep every other block ----
 
-    internal fun flac(bytes: ByteArray, song: SongRef, cover: ByteArray?, lyrics: String? = null, replayGainDb: Double? = null): ByteArray? {
+    internal fun flac(bytes: ByteArray, song: SongRef, cover: ByteArray?, lyrics: String? = null, gain: TrackGain? = null): ByteArray? {
         if (bytes.size < 8 || bytes.decodeToString(0, 4) != "fLaC") return null
         val blocks = mutableListOf<Pair<Int, ByteArray>>()
         var pos = 4
@@ -54,7 +74,7 @@ object TagEmbed {
         val kept = blocks.filter { it.first != 4 && !(cover != null && it.first == 6) }
         val out = ByteArrayOutputStream()
         out.write("fLaC".encodeToByteArray())
-        val all = kept + listOf(4 to vorbisComment(song, lyrics, replayGainDb)) +
+        val all = kept + listOf(4 to vorbisComment(song, lyrics, gain)) +
                 listOfNotNull(cover?.let { 6 to flacPicture(it) })
         all.forEachIndexed { index, (type, body) ->
             out.write((if (index == all.lastIndex) 0x80 else 0) or type)
@@ -65,14 +85,13 @@ object TagEmbed {
         return out.toByteArray()
     }
 
-    private fun vorbisComment(song: SongRef, lyrics: String?, replayGainDb: Double? = null): ByteArray {
+    private fun vorbisComment(song: SongRef, lyrics: String?, gain: TrackGain? = null): ByteArray {
         val comments = listOfNotNull(
             "TITLE=${song.title}",
             "ARTIST=${song.artist}",
             song.albumName?.takeIf { it.isNotBlank() }?.let { "ALBUM=$it" },
             lyrics?.takeIf { it.isNotBlank() }?.let { "LYRICS=$it" },
-            replayGainDb?.let { "REPLAYGAIN_TRACK_GAIN=${String.format(java.util.Locale.ROOT, "%.2f dB", it)}" },
-        )
+        ) + gain?.tags().orEmpty().map { (name, value) -> "$name=$value" }
         val out = ByteArrayOutputStream()
         fun le32(value: Int) { repeat(4) { out.write(value shr (8 * it)) } }
         val vendor = "NepTune".encodeToByteArray()
@@ -96,7 +115,7 @@ object TagEmbed {
 
     // ---- MP3: a fresh ID3v2.3 tag in front of the audio ----
 
-    internal fun mp3(bytes: ByteArray, song: SongRef, cover: ByteArray?, lyrics: String? = null, replayGainDb: Double? = null): ByteArray? {
+    internal fun mp3(bytes: ByteArray, song: SongRef, cover: ByteArray?, lyrics: String? = null, gain: TrackGain? = null): ByteArray? {
         var audioStart = 0
         if (bytes.size > 10 && bytes.decodeToString(0, 3) == "ID3") {
             val size = ((bytes[6].toInt() and 0x7F) shl 21) or ((bytes[7].toInt() and 0x7F) shl 14) or
@@ -123,9 +142,8 @@ object TagEmbed {
             frames.write(0); frames.write(0)
             frames.write(body)
         }
-        replayGainDb?.let { gain ->
-            val body = byteArrayOf(0) + "REPLAYGAIN_TRACK_GAIN".encodeToByteArray() + byteArrayOf(0) +
-                    String.format(java.util.Locale.ROOT, "%.2f dB", gain).encodeToByteArray()
+        gain?.tags()?.forEach { (name, value) ->
+            val body = byteArrayOf(0) + name.encodeToByteArray() + byteArrayOf(0) + value.encodeToByteArray()
             frames.write("TXXX".encodeToByteArray())
             for (shift in 24 downTo 0 step 8) frames.write(body.size shr shift)
             frames.write(0); frames.write(0)

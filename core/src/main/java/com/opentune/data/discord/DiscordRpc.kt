@@ -61,7 +61,8 @@ object DiscordRpc {
 
     enum class Status { Off, Connecting, Ready, Error }
 
-    private const val GATEWAY = "wss://gateway.discord.gg/?v=10&encoding=json"
+    /** Replaced in tests. */
+    internal var gatewayUrl = "wss://gateway.discord.gg/?v=10&encoding=json"
     private const val API = "https://discord.com/api/v10"
     /** The "Get OpenTune" button's page: the repository link the dashboard last set. */
     private val PROJECT_URL get() = com.opentune.data.config.RemoteConfig.current.github
@@ -399,14 +400,17 @@ object DiscordRpc {
             if (!ready) return
             val text = p.toString()
             if (text == delivered) return
-            if (socket?.send(JSONObject().put("op", 3).put("d", p).toString()) == true) delivered = text
+            if (socket?.send(JSONObject().put("op", 3).put("d", p).toString()) == true) {
+                if (delivered == null) Log.i(TAG, "First card sent on this connection")
+                delivered = text
+            }
         }
 
         @Synchronized
         private fun open() {
             if (closed) return
             _status.value = Status.Connecting
-            val request = Request.Builder().url(resumeUrl ?: GATEWAY).build()
+            val request = Request.Builder().url(resumeUrl ?: gatewayUrl).build()
             socket = Http.client.newWebSocket(request, object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
                     backoff = MIN_RETRY_MS
@@ -416,8 +420,15 @@ object DiscordRpc {
                     runCatching { onPayload(webSocket, JSONObject(text)) }.onFailure { Log.w(TAG, "Discord gateway payload", it) }
                 }
 
-                override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = lost(webSocket, code)
-                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) = lost(webSocket, -1)
+                // Discord hung up. Taken at once: the socket only counts as closed when this side
+                // closes too, and until then the card seemed to be showing for up to a minute and a half.
+                override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                    webSocket.close(if (code in 4000..4999) code else 1000, null)
+                    lost(webSocket, code, reason)
+                }
+                override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = lost(webSocket, code, reason)
+                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) =
+                    lost(webSocket, -1, listOfNotNull(t.javaClass.simpleName, response?.code?.let { "HTTP $it" }).joinToString(", "))
             })
         }
 
@@ -482,6 +493,7 @@ object DiscordRpc {
         }
 
         private fun sessionReady() {
+            Log.i(TAG, "Discord took the sign-in; the card can show")
             ready = true
             delivered = null
             _status.value = Status.Ready
@@ -496,8 +508,10 @@ object DiscordRpc {
         }
 
         @Synchronized
-        private fun lost(ws: WebSocket, code: Int) {
+        private fun lost(ws: WebSocket, code: Int, why: String) {
             if (ws !== socket) return
+            // Discord's own number and words for it: without them nobody can tell why a card doesn't show.
+            Log.w(TAG, "Discord closed the connection: ${if (code == -1) "no answer" else code.toString()}${if (why.isBlank()) "" else " ($why)"}")
             socket = null
             ready = false
             beats?.cancel()
@@ -506,7 +520,7 @@ object DiscordRpc {
                 // The token was refused: retrying with it never helps.
                 closed = true
                 _status.value = Status.Error
-                _problem.value = "Discord didn't accept the sign-in. Connect again."
+                _problem.value = "Discord turned this sign-in away, so nothing shows on your profile. Connecting again may not help."
                 return
             }
             if (code == -1) forget()

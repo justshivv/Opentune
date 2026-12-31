@@ -111,8 +111,10 @@ object ExternalStreams {
         val lookup = saavnInFlight.computeIfAbsent(song.videoId) {
             background.async(start = kotlinx.coroutines.CoroutineStart.LAZY) { lookupJioSaavn(song, durationMs) }
         }
+        // Let go of when it ends, not when the asker does: one who left early kept its old answer for the next.
+        lookup.invokeOnCompletion { saavnInFlight.remove(song.videoId, lookup) }
         lookup.start()
-        return try { lookup.await() } finally { if (lookup.isCompleted) saavnInFlight.remove(song.videoId, lookup) }
+        return lookup.await()
     }
 
     private suspend fun lookupJioSaavn(song: Song, durationMs: Long): Rendition? {

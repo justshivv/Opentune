@@ -46,6 +46,8 @@ env:
 jobs:
   tdlib:
     uses: ./.github/workflows/tdlib.yml
+    with:
+      ref: ${{ inputs.ref }}
 
   beta:
     needs: tdlib
@@ -101,7 +103,7 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
           sed -i "s/versionName = \"[^\"]*\"/versionName = \"$version\"/" app/build.gradle.kts
           grep -m1 versionName app/build.gradle.kts
-          echo "### NepTune $version from ${GITHUB_SHA::7}" >> "$GITHUB_STEP_SUMMARY"
+          echo "### NepTune $version from $(git rev-parse --short=7 HEAD)" >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/download-artifact@v4
         with:
@@ -197,7 +199,7 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
-          git tag "beta/$VERSION" "$GITHUB_SHA"
+          git tag "beta/$VERSION" HEAD
           git push origin "beta/$VERSION"
 
       # One step, so the link never leaves it: Actions logs are public, and a
@@ -223,7 +225,7 @@ jobs:
           done
           at="$SITE/$link/NepTune-v$VERSION"
           nl=$'\n'
-          body="${ROLE:+<@&$ROLE> }**NepTune $VERSION** is ready to test ($REF at ${GITHUB_SHA::7})."
+          body="${ROLE:+<@&$ROLE> }**NepTune $VERSION** is ready to test ($REF at $(git rev-parse --short=7 HEAD))."
           [ -n "$NOTES" ] && body+="$nl$nl${NOTES:0:900}"
           body+="$nl${nl}Download:"
           body+="$nl- Most phones: $at-arm64-v8a.apk"

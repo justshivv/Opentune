@@ -135,6 +135,8 @@ class RemoteHost(
             socket.soTimeout = IDLE_MS
             controller = Controller(phone.id, hello.name.take(40).ifBlank { phone.name }, socket, channel)
                 .also { controllers += it; onControllers(controllers.map { c -> c.name }) }
+            // Removed on the TV between the check above and now: disconnect() didn't see it, so it goes here.
+            if (phones.find(id) == null) return
             // A field already has the focus: this phone opens its keyboard too. (Through the sender, in order with what's pushed.)
             // Read when it goes, so a change meanwhile (pushed through the same sender) can't arrive before it.
             runCatching { sender.execute { field.takeIf { it.focused }?.let { f -> runCatching { channel.send(f) } } } }

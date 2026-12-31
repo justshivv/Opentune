@@ -24,7 +24,12 @@ object NerdStats {
         val bufferMs: Int? = null,
         val bufferFrames: Int? = null,
         val offload: Boolean = false,
-    )
+    ) {
+        /** The stream goes out as it is, still encoded: past the app's effects and Android's mixer. */
+        val encoded: Boolean get() = offload || outputEncoding == PASSTHROUGH
+    }
+    /** What [Pipeline.outputEncoding] says of an output that isn't PCM. */
+    const val PASSTHROUGH = "Passthrough"
     private val _pipeline = MutableStateFlow(Pipeline())
     val pipeline = _pipeline.asStateFlow()
     fun onPipeline(change: (Pipeline) -> Pipeline) { _pipeline.value = change(_pipeline.value) }

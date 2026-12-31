@@ -123,6 +123,9 @@ object Radio {
     @Volatile private var queued: List<Station> = emptyList()
     private val clicked = HashMap<String, Long>()
 
+    /** [init], unless it's been done: the player may need a station before startup gets to it. */
+    fun ensure(context: Context) { if (file == null) init(context) }
+
     fun init(context: Context) {
         val f = File(context.filesDir, "radio.json")
         file = f

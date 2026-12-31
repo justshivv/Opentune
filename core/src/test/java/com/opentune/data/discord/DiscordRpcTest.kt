@@ -75,4 +75,83 @@ class DiscordRpcTest {
         val t = DiscordRpc.presence("token", now(positionMs = 219_000)).getJSONArray("activities").getJSONObject(0).getJSONObject("timestamps")
         assertTrue(t.getLong("start") in before - 220_000..before - 218_000)
     }
+
+    /** A gateway that greets, waits for the sign-in and then hangs up with each of [codes] in turn, keeping the socket open as Discord may. */
+    private class HangingUp(private val codes: List<Int>) : AutoCloseable {
+        private val server = java.net.ServerSocket(0)
+        private val open = java.util.concurrent.CopyOnWriteArrayList<java.net.Socket>()
+        val connections = java.util.concurrent.atomic.AtomicInteger()
+        val url get() = "ws://127.0.0.1:${server.localPort}/"
+
+        init {
+            kotlin.concurrent.thread(isDaemon = true) {
+                while (!server.isClosed) {
+                    val s = runCatching { server.accept() }.getOrNull() ?: break
+                    open += s
+                    val n = connections.getAndIncrement()
+                    kotlin.concurrent.thread(isDaemon = true) { runCatching { serve(s, codes.getOrNull(n)) } }
+                }
+            }
+        }
+
+        private fun serve(s: java.net.Socket, code: Int?) {
+            val input = java.io.DataInputStream(s.getInputStream())
+            val out = s.getOutputStream()
+            var key = ""
+            while (true) {
+                @Suppress("DEPRECATION") val line = input.readLine()
+                if (line.isNullOrEmpty()) break
+                if (line.startsWith("Sec-WebSocket-Key:", true)) key = line.substringAfter(':').trim()
+            }
+            val accept = java.util.Base64.getEncoder().encodeToString(
+                java.security.MessageDigest.getInstance("SHA-1").digest((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").toByteArray()),
+            )
+            out.write("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: $accept\r\n\r\n".toByteArray())
+            val hello = """{"op":10,"d":{"heartbeat_interval":41250}}""".toByteArray()
+            out.write(byteArrayOf(0x81.toByte(), hello.size.toByte()) + hello)
+            input.readUnsignedByte() // the sign-in
+            if (code != null) out.write(byteArrayOf(0x88.toByte(), 2, (code shr 8).toByte(), code.toByte()))
+            out.flush()
+            while (input.read() >= 0) Unit
+        }
+
+        override fun close() { server.close(); open.forEach { runCatching { it.close() } } }
+    }
+
+    private fun connectedTo(gateway: HangingUp, check: () -> Unit) {
+        val before = DiscordRpc.gatewayUrl
+        val field = DiscordRpc::class.java.getDeclaredField("_account").apply { isAccessible = true }
+        @Suppress("UNCHECKED_CAST")
+        val account = field.get(DiscordRpc) as kotlinx.coroutines.flow.MutableStateFlow<DiscordRpc.Account?>
+        DiscordRpc.gatewayUrl = gateway.url
+        account.value = DiscordRpc.Account("token", "1", "Name", "name", null)
+        try {
+            DiscordRpc.update(now())
+            check()
+        } finally {
+            DiscordRpc.closeSession()
+            account.value = null
+            DiscordRpc.gatewayUrl = before
+        }
+    }
+
+    private fun within(ms: Long, done: () -> Boolean): Boolean {
+        val end = System.currentTimeMillis() + ms
+        while (System.currentTimeMillis() < end) { if (done()) return true; Thread.sleep(20) }
+        return done()
+    }
+
+    @Test fun aRefusedSignInIsSaidAtOnce() = HangingUp(listOf(4004)).use { gateway ->
+        connectedTo(gateway) {
+            assertTrue("still ${DiscordRpc.status.value}", within(5_000) { DiscordRpc.status.value == DiscordRpc.Status.Error })
+            assertTrue(DiscordRpc.problem.value.orEmpty().startsWith("Discord turned this sign-in away"))
+            // Asking again with the same sign-in never helps.
+            Thread.sleep(1_500)
+            assertEquals(1, gateway.connections.get())
+        }
+    }
+
+    @Test fun aConnectionDiscordEndsIsOpenedAgain() = HangingUp(listOf(1001, 4000)).use { gateway ->
+        connectedTo(gateway) { assertTrue("${gateway.connections.get()} connections", within(8_000) { gateway.connections.get() >= 3 }) }
+    }
 }

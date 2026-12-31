@@ -49,7 +49,7 @@ enum class StemTier {
  * Streaming, one frame in and the stems out, delayed by one window
  * ([latencyFrames]) so each window is whole before it is judged.
  * Allocation-free after construction: fixed windows, fixed spectra,
- * an iterative transform over preallocated arrays. The work lands in
+ * transforms over preallocated arrays. The work lands in
  * a lump every hop (a quarter window); the average cost is bounded
  * by the tier — the low tier halves the window and merges voices —
  * and the caller that cannot afford the lump should not switch the
@@ -66,36 +66,61 @@ internal class StemSplitter(
 
     private val fftSize = if (tier == StemTier.LOW) 512 else 1024
 
-    /**
-     * Stems that sound at this tier. On the low tier voice and sides
-     * merge into the centre, so they are silence by construction:
-     * no transform back, no overlap-add, no output work for them.
-     */
-    private fun activeStem(s: Int): Boolean =
-        tier != StemTier.LOW || s == Stem.SUB.ordinal || s == Stem.CENTRE.ordinal
-
     private val hop = fftSize / 4
     private val window = FloatArray(fftSize)
     private val inRing = Array(2) { FloatArray(fftSize) }
     private var inAt = 0
     private var sinceHop = 0
-    private var filled = 0L
+    private var filled = 0
 
-    // Spectra: left, right, and one per stem per channel, reused.
-    private val specL = FloatArray(fftSize * 2)
-    private val specR = FloatArray(fftSize * 2)
-    private val stemSpec = Array(stemCount) { Array(2) { FloatArray(fftSize * 2) } }
+    // One window's sound and spectrum. Left and right travel through
+    // the transform together, as the real and imaginary half of one
+    // signal: a mask is real and even, so it weighs both alike and
+    // they come back apart. One transform does the work of two.
+    private val soundL = FloatArray(fftSize)
+    private val soundR = FloatArray(fftSize)
+    private val specRe = FloatArray(fftSize)
+    private val specIm = FloatArray(fftSize)
+    private val workRe = FloatArray(fftSize)
+    private val workIm = FloatArray(fftSize)
+    private val stemL = FloatArray(fftSize)
+    private val stemR = FloatArray(fftSize)
+
+    /**
+     * The stems transformed back; the centre is not among them. The
+     * weights sum to one, so the centre is what the others leave of
+     * the window, and costs a subtraction instead of a transform.
+     */
+    private val masked =
+        if (tier == StemTier.LOW) {
+            intArrayOf(Stem.SUB.ordinal)
+        } else {
+            intArrayOf(Stem.SUB.ordinal, Stem.VOICE.ordinal, Stem.LEFT.ordinal, Stem.RIGHT.ordinal)
+        }
     private val masks = Array(stemCount) { FloatArray(fftSize / 2 + 1) }
 
-    // Overlap-add tails and the window envelope they are divided by,
-    // so the reconstruction is exact wherever the envelope stands.
-    private val outRing = Array(stemCount) { Array(2) { FloatArray(fftSize) } }
-    private val envelope = FloatArray(fftSize)
-    private var outAt = 0
+    /** What a bin's frequency alone decides, worked out once. */
+    private val subShare = FloatArray(fftSize / 2 + 1)
+    private val voiceShare = FloatArray(fftSize / 2 + 1)
 
-    private val twiddleCos = FloatArray(fftSize / 2)
-    private val twiddleSin = FloatArray(fftSize / 2)
-    private val bitReverse = IntArray(fftSize)
+    // Overlap-add tails (left and right for each stem) and the window
+    // envelope they are divided by, so the reconstruction is exact
+    // wherever the envelope stands. Each starts at the next sample due.
+    private val tails = Array(stemCount * 2) { FloatArray(fftSize) }
+    private val envelope = FloatArray(fftSize)
+
+    /** The hop being heard and the one after it, frame by frame, every stem's left and right. */
+    private var heard = FloatArray(hop * stemCount * 2)
+    private var next = FloatArray(hop * stemCount * 2)
+    private var heardAt = 0
+
+    // The first, second and third power of each quarter-turn's root.
+    private val cos1 = FloatArray(fftSize / 4)
+    private val sin1 = FloatArray(fftSize / 4)
+    private val cos2 = FloatArray(fftSize / 4)
+    private val sin2 = FloatArray(fftSize / 4)
+    private val cos3 = FloatArray(fftSize / 4)
+    private val sin3 = FloatArray(fftSize / 4)
 
     init {
         for (i in 0 until fftSize) {
@@ -103,13 +128,22 @@ internal class StemSplitter(
             // windows sum flat, which the envelope division relies on.
             window[i] = (0.5 - 0.5 * cos(2 * PI * i / fftSize)).toFloat()
         }
-        for (i in 0 until fftSize / 2) {
-            twiddleCos[i] = cos(2 * PI * i / fftSize).toFloat()
-            twiddleSin[i] = sin(2 * PI * i / fftSize).toFloat()
+        for (i in 0 until fftSize / 4) {
+            val turn = -2 * PI * i / fftSize
+            cos1[i] = cos(turn).toFloat()
+            sin1[i] = sin(turn).toFloat()
+            cos2[i] = cos(2 * turn).toFloat()
+            sin2[i] = sin(2 * turn).toFloat()
+            cos3[i] = cos(3 * turn).toFloat()
+            sin3[i] = sin(3 * turn).toFloat()
         }
-        val bits = Integer.numberOfTrailingZeros(fftSize)
-        for (i in 0 until fftSize) {
-            bitReverse[i] = Integer.reverse(i) ushr (32 - bits)
+        val binHz = sampleRate.toFloat() / fftSize
+        for (bin in 0..fftSize / 2) {
+            val freq = bin * binHz
+            subShare[bin] = 1f - smoothStep(SUB_LOW_HZ, SUB_HIGH_HZ, freq)
+            voiceShare[bin] =
+                smoothStep(VOICE_LOW_HZ, VOICE_LOW_FULL_HZ, freq) *
+                        (1f - smoothStep(VOICE_HIGH_FULL_HZ, VOICE_HIGH_HZ, freq))
         }
     }
 
@@ -126,39 +160,31 @@ internal class StemSplitter(
     ) {
         inRing[0][inAt] = finite(left)
         inRing[1][inAt] = finite(right)
-        inAt = (inAt + 1) % fftSize
-        filled++
-        if (++sinceHop >= hop && filled >= fftSize) {
+        if (++inAt == fftSize) inAt = 0
+        if (filled < fftSize) filled++
+        if (++sinceHop >= hop && filled == fftSize) {
             sinceHop = 0
             analyse()
         }
-        val env = envelope[outAt]
-        for (s in 0 until stemCount) {
-            if (!activeStem(s)) {
-                out[s * 2] = 0f
-                out[s * 2 + 1] = 0f
-                continue
-            }
-            if (env > ENVELOPE_FLOOR) {
-                out[s * 2] = outRing[s][0][outAt] / env
-                out[s * 2 + 1] = outRing[s][1][outAt] / env
-            } else {
-                out[s * 2] = 0f
-                out[s * 2 + 1] = 0f
-            }
-            outRing[s][0][outAt] = 0f
-            outRing[s][1][outAt] = 0f
+        // Copied by hand: ten floats are done before a library copy has started.
+        val from = heardAt * stemCount * 2
+        val frames = heard
+        for (i in 0 until stemCount * 2) out[i] = frames[from + i]
+        if (++heardAt == hop) {
+            heardAt = 0
+            heard = next
+            next = frames
         }
-        envelope[outAt] = 0f
-        outAt = (outAt + 1) % fftSize
     }
 
     fun reset() {
         inRing.forEach { it.fill(0f) }
-        outRing.forEach { stem -> stem.forEach { it.fill(0f) } }
+        tails.forEach { it.fill(0f) }
         envelope.fill(0f)
+        heard.fill(0f)
+        next.fill(0f)
+        heardAt = 0
         inAt = 0
-        outAt = 0
         sinceHop = 0
         filled = 0
     }
@@ -166,49 +192,74 @@ internal class StemSplitter(
     /** One window: transform, weigh the bins, share them out, overlap-add. */
     private fun analyse() {
         // The window ending at the newest sample, oldest first.
-        for (i in 0 until fftSize) {
-            val at = (inAt + i) % fftSize
-            specL[i * 2] = inRing[0][at] * window[i]
-            specL[i * 2 + 1] = 0f
-            specR[i * 2] = inRing[1][at] * window[i]
-            specR[i * 2 + 1] = 0f
-        }
-        fft(specL, inverse = false)
-        fft(specR, inverse = false)
+        unroll(inRing[0], soundL)
+        unroll(inRing[1], soundR)
+        soundL.copyInto(workRe)
+        soundR.copyInto(workIm)
+        transform(workRe, workIm, specRe, specIm)
         weighBins()
-        for (s in 0 until stemCount) {
-            if (!activeStem(s)) {
-                // Merged into the centre on this tier: its mask is
-                // all zero, so its sound is silence and the transform
-                // back is work nobody hears. Skip it, and the
-                // overlap-add below skips it too.
-                continue
+        for (s in masked) {
+            // Mirrored bins share a weight, so both halves of the
+            // signal stay real sounds. The scale undoes the transform's.
+            val mask = masks[s]
+            val scale = 1f / fftSize
+            workRe[0] = specRe[0] * mask[0] * scale
+            workIm[0] = specIm[0] * mask[0] * scale
+            for (bin in 1..fftSize / 2) {
+                val weight = mask[bin] * scale
+                val mirror = fftSize - bin
+                workRe[mirror] = specRe[mirror] * weight
+                workIm[mirror] = specIm[mirror] * weight
+                workRe[bin] = specRe[bin] * weight
+                workIm[bin] = specIm[bin] * weight
             }
-            for (bin in 0 until fftSize) {
-                // Masks are real and mirrored, so each stem's spectrum
-                // stays conjugate-symmetric and its sound stays real.
-                val mask = masks[s][if (bin <= fftSize / 2) bin else fftSize - bin]
-                stemSpec[s][0][bin * 2] = specL[bin * 2] * mask
-                stemSpec[s][0][bin * 2 + 1] = specL[bin * 2 + 1] * mask
-                stemSpec[s][1][bin * 2] = specR[bin * 2] * mask
-                stemSpec[s][1][bin * 2 + 1] = specR[bin * 2 + 1] * mask
-            }
-            fft(stemSpec[s][0], inverse = true)
-            fft(stemSpec[s][1], inverse = true)
+            // Real and imaginary trade places: the same transform, backwards.
+            transform(workIm, workRe, stemR, stemL)
+            layDown(stemL, tails[s * 2], soundL)
+            layDown(stemR, tails[s * 2 + 1], soundR)
         }
-        // Overlap-add starting at the next sample to be heard: this
-        // window's first sample leaves exactly one window after it
-        // entered, which is the latency the caller is told.
-        for (i in 0 until fftSize) {
-            val at = (outAt + 1 + i) % fftSize
-            val w = window[i]
-            envelope[at] += w * w
-            for (s in 0 until stemCount) {
-                if (!activeStem(s)) continue
-                outRing[s][0][at] += stemSpec[s][0][i * 2] * w
-                outRing[s][1][at] += stemSpec[s][1][i * 2] * w
+        val centre = Stem.CENTRE.ordinal
+        layDown(soundL, tails[centre * 2], null)
+        layDown(soundR, tails[centre * 2 + 1], null)
+        for (i in 0 until fftSize) envelope[i] += window[i] * window[i]
+        // The hop that is now whole goes out as soon as the one being
+        // heard ends: this window's first sample leaves exactly one
+        // window after it entered, the latency the caller is told.
+        val out = next
+        val voices = stemCount * 2
+        for (voice in 0 until voices) {
+            val tail = tails[voice]
+            for (i in 0 until hop) {
+                val env = envelope[i]
+                out[i * voices + voice] = if (env > ENVELOPE_FLOOR) tail[i] / env else 0f
             }
+            advance(tail)
         }
+        advance(envelope)
+    }
+
+    private fun unroll(
+        ring: FloatArray,
+        into: FloatArray,
+    ) {
+        ring.copyInto(into, 0, inAt, fftSize)
+        ring.copyInto(into, fftSize - inAt, 0, inAt)
+        for (i in 0 until fftSize) into[i] *= window[i]
+    }
+
+    /** Adds [sound] to its [tail], windowed, and takes it out of what is [left] for the centre. */
+    private fun layDown(
+        sound: FloatArray,
+        tail: FloatArray,
+        left: FloatArray?,
+    ) {
+        for (i in 0 until fftSize) tail[i] += sound[i] * window[i]
+        if (left != null) for (i in 0 until fftSize) left[i] -= sound[i]
+    }
+
+    private fun advance(tail: FloatArray) {
+        tail.copyInto(tail, 0, hop, fftSize)
+        tail.fill(0f, fftSize - hop, fftSize)
     }
 
     /**
@@ -216,19 +267,24 @@ internal class StemSplitter(
      * dividing what the one before left, so the five always sum to
      * one: sub by frequency first, then centred against leaning by
      * pan and coherence, the leaning split by side, and the centred
-     * split into voice band against the rest of the middle. On the
-     * low tier the voice folds into the centre and the sides into
-     * one another's keeping — fewer voices to place, same song when
-     * summed.
+     * split into voice band against the rest of the middle. The
+     * centre is that rest and is never written down (see [masked]).
+     * On the low tier the voice and the sides stay in it too — fewer
+     * voices to place, same song when summed.
      */
     private fun weighBins() {
-        val binHz = sampleRate.toFloat() / fftSize
+        subShare.copyInto(masks[Stem.SUB.ordinal])
+        if (tier == StemTier.LOW) return
+        val voice = masks[Stem.VOICE.ordinal]
+        val leftStem = masks[Stem.LEFT.ordinal]
+        val rightStem = masks[Stem.RIGHT.ordinal]
         for (bin in 0..fftSize / 2) {
-            val freq = bin * binHz
-            val lr = specL[bin * 2]
-            val li = specL[bin * 2 + 1]
-            val rr = specR[bin * 2]
-            val ri = specR[bin * 2 + 1]
+            // Left and right, told apart by their symmetry.
+            val mirror = (fftSize - bin) and (fftSize - 1)
+            val lr = 0.5f * (specRe[bin] + specRe[mirror])
+            val li = 0.5f * (specIm[bin] - specIm[mirror])
+            val rr = 0.5f * (specIm[bin] + specIm[mirror])
+            val ri = 0.5f * (specRe[mirror] - specRe[bin])
             val powerL = lr * lr + li * li
             val powerR = rr * rr + ri * ri
             val total = powerL + powerR
@@ -237,40 +293,17 @@ internal class StemSplitter(
             // coherent and unleaning; a wide one is neither.
             val pan = if (total > EPSILON) (powerR - powerL) / total else 0f
             val coherence =
-                if (total > EPSILON) {
-                    val cross = lr * rr + li * ri
-                    (2f * abs(cross) / total).coerceIn(0f, 1f)
-                } else {
-                    0f
-                }
+                if (total > EPSILON) (2f * abs(lr * rr + li * ri) / total).coerceIn(0f, 1f) else 0f
             val centred =
                 ((1f - abs(pan) * 1.6f).coerceIn(0f, 1f) * (0.35f + 0.65f * coherence))
                     .coerceIn(0f, 1f)
-
-            val sub = 1f - smoothStep(SUB_LOW_HZ, SUB_HIGH_HZ, freq)
-            val rest = 1f - sub
+            val rest = 1f - subShare[bin]
             val middle = rest * centred
             val leaning = rest - middle
             val toRight = 0.5f + 0.5f * pan
-            val voiceBand =
-                smoothStep(VOICE_LOW_HZ, VOICE_LOW_FULL_HZ, freq) *
-                        (1f - smoothStep(VOICE_HIGH_FULL_HZ, VOICE_HIGH_HZ, freq))
-            var voice = middle * voiceBand
-            var centre = middle - voice
-            var leftStem = leaning * (1f - toRight)
-            var rightStem = leaning * toRight
-            if (tier == StemTier.LOW) {
-                centre += voice
-                voice = 0f
-                centre += leftStem + rightStem
-                leftStem = 0f
-                rightStem = 0f
-            }
-            masks[Stem.SUB.ordinal][bin] = sub
-            masks[Stem.VOICE.ordinal][bin] = voice
-            masks[Stem.CENTRE.ordinal][bin] = centre
-            masks[Stem.LEFT.ordinal][bin] = leftStem
-            masks[Stem.RIGHT.ordinal][bin] = rightStem
+            voice[bin] = middle * voiceShare[bin]
+            leftStem[bin] = leaning * (1f - toRight)
+            rightStem[bin] = leaning * toRight
         }
     }
 
@@ -283,46 +316,100 @@ internal class StemSplitter(
         return t * t * (3f - 2f * t)
     }
 
-    /** Iterative radix-2 transform in place, interleaved real/imaginary. */
-    private fun fft(
-        data: FloatArray,
-        inverse: Boolean,
+    /**
+     * The spectrum of ([re], [im]) into ([outRe], [outIm]); the input
+     * is used up as scratch. Four at a time, and in order without a
+     * reshuffle: every pass reads one pair of arrays and writes the
+     * other. Both window sizes take five passes, so the last one
+     * always lands in the output.
+     */
+    private fun transform(
+        re: FloatArray,
+        im: FloatArray,
+        outRe: FloatArray,
+        outIm: FloatArray,
     ) {
-        for (i in 0 until fftSize) {
-            val j = bitReverse[i]
-            if (j > i) {
-                var tmp = data[i * 2]
-                data[i * 2] = data[j * 2]
-                data[j * 2] = tmp
-                tmp = data[i * 2 + 1]
-                data[i * 2 + 1] = data[j * 2 + 1]
-                data[j * 2 + 1] = tmp
+        var fromRe = re
+        var fromIm = im
+        var toRe = outRe
+        var toIm = outIm
+        var stride = 1
+        while (stride * 4 <= fftSize) {
+            fourWay(stride, fromRe, fromIm, toRe, toIm)
+            val spareRe = fromRe
+            val spareIm = fromIm
+            fromRe = toRe
+            fromIm = toIm
+            toRe = spareRe
+            toIm = spareIm
+            stride *= 4
+        }
+        if (stride < fftSize) {
+            for (i in 0 until stride) {
+                val ar = fromRe[i]
+                val ai = fromIm[i]
+                val br = fromRe[i + stride]
+                val bi = fromIm[i + stride]
+                toRe[i] = ar + br
+                toIm[i] = ai + bi
+                toRe[i + stride] = ar - br
+                toIm[i + stride] = ai - bi
             }
         }
-        var length = 2
-        while (length <= fftSize) {
-            val step = fftSize / length
-            val half = length / 2
-            for (base in 0 until fftSize step length) {
-                for (k in 0 until half) {
-                    val twiddle = k * step
-                    val wr = twiddleCos[twiddle]
-                    val wi = if (inverse) twiddleSin[twiddle] else -twiddleSin[twiddle]
-                    val a = (base + k) * 2
-                    val b = (base + k + half) * 2
-                    val br = data[b] * wr - data[b + 1] * wi
-                    val bi = data[b] * wi + data[b + 1] * wr
-                    data[b] = data[a] - br
-                    data[b + 1] = data[a + 1] - bi
-                    data[a] += br
-                    data[a + 1] += bi
-                }
+    }
+
+    /** One pass of [transform]. */
+    private fun fourWay(
+        stride: Int,
+        re: FloatArray,
+        im: FloatArray,
+        outRe: FloatArray,
+        outIm: FloatArray,
+    ) {
+        val quarter = fftSize / 4
+        var turn = 0
+        while (turn < quarter) {
+            val c1 = cos1[turn]
+            val s1 = sin1[turn]
+            val c2 = cos2[turn]
+            val s2 = sin2[turn]
+            val c3 = cos3[turn]
+            val s3 = sin3[turn]
+            val shift = turn * 3
+            for (i in turn until turn + stride) {
+                val r0 = re[i]
+                val i0 = im[i]
+                val r1 = re[i + quarter]
+                val i1 = im[i + quarter]
+                val r2 = re[i + 2 * quarter]
+                val i2 = im[i + 2 * quarter]
+                val r3 = re[i + 3 * quarter]
+                val i3 = im[i + 3 * quarter]
+                val evenSumR = r0 + r2
+                val evenSumI = i0 + i2
+                val evenDiffR = r0 - r2
+                val evenDiffI = i0 - i2
+                val oddSumR = r1 + r3
+                val oddSumI = i1 + i3
+                val oddDiffR = r1 - r3
+                val oddDiffI = i1 - i3
+                val to = i + shift
+                outRe[to] = evenSumR + oddSumR
+                outIm[to] = evenSumI + oddSumI
+                var x = evenDiffR + oddDiffI
+                var y = evenDiffI - oddDiffR
+                outRe[to + stride] = c1 * x - s1 * y
+                outIm[to + stride] = c1 * y + s1 * x
+                x = evenSumR - oddSumR
+                y = evenSumI - oddSumI
+                outRe[to + 2 * stride] = c2 * x - s2 * y
+                outIm[to + 2 * stride] = c2 * y + s2 * x
+                x = evenDiffR - oddDiffI
+                y = evenDiffI + oddDiffR
+                outRe[to + 3 * stride] = c3 * x - s3 * y
+                outIm[to + 3 * stride] = c3 * y + s3 * x
             }
-            length *= 2
-        }
-        if (inverse) {
-            val scale = 1f / fftSize
-            for (i in data.indices) data[i] *= scale
+            turn += stride
         }
     }
 

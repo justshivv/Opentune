@@ -17,6 +17,10 @@ name: TDLib
 on:
   workflow_call:
     inputs:
+      ref:
+        description: The branch, tag or commit to build from; the one that started the run if left out
+        type: string
+        default: ''
       android:
         description: Build TDLib for the phone app (the tdlib-android artifact)
         type: boolean
@@ -47,6 +51,8 @@ jobs:
     timeout-minutes: 300
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
 
       - name: Cache key
         id: key
@@ -103,6 +109,8 @@ jobs:
     timeout-minutes: 300
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
 
       - name: Cache key
         id: key
