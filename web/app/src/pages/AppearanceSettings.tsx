@@ -1,5 +1,5 @@
 import { Check } from 'lucide-react';
-import { titleBar } from '@/desktop/desktop';
+import { isDesktop, titleBar } from '@/desktop/desktop';
 import { liquidGlassSupported } from '@/lib/liquidGlass';
 import { ACCENTS, PLAYER_STYLES, useAppearance } from '@/state/appearance';
 import { Toggle } from './IntegrationSettings';
@@ -81,7 +81,7 @@ export function AppearanceSettings() {
           </section>
         </>
       )}
-      <p className={settingsUi.footer}>Saved in this browser. Wallpaper colors are in the Android app.</p>
+      {!isDesktop && <p className={settingsUi.footer}>Saved in this browser. Wallpaper colors are in the Android app.</p>}
     </>
   );
 }
