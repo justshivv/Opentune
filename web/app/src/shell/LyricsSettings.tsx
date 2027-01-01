@@ -4,8 +4,10 @@ import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { getBridge } from '@/extension/bridge';
 import { LYRIC_EXTENSION_ORIGINS as EXTENSION_ORIGINS } from '@/lyrics/http';
+import { TRANSLATION_LANGUAGES } from '@/lyrics/languages';
 import { useLyricsSettings } from '@/lyrics/settings';
 import { sourceById } from '@/lyrics/sources';
+import { settingsUi } from '@/pages/settingsStyles';
 
 const section = 'mx-1 mt-[18px] mb-1.5 type-subhead-emphasized uppercase text-secondary';
 const note = 'mx-1 mb-2 type-callout text-secondary';
@@ -22,7 +24,7 @@ const moveButton = 'grid size-[26px] place-items-center rounded-[6px] text-secon
  * page can't.
  */
 export function LyricsSettings({ onClose }: { onClose: () => void }) {
-  const { order, disabled, preferSyllables, paxsenixKey, setEnabled, move, setPreferSyllables, setPaxsenixKey, reset } =
+  const { order, disabled, preferSyllables, paxsenixKey, translateTo, setEnabled, move, setPreferSyllables, setPaxsenixKey, setTranslateTo, reset } =
     useLyricsSettings();
   const [granted, setGranted] = useState<string[] | null>(null);
   const [key, setKey] = useState(paxsenixKey);
@@ -97,6 +99,18 @@ export function LyricsSettings({ onClose }: { onClose: () => void }) {
               <span className="type-body-emphasized">Prefer syllable timing</span>
               <span className="truncate type-callout text-secondary">Keep looking past a line-timed answer for a word-timed one.</span>
             </span>
+          </label>
+
+          <h3 className={section}>Translation</h3>
+          <label className={`${group} ${row} cursor-pointer justify-between`}>
+            <span className="type-body-emphasized">Translate lyrics to</span>
+            <select className={settingsUi.select} value={translateTo} onChange={(e) => setTranslateTo(e.currentTarget.value)}>
+              {TRANSLATION_LANGUAGES.map(({ code, name }) => (
+                <option key={code} value={code}>
+                  {name}
+                </option>
+              ))}
+            </select>
           </label>
 
           <h3 className={section}>Extension access</h3>

@@ -11,7 +11,7 @@ import { RemoteLyricFollower } from '@/lyrics/remoteFollow';
 import { onUngrantedChange, ungrantedOrigins } from '@/lyrics/http';
 import type { LyricsCredit } from '@/lyrics/parse';
 import type { SourceState } from '@/lyrics/repository';
-import { enabledSources } from '@/lyrics/settings';
+import { enabledSources, useLyricsSettings } from '@/lyrics/settings';
 import { sourceById, type LyricsSourceId } from '@/lyrics/sources';
 import { useLyrics, useLyricsUi } from '@/lyrics/useLyrics';
 import { seekRemote, useControlling } from '@/connect/connect';
@@ -27,6 +27,7 @@ type AmLyricsElement = HTMLElement & {
   autoScroll: boolean;
   highlightColor: string;
   fontFamily?: string;
+  translationLanguage: string;
   updateComplete?: Promise<unknown>;
 };
 
@@ -125,6 +126,7 @@ function LyricsView({ ttml, full, onDark }: { ttml: string; full: boolean; onDar
   const host = useRef<HTMLDivElement>(null);
   const element = useRef<AmLyricsElement | null>(null);
   const deck = usePlayer((s) => s.deck);
+  const translateTo = useLyricsSettings((s) => s.translateTo);
   const videoId = useShownNowPlaying()?.videoId;
   // The person's other device playing (Connect): the lines follow its position, and a click seeks it.
   const remote = useControlling();
@@ -188,6 +190,10 @@ function LyricsView({ ttml, full, onDark }: { ttml: string; full: boolean; onDar
   useEffect(() => {
     if (element.current && element.current.ttml !== ttml) element.current.ttml = ttml;
   }, [ttml]);
+
+  useEffect(() => {
+    if (element.current) element.current.translationLanguage = translateTo;
+  }, [translateTo]);
 
   useEffect(() => {
     const el = element.current;

@@ -56,9 +56,9 @@ How the extension route works:
   - `x-bg` for the answering vocal;
   - `v1`/`v2` voices for duets (`v2` typed `other`, so a song opening on the answering side starts on the right, by am-lyrics' own alternation rule);
   - untimed paragraphs for unsynced lyrics.
-- am-lyrics' footer offers to fetch from its own providers. A stylesheet added to its shadow root hides it with `visibility: hidden`; the library file isn't patched (MPL-2.0 stays clean). Our provider picker sits above.
+- am-lyrics' footer offers to fetch from its own providers. A stylesheet added to its shadow root hides it with `visibility: hidden`; the library file isn't patched for this. Our provider picker sits above.
   - Not `display: none`: am-lyrics measures its scroll range to the footer, so a collapsed footer made the range zero and the lyrics never followed the song.
-- Translate and Romanise are am-lyrics' own buttons (Google's endpoint, the same one `LyricsTranslation.kt` uses). They translate to English only.
+- Translate and Romanise are am-lyrics' own buttons (Google's endpoint, the same one `LyricsTranslation.kt` uses). Translate goes into the language picked in Lyric Settings (English unless changed), through the `translationLanguage` property our patch adds to am-lyrics. A translation that came with the lyrics is taken as English and kept for English only.
 - The clock (`LyricClock`, verbatim) reads `audio.currentTime` each animation frame, stamped with `performance.now()` at that moment. Seeks and track changes are announced; `line-click` seeks the player. The frame loop stops while paused.
 - The panel's code (and am-lyrics, about 170 KB) loads the first time the panel opens.
 
@@ -79,5 +79,4 @@ Playwright Chromium and stock Firefox, with the extension:
 ## Not done or not verified
 
 - The extension-only providers (KuGou, Musixmatch, Genius, PaxSenix's Apple search) end to end: granting needs a real click on the browser's permission prompt, which the headless harness can't give. Only the refusal path (`permission`, then the Allow offer) was seen.
-- Choosing a translation language other than English.
 
