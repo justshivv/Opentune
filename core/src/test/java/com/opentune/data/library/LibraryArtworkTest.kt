@@ -59,6 +59,14 @@ class LibraryArtworkTest {
         while (!done()) { assertTrue("timed out", System.currentTimeMillis() < end); Thread.sleep(20) }
     }
 
+    /** Covers kept by earlier versions are found again only while their names stay the same. */
+    @Test fun `a cover keeps the file name it always had`() {
+        val covers = List(300) { url("name$it") }
+        keep(*covers.toTypedArray())
+        fun before(url: String) = java.security.MessageDigest.getInstance("SHA-256").digest(url.toByteArray()).joinToString("") { "%02x".format(it) }
+        covers.forEach { assertTrue(it, File(folder, before(it)).isFile) }
+    }
+
     @Test fun `each cover once, one that failed again, and room kept`() {
         val (a, b) = url("a") to url("b")
         broken += b
