@@ -163,7 +163,7 @@ settings:
   excludeLinksFromLockfile: false
 
 patchedDependencies:
-  '@uimaxbai/am-lyrics@1.8.2': 3db664ae99364d6e0d352f6807ba88c446199a80f476b42b84b07227721e05a5
+  '@uimaxbai/am-lyrics@1.8.2': 6039db37b4ff1422276ddb2f3bffe24fd8fa00b335725fec3dae2f1777ec44d7
 
 importers:
 
@@ -191,7 +191,7 @@ importers:
         version: 3.14.19(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@uimaxbai/am-lyrics':
         specifier: ^1.8.2
-        version: 1.8.2(patch_hash=3db664ae99364d6e0d352f6807ba88c446199a80f476b42b84b07227721e05a5)(react@19.3.1)
+        version: 1.8.2(patch_hash=6039db37b4ff1422276ddb2f3bffe24fd8fa00b335725fec3dae2f1777ec44d7)(react@19.3.1)
       bgutils-js:
         specifier: ^4.0.3
         version: 4.0.3
@@ -3319,7 +3319,7 @@ snapshots:
   '@typescript/typescript-win32-x64@7.0.2':
     optional: true
 
-  '@uimaxbai/am-lyrics@1.8.2(patch_hash=3db664ae99364d6e0d352f6807ba88c446199a80f476b42b84b07227721e05a5)(react@19.3.1)':
+  '@uimaxbai/am-lyrics@1.8.2(patch_hash=6039db37b4ff1422276ddb2f3bffe24fd8fa00b335725fec3dae2f1777ec44d7)(react@19.3.1)':
     dependencies:
       '@babel/runtime': 7.29.10
       lit: 3.3.3

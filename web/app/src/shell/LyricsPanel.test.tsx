@@ -7,6 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 const state = vi.hoisted(() => ({
   canvas: null as string | null,
+  translateTo: 'en',
   ttml: '<tt xmlns="http://www.w3.org/ns/ttml"><body><div><p>Hello</p></div></body></tt>',
 }));
 
@@ -19,7 +20,8 @@ vi.mock('@/lyrics/useLyrics', () => ({
 vi.mock('@/lyrics/http', () => ({ onUngrantedChange: () => () => undefined, ungrantedOrigins: new Set(), LYRIC_EXTENSION_ORIGINS: [] }));
 vi.mock('@/lyrics/settings', () => ({
   enabledSources: () => ['better-lyrics'],
-  useLyricsSettings: () => ({ order: ['better-lyrics'], disabled: [], preferSyllables: false, paxsenixKey: '', setEnabled: () => undefined, move: () => undefined, setPreferSyllables: () => undefined, setPaxsenixKey: () => undefined, reset: () => undefined }),
+  useLyricsSettings: (sel: (s: unknown) => unknown = (s) => s) =>
+    sel({ order: ['better-lyrics'], disabled: [], preferSyllables: false, paxsenixKey: '', translateTo: state.translateTo, setEnabled: () => undefined, move: () => undefined, setPreferSyllables: () => undefined, setPaxsenixKey: () => undefined, setTranslateTo: () => undefined, reset: () => undefined }),
 }));
 vi.mock('@/connect/shown', () => ({ useShownNowPlaying: () => ({ videoId: 'v1' }) }));
 vi.mock('@/connect/connect', () => ({ useControlling: () => null, seekRemote: () => undefined }));
@@ -143,4 +145,16 @@ it('switches lyrics and picker to on-dark only after the Canvas fades in', async
     await new Promise((resolve) => setTimeout(resolve, 700));
   });
   expect(ink()).toBe('var(--systemPrimary)');
+});
+
+it('translates into the language picked, and follows a change of it', async () => {
+  state.translateTo = 'es';
+  await render();
+  const el = document.querySelector('am-lyrics') as unknown as { translationLanguage: string };
+  expect(el.translationLanguage).toBe('es');
+  state.translateTo = 'de';
+  await act(async () => {
+    root!.render(<LyricsPanel />);
+  });
+  expect(el.translationLanguage).toBe('de');
 });
