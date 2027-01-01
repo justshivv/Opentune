@@ -126,7 +126,7 @@ const onOrAfter = (counts, day) => Object.entries(counts).reduce((n, [d, v]) => 
 const tally = (counts, key, n = 1) => { counts[key] = (counts[key] || 0) + n; };
 const descending = (a, b) => a < b ? 1 : a > b ? -1 : 0;
 
-const memo = new WeakMap(), working = new WeakMap();
+const memo = new WeakMap();
 const mapOf = (store, db) => store.get(db) || store.set(db, new Map()).get(db);
 async function keptCopy(db, key) { return (await keptCopies(db, key)).copy; }
 /** The copy kept under [key], and when counting it last failed (see [reuse]): one read for both. */
@@ -161,16 +161,18 @@ function hold(db, key, entry, now) {
 }
 /**
  * The value kept under [key] while [fresh] says so: from this instance's memory (for at most
- * [memoryMs]), else from report_cache, else [compute]d and kept in both. Concurrent callers share
- * one computation. With [shared] false only memory is used. With [retryMs], a [compute] that failed
+ * [memoryMs]), else from report_cache, else [compute]d and kept in both. Callers with the same [busy]
+ * share one computation: it holds one request's unfinished work, and is never shared between
+ * requests. Cloudflare drops a request's work when the request ends, so another one waiting for it
+ * waited for ever, and so did every later visit to that instance (1 January 2027). With [shared]
+ * false only memory is used. With [retryMs], a [compute] that failed
  * less than that ago (in any instance) fails again at once. With [stale], a failure is answered with
  * the last copy kept, however old, passed through it.
  */
-export async function reuse(db, key, isFresh, compute, {now = Date.now(), shared = true, memoryMs = Infinity, retryMs = 0, stale = null} = {}) {
+export async function reuse(db, key, isFresh, compute, {now = Date.now(), shared = true, memoryMs = Infinity, retryMs = 0, stale = null, busy = new Map()} = {}) {
   const fresh = entry => entry.at <= now + 60_000 && isFresh(entry);   // never one dated ahead of the clock
   const hit = mapOf(memo, db).get(key);
   if (hit && fresh(hit) && now - hit.held < memoryMs) return hit.value;
-  const busy = mapOf(working, db);
   if (!busy.has(key)) busy.set(key, (async () => {
     const {copy, failed} = shared ? await keptCopies(db, key) : {copy: null, failed: null};
     let entry = copy && fresh(copy) ? copy : null;
@@ -424,20 +426,20 @@ async function rangeCount(c, from, to, { versions = true } = {}) {
   } else {
     const through = to < today ? to : addDays(today, -1), final = through < addDays(today, -WINDOW_DAYS);
     base = from > through ? nothing : await reuse(db, `range:${zone}:${from}:${through}`,
-      entry => now - entry.at < (final ? 7 * DAY : 12 * 60 * 60_000), () => countRange(db, zone, from, through), { now, retryMs: RETRY_AFTER_MS });
+      entry => now - entry.at < (final ? 7 * DAY : 12 * 60 * 60_000), () => countRange(db, zone, from, through), { now, retryMs: RETRY_AFTER_MS, busy: c.busy });
     r0 = from > through ? from : addDays(through, 1); lo = from;
   }
   // The live part is shared by every range and page that needs the same days (and, through
   // report_cache, by the summary and analytics requests of one dashboard load).
   const key = `recent:${zone}:${r0}:${to}:${lo}`, count = async () => ({ ...await countRecent(db, zone, r0, to, lo), at: now });
   if (r0 <= to && !c.recents.has(key))
-    c.recents.set(key, c.shared ? reuse(db, key, entry => now - entry.at < REPORT_TTL_MS, count, { now }) : count());
+    c.recents.set(key, c.shared ? reuse(db, key, entry => now - entry.at < REPORT_TTL_MS, count, { now, busy: c.busy }) : count());
   const recent = r0 <= to ? await c.recents.get(key) : null;
   return { ...withRecent(base, recent, from), recent };
 }
-async function dashboardContext(db, zone, now, shared) {
+async function dashboardContext(db, zone, now, shared, busy) {
   const at = now.getTime();
-  return { db, zone, now: at, today: calendarDay(now, zone), shared, recents: new Map(), window: await windowCount(db, zone, at) };
+  return { db, zone, now: at, today: calendarDay(now, zone), shared, busy, recents: new Map(), window: await windowCount(db, zone, at) };
 }
 
 const cohortColumns = 'day,new_installations AS newInstallations,returning_installations AS returningInstallations,new_plays AS newPlays,returning_plays AS returningPlays,listeners';
@@ -531,12 +533,12 @@ async function keepTotals(db, zone, totals) {
 }
 // The live days of [zone] (yesterday on, so also a day ahead of this clock), as daily_totals rows.
 const liveSql = table => `SELECT day,COUNT(DISTINCT installation) AS active,SUM(plays) AS plays FROM ${table} WHERE day>=?1 GROUP BY day ORDER BY day`;
-function liveDays(db, zone, now, shared) {
+function liveDays(db, zone, now, shared, busy) {
   const from = addDays(calendarDay(new Date(now), zone), -1);
   const count = async () => ({ from, rows: (await db.batch([db.prepare(liveSql(activityTable(zone))).bind(from)]))[0].results });
-  // A dashboard load's summary and analytics share the read when they meet in one instance; never
+  // Kept in this instance's memory for a dashboard load's other request; never
   // written to report_cache, which would cost a row written for a few thousand rows read.
-  return shared ? reuse(db, `days:${zone}:${from}`, entry => now - entry.at < REPORT_TTL_MS, count, { now, shared: false }) : count();
+  return shared ? reuse(db, `days:${zone}:${from}`, entry => now - entry.at < REPORT_TTL_MS, count, { now, shared: false, busy }) : count();
 }
 /** daily_totals [rows] before the live days, then the live days in [from, to]. */
 const withLiveDays = (rows, live, from, to) =>
@@ -580,15 +582,15 @@ export async function countLifetime(db, now = Date.now(), previous = null) {
 }
 // Any kept copy will do, however old: what has been added since is read past it, and the page dates
 // its current versions. Only before the very first one does a request count.
-function lifetime(db, now) {
-  return reuse(db, 'lifetime', () => true, () => countLifetime(db, now), { now, memoryMs: 60 * 60_000, retryMs: RETRY_AFTER_MS });
+function lifetime(db, now, busy) {
+  return reuse(db, 'lifetime', () => true, () => countLifetime(db, now), { now, memoryMs: 60 * 60_000, retryMs: RETRY_AFTER_MS, busy });
 }
 
-export async function summary(db, now = new Date(), timeZone = 'UTC', { shared = false } = {}) {
+export async function summary(db, now = new Date(), timeZone = 'UTC', { shared = false, busy = new Map() } = {}) {
   const zone = reportZone(timeZone), at = now.getTime();
   const day = calendarDay(now, zone), from = addDays(day, -29);
-  const [life, c, ist, utc] = await Promise.all([lifetime(db, at), dashboardContext(db, zone, now, shared),
-    liveDays(db, 'Asia/Kolkata', at, shared), liveDays(db, 'UTC', at, shared)]);
+  const [life, c, ist, utc] = await Promise.all([lifetime(db, at, busy), dashboardContext(db, zone, now, shared, busy),
+    liveDays(db, 'Asia/Kolkata', at, shared, busy), liveDays(db, 'UTC', at, shared, busy)]);
   const live = zone === 'UTC' ? utc : ist;
   const [[{installs}], [{plays}], [{since}], counted, seen, ...added] = (await db.batch([
     // Lifetime installations come from the count a trigger keeps; lifetime plays are the nightly
@@ -642,11 +644,11 @@ export function validateRange(params, now = new Date(), timeZone = 'UTC') {
   return { from, to };
 }
 
-export async function analytics(db, range, now = new Date(), timeZone = 'UTC', { shared = false } = {}) {
+export async function analytics(db, range, now = new Date(), timeZone = 'UTC', { shared = false, busy = new Map() } = {}) {
   const { from, to } = range, zone = reportZone(timeZone);
   const liveFrom = addDays(calendarDay(now, zone), -1);
-  const [c, live] = await Promise.all([dashboardContext(db, zone, now, shared),
-    to >= liveFrom ? liveDays(db, zone, now.getTime(), shared) : { from: liveFrom, rows: [] }]);
+  const [c, live] = await Promise.all([dashboardContext(db, zone, now, shared, busy),
+    to >= liveFrom ? liveDays(db, zone, now.getTime(), shared, busy) : { from: liveFrom, rows: [] }]);
   const [stored, [{since}]] = (await db.batch([
     // daily_totals up to the live days (yesterday and today), which are read from the activity rows.
     db.prepare('SELECT day,installations AS active,plays FROM daily_totals WHERE zone=?1 AND day BETWEEN ?2 AND ?3 AND day<?4 ORDER BY day').bind(zone, from, to, live.from),
@@ -888,6 +890,9 @@ export function tooSoon(db, installation, now = Date.now()) {
   return false;
 }
 
+// An answer without the period's counts is kept only briefly, so they show soon after they can be had.
+export const LIMITED_TTL_MS = 2 * 60_000;
+const ttl = entry => entry.value.limited ? LIMITED_TTL_MS : REPORT_TTL_MS;
 /** A page kept from before, answered because the new count failed: the dashboard says so. */
 const stale = page => ({ ...page, stale: true });
 
@@ -897,7 +902,7 @@ export default {
     const { left } = await housekeeping(env.DB, new Date(event.scheduledTime), NIGHT);
     console.log(JSON.stringify({ nightly: left.length ? 'left for the next start' : 'done', left }));
   },
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const path = url.pathname.replace(/^\/usage\/v1\/(summary|analytics|addons)$/, '/v1/$1');
     const origin = request.headers.get('Origin');
@@ -912,6 +917,8 @@ export default {
       if(origin) result.headers.set('Access-Control-Allow-Origin',origin);
       return result;
     };
+    // Finished and kept even when the page is closed or reloaded meanwhile: the next visit finds it.
+    const finish = work => { ctx?.waitUntil?.(work.catch(() => {})); return work; };
     const json = (body,status=200) => new Response(JSON.stringify(body),{status,headers});
     if(request.method==='OPTIONS' && ['/auth/login','/auth/logout','/v1/activity','/v1/download','/v1/summary','/v1/analytics','/v1/addons','/v1/public','/v1/badge'].includes(path)) return new Response(null,{status:204,headers});
     // Only this catalog is public. Usage analytics and catalog writes remain owner-only.
@@ -953,16 +960,16 @@ export default {
         const now=new Date();
         // A range ending today is kept under its length, so tomorrow a failed count still has today's to show.
         const name=range.to===calendarDay(now,zone) ? `last${(Date.parse(range.to)-Date.parse(range.from))/DAY+1}` : `${range.from}:${range.to}`;
-        return json(await reuse(env.DB,`analytics:${zone}:${name}`,entry=>now-entry.at<REPORT_TTL_MS && entry.value.range.from===range.from && entry.value.range.to===range.to,
-          ()=>analytics(env.DB,range,now,zone,{shared:true}),{now:now.getTime(),stale}));
+        return json(await finish(reuse(env.DB,`analytics:${zone}:${name}`,entry=>now-entry.at<ttl(entry) && entry.value.range.from===range.from && entry.value.range.to===range.to,
+          ()=>analytics(env.DB,range,now,zone,{shared:true}),{now:now.getTime(),stale})));
       }
       if (request.method==='GET' && path==='/v1/summary') {
         let zone;try { zone=reportZone(url.searchParams.get('timeZone') || 'UTC'); } catch(e) {return json({error:e.message},400);}
         if (url.searchParams.get('probe')==='1') return json({probe:true,timeZone:zone});
         // Kept for REPORT_TTL_MS, and only for this calendar day: opening the dashboard again reads one row.
         const now=new Date();
-        return json(await reuse(env.DB,`summary:${zone}`,entry=>now-entry.at<REPORT_TTL_MS && calendarDay(new Date(entry.at),zone)===calendarDay(now,zone),
-          ()=>summary(env.DB,now,zone,{shared:true}),{now:now.getTime(),stale}));
+        return json(await finish(reuse(env.DB,`summary:${zone}`,entry=>now-entry.at<ttl(entry) && calendarDay(new Date(entry.at),zone)===calendarDay(now,zone),
+          ()=>summary(env.DB,now,zone,{shared:true}),{now:now.getTime(),stale})));
       }
       if (request.method==='GET' && path==='/v1/public') {
         let zone;try { zone=reportZone(url.searchParams.get('timeZone') || 'Asia/Kolkata'); } catch(e) {return json({error:e.message},400);}

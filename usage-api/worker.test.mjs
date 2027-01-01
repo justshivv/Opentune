@@ -710,6 +710,32 @@ test('opening the dashboard again reads one saved row per request, or nothing in
   await reuse(other,'summary:Asia/Kolkata',e=>later-e.at<30*60_000,async()=>++counted,{now:later});
   assert.equal(counted,1);
 });
+test('a visit whose work Cloudflare dropped does not hold up the next one', async () => {
+  const sql=new DatabaseSync(':memory:'); sql.exec(schemaText);
+  const db=wrapped(sql), paths=await recentHistory(db), batch=db.batch; await housekeeping(wrapped(sql),new Date());
+  // The first visit's database answers never come: its request ended, and its work with it.
+  db.batch=()=>new Promise(()=>{});
+  for(const path of paths) void getPage(db,path);
+  await new Promise(resolve=>setTimeout(resolve,20));
+  db.batch=batch;
+  let timer; const late=new Promise((_,reject)=>{ timer=setTimeout(()=>reject(new Error('still waiting for the first visit')),2000); });
+  try { for(const path of paths) { const r=await Promise.race([getPage(db,path),late]); assert.equal(r.status,200); assert.equal((await r.json()).limited,undefined); } }
+  finally { clearTimeout(timer); }
+});
+test('a page closed while it loads is still finished and kept', async () => {
+  const sql=new DatabaseSync(':memory:'); sql.exec(schemaText);
+  const db=wrapped(sql), paths=await recentHistory(db), kept=[];
+  for(const path of paths) await worker.fetch(new Request('https://example.test'+path,{headers:auth}),{...loginEnv,DB:db},{waitUntil:work=>kept.push(work)});
+  assert.equal(kept.length,paths.length); await Promise.all(kept);
+});
+test('an answer without the period\'s counts is asked for again minutes later, not half an hour', async () => {
+  const sql=new DatabaseSync(':memory:'); sql.exec(schemaText);
+  const db=wrapped(sql), [,month]=await recentHistory(db);
+  assert.equal((await (await getPage(db,month)).json()).limited,true);   // no nightly count yet
+  await housekeeping(wrapped(sql),new Date());
+  sql.exec("UPDATE report_cache SET computed_at=computed_at-180000 WHERE key LIKE 'dash2:analytics%'");   // three minutes on
+  assert.equal((await (await getPage(wrapped(sql),month)).json()).limited,undefined);
+});
 test('when D1 refuses writes, the dashboard still answers, with the same figures', async () => {
   const {sql}=built(), refused=wrapped(sql,true);
   await housekeeping(refused,nightly);                              // nothing kept, nothing thrown
