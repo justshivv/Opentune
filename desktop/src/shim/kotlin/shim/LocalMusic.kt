@@ -6,3 +6,8 @@ object LocalMusic {
 
     fun isLocal(videoId: String) = videoId.startsWith(PREFIX)
 }
+
+/** No music files here, so no lyrics in them either. */
+object EmbeddedLyrics {
+    suspend fun of(videoId: String, durationMs: Long): com.opentune.data.lyrics.Lyrics? = null
+}
