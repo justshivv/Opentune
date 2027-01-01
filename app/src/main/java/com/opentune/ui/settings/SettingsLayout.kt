@@ -217,7 +217,7 @@ internal val SETTINGS_CATEGORIES = listOf(
         listOf(
             "Dock" to listOf("Dock animation", "Dock lens", "Dock slides away", "Hide dock labels"),
             "Pages and player" to listOf("Opening animation", "Opening season", "Page transitions", "Liquid song start"),
-            "Seasons" to listOf("Snow in winter", "Sweat drops", "Santa at Christmas"),
+            "Winter and Christmas" to listOf("Snow in winter", "Santa at Christmas"),
             "Feel" to listOf("Haptic feedback", "Show tips", "Show tips again"),
         ),
     ),

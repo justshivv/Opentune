@@ -40,9 +40,6 @@ internal object SeasonNow {
 
     /** Whether the tab pages get snow with [choice]: in winter, or with winter chosen for the opening. */
     fun snows(choice: OpeningSeason): Boolean = (choice.season ?: auto) == Season.WINTER
-
-    /** Whether the account button sweats with [choice]: in every season but winter, once it's known. */
-    fun sweats(choice: OpeningSeason): Boolean = (choice.season ?: auto).let { it != null && it != Season.WINTER }
 }
 
 /**

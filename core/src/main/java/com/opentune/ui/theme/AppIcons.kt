@@ -132,7 +132,6 @@ object AppIcons {
     val LibraryMusic = R.drawable.symbol_library_music_rounded
     val LibraryMusicOutline = R.drawable.symbol_library_music_outline_rounded
     val LightMode = R.drawable.symbol_light_mode_rounded
-    val SweatDrops = R.drawable.symbol_sweat_drops_rounded
     val LineWeight = R.drawable.symbol_line_weight_rounded
     val Link = R.drawable.symbol_link_rounded
     val LinkOff = R.drawable.symbol_link_off_rounded

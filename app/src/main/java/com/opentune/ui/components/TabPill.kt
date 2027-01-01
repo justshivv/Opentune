@@ -124,8 +124,6 @@ fun TabPillBar(
     /** Santa looks over the account button; [santaStill] keeps him from waving. */
     santa: Boolean = false,
     santaStill: Boolean = reduceMotion,
-    /** Drops of sweat on the account button, still ones with [santaStill]. */
-    sweat: Boolean = false,
 ) {
     // Until the page now showing has said what it wants (a frame after it arrives), the
     // buttons stay as they were, rather than shrinking to nothing and back.
@@ -167,13 +165,6 @@ fun TabPillBar(
                     AccountButton(onOpenSettings, plain = true)
                 }
             }
-        }
-        if (sweat && visible && spec != null) {
-            Sweat(
-                still = santaStill,
-                Modifier.align(Alignment.TopEnd).windowInsetsPadding(WindowInsets.statusBars)
-                    .graphicsLayer { alpha = 1f - (morph.progress.value * 5f).coerceIn(0f, 1f) },
-            )
         }
         // Beside the pill, not in it: its rounded glass would cut him off, and so would its fade.
         if (santa && visible && spec != null) {

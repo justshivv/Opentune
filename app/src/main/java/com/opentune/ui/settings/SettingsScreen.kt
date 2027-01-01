@@ -2240,10 +2240,6 @@ private fun settingsSections(
                     ToggleRow("Snow in winter", ui.snowInApp, { v -> AppSettings.updateUi { it.copy(snowInApp = v) } }, summary = "Small snowflakes fall over the main pages for half a minute at a time", icon = ImageVector.vectorResource(AppIcons.Snowflake),
                         enabled = !reduced && lively, disabledReason = if (reduced) "Off while Reduce animation is on" else "Off in Lite mode, on Battery saver and with lighter glass")
                 },
-                Entry("Sweat drops", "sweat drops hot summer heat water account button home") {
-                    // With motion reduced two drops just sit there.
-                    ToggleRow("Sweat drops", ui.sweatInApp, { v -> AppSettings.updateUi { it.copy(sweatInApp = v) } }, summary = "Roll off the account button now and then, in every season but winter", icon = ImageVector.vectorResource(AppIcons.SweatDrops))
-                },
                 Entry("Santa at Christmas", "santa claus christmas hat december account button wave") {
                     // With motion reduced he's still there, sitting still.
                     ToggleRow("Santa at Christmas", ui.santa, { v -> AppSettings.updateUi { it.copy(santa = v) } }, summary = "Waves from the account button in December and early January", icon = ImageVector.vectorResource(AppIcons.Celebration))
