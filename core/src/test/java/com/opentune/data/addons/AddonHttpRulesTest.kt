@@ -27,6 +27,11 @@ class AddonHttpRulesTest {
         assertTrue(asked.all { it != null })
     }
 
+    @Test fun anAddonFindingASongGetsLongerThanItsOwnEightSeconds() {
+        assertEquals(12_000L, AddonHttp.patience(8_000, resolving = true))
+        assertEquals(8_000L, AddonHttp.patience(8_000, resolving = false))
+    }
+
     @Test fun aShortRateLimitIsWaitedOutAndALongOneIsHandedBack() = runBlocking {
         var calls = 0
         assertEquals("ok", AddonHttp.waitingOutRateLimits { if (++calls < 3) throw AddonHttp.Failure(429) else "ok" })

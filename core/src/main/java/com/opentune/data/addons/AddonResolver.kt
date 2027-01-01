@@ -409,7 +409,8 @@ object AddonResolver {
         is FirstPartyAddonAuth.VerificationFailure -> error.message.orEmpty()
         is AddonStreamException -> "$stage: ${error.reason.description}"
         is AddonHttp.Failure -> com.opentune.i18n.Tr.f("{0}: {1}", stage, addonFailureMessage(error))
-        is java.net.SocketTimeoutException -> com.opentune.i18n.Tr.f("{0}: connection timed out", stage)
+        // The limit on a whole request is said as a plain InterruptedIOException, which a socket's own limit is too.
+        is java.io.InterruptedIOException -> com.opentune.i18n.Tr.f("{0}: connection timed out", stage)
         is java.net.UnknownHostException -> com.opentune.i18n.Tr.f("{0}: could not resolve server; check DNS or connection", stage)
         is javax.net.ssl.SSLException -> com.opentune.i18n.Tr.f("{0}: secure connection failed", stage)
         is org.json.JSONException -> com.opentune.i18n.Tr.f("{0}: invalid JSON response", stage)

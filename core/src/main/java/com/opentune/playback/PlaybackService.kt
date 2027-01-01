@@ -740,7 +740,8 @@ class PlaybackService : MediaLibraryService() {
                 .setMediaSourceFactory(qualitySources)
                 .setLoadControl(
                     DefaultLoadControl.Builder()
-                        .setBufferDurationsMsForStreaming((AUDITION_AHEAD_MS + 10_000).toInt(), (AUDITION_AHEAD_MS + 20_000).toInt(), 500, 1_000)
+                        // At least as much as [keepsPace] may ask for before the time is up.
+                        .setBufferDurationsMsForStreaming((AUDITION_TIMEOUT_MS * LOSSLESS_PACE).toInt(), (AUDITION_TIMEOUT_MS * LOSSLESS_PACE + 6_000).toInt(), 500, 1_000)
                         .setPrioritizeTimeOverSizeThresholds(true)
                         .build(),
                 )
@@ -3287,7 +3288,7 @@ class PlaybackService : MediaLibraryService() {
             revertHold = revertHold - id
         }
         if (id != stalls.first || asked) { stalls = "" to 0; tooSlowFor = null }
-        if (asked) { shortStalls.clear(); LosslessHold.now.end() }
+        if (asked) { shortStalls.clear(); slowLoads.clear(); LosslessHold.now.end() }
         if (id == tooSlowFor) return
         // Video mode is a rendition the user picked: upgrading it away would
         // swap the picture out from under them mid-song. Its audio side
@@ -3823,8 +3824,28 @@ class PlaybackService : MediaLibraryService() {
                 if (player.duration > 0 && player.duration - player.currentPosition < UPGRADE_MIN_REMAINING_MS) return false
             }
             if (swapRound(player, id, candidates, current, quiet || round > 0)) return true
+            if (roundSlow && slowLoads.slow(id)) {
+                if (player.currentMediaItem?.mediaId == id) tooSlowToLoad(id, candidates, current)
+                return false
+            }
         }
         return false
+    }
+
+    /**
+     * The lossless files of [id] came in too slowly to be played, more than once: no more tries. Another
+     * that just made it was switched to, ran dry within seconds, and the song went back again. It stays
+     * on the stream it has, and on mobile data the next songs do too until the connection is faster.
+     */
+    private fun tooSlowToLoad(id: String, candidates: List<ExternalStreams.Rendition>, current: ExternalStreams.Rendition?) {
+        Log.i(TAG, "The lossless stream of $id comes in too slowly to play; it stays on the one it has")
+        ExternalStreams.swapFailed(id, swapNotes.map { (provider, why) -> "$provider: $why" })
+        updateExternalStats()
+        // On a lossless file already, which does come in fast enough: only the better one doesn't.
+        if (current?.lossless == true) return
+        tooSlowFor = id
+        stalls = id to 0
+        if (ExternalStreams.onMobileData()) holdLossless(candidates.filter { it.lossless && !it.picked }.minByOrNull { it.kbps ?: Int.MAX_VALUE }, onMobile = true)
     }
 
     private suspend fun swapRound(
@@ -3837,6 +3858,7 @@ class PlaybackService : MediaLibraryService() {
         fun score(r: ExternalStreams.Rendition) = com.opentune.data.addons.AddonResolver.qualityScore(r.bits, r.sampleRate, r.codec)
         var playing = if (current?.lossless == true) score(current) else -1L
         val upgrades = candidates.filter { score(it) > playing || current?.lossless != true }
+        roundSlow = false
         if (upgrades.isEmpty()) return@coroutineScope false
         val answers = kotlinx.coroutines.channels.Channel<ExternalStreams.Rendition?>(kotlinx.coroutines.channels.Channel.UNLIMITED)
         val pings = upgrades.map { r ->
@@ -3877,6 +3899,7 @@ class PlaybackService : MediaLibraryService() {
                     pending.removeAll { score(it) <= playing }
                 } else {
                     swapNotes[best.provider] = loadFailure ?: "its stream didn't load"
+                    if (loadSlow) roundSlow = true
                     Log.w(TAG, "${best.provider}'s stream for $id didn't load (${swapNotes[best.provider]}); trying the next verified source")
                 }
             }
@@ -3907,6 +3930,27 @@ class PlaybackService : MediaLibraryService() {
 
     /** Why the last stream [prebuffer] or the bridge tried didn't load. */
     private var loadFailure: String? = null
+
+    /** Whether that was a lossless stream coming in too slowly (see [keepsPace]), not one that failed. */
+    private var loadSlow = false
+
+    /** Whether any of the last [swapRound]'s streams was. */
+    private var roundSlow = false
+
+    private val slowLoads = SlowLoads(SLOW_LOADS_HOLD)
+
+    /** Whether [item]'s stream has to come in well faster than it plays before the song moves onto it: any lossless one not picked by hand. */
+    private fun mustKeepPace(item: MediaItem): Boolean =
+        item.localConfiguration?.uri?.let(::externalStreamKeyOf)?.let { ExternalStreams.get(item.mediaId, it) }?.let { it.lossless && !it.picked } == true
+
+    /** Whether [p], loading from [from] since [since], has enough for [main]'s song to move onto it. */
+    private fun loadedEnough(p: ExoPlayer, main: ExoPlayer, from: Long, since: Long, paced: Boolean): Boolean {
+        if (p.playbackState != Player.STATE_READY) return false
+        if (p.duration > 0 && p.bufferedPosition >= p.duration - 500) return true
+        if (p.bufferedPosition < main.currentPosition + AUDITION_AHEAD_MS) return false
+        // The song's own stream has run dry: anything that plays is better than silence.
+        return !paced || main.playbackState == Player.STATE_BUFFERING || keepsPace(p.bufferedPosition - from, SystemClock.elapsedRealtime() - since)
+    }
 
     /** What went wrong on [p], which was asked to load from [from]: an error, or how little arrived in time. */
     private fun whyNotLoaded(p: ExoPlayer, from: Long): String {
@@ -3943,17 +3987,16 @@ class PlaybackService : MediaLibraryService() {
             audition.setMediaItem(item)
             audition.seekTo(from)
             audition.prepare()
+            val since = SystemClock.elapsedRealtime()
+            val paced = mustKeepPace(item)
             val result = kotlinx.coroutines.withTimeoutOrNull(AUDITION_TIMEOUT_MS) {
                 awaitUpgradeBuffer(
                     superseded = superseded,
                     invalid = { audition.playerError != null || audition.playbackState == Player.STATE_ENDED || previewOnly(audition, item) || main.currentMediaItem?.mediaId != item.mediaId },
-                    ready = {
-                        val covered = audition.bufferedPosition >= main.currentPosition + AUDITION_AHEAD_MS ||
-                                (audition.duration > 0 && audition.bufferedPosition >= audition.duration - 500)
-                        audition.playbackState == Player.STATE_READY && covered
-                    },
+                    ready = { loadedEnough(audition, main, from, since, paced) },
                 )
             }
+            loadSlow = paced && result == null && !keepsPace(audition.bufferedPosition - from, SystemClock.elapsedRealtime() - since)
             (result == UpgradeBufferResult.READY).also {
                 if (!it && result != UpgradeBufferResult.SUPERSEDED && main.currentMediaItem?.mediaId == item.mediaId) loadFailure = whyNotLoaded(audition, from)
             }
@@ -4026,6 +4069,7 @@ class PlaybackService : MediaLibraryService() {
         item.localConfiguration?.uri?.let(::selectedUri)?.let { beforeSwap = id to it }
         val next = item.buildUpon().setUri(uri).setMimeType(externalStreamKeyOf(uri)?.let { ExternalStreams.get(id, it)?.mimeType }).build()
         loadFailure = null
+        loadSlow = false
         // The spinner holds off while the stream switches (see PlayerConnection.refreshLoading).
         PlaybackRequests.switchingStream = true
         return try {
@@ -4169,17 +4213,16 @@ class PlaybackService : MediaLibraryService() {
             val from = player.currentPosition + AUDITION_LEAD_MS
             bridge.seekTo(from)
             bridge.prepare()
+            val since = SystemClock.elapsedRealtime()
+            val paced = mustKeepPace(next)
             val prepared = kotlinx.coroutines.withTimeoutOrNull(AUDITION_TIMEOUT_MS) {
                 awaitUpgradeBuffer(
                     superseded = superseded,
                     invalid = { bridge.playerError != null || bridge.playbackState == Player.STATE_ENDED || previewOnly(bridge, next) || player.currentMediaItem?.mediaId != id },
-                    ready = {
-                        val covered = bridge.bufferedPosition >= player.currentPosition + AUDITION_AHEAD_MS ||
-                                (bridge.duration > 0 && bridge.bufferedPosition >= bridge.duration - 500)
-                        bridge.playbackState == Player.STATE_READY && covered
-                    },
+                    ready = { loadedEnough(bridge, player, from, since, paced) },
                 )
             }
+            loadSlow = paced && prepared == null && !keepsPace(bridge.bufferedPosition - from, SystemClock.elapsedRealtime() - since)
             if (prepared == UpgradeBufferResult.SUPERSEDED || superseded()) return UpgradeBridgeResult.ABORTED
             val loaded = prepared == UpgradeBufferResult.READY
             if (!loaded) {
@@ -5950,6 +5993,8 @@ class PlaybackService : MediaLibraryService() {
         /** Tries at switching to the verified files, this far apart, before giving up for the song. */
         const val SWAP_ROUNDS = 4
         const val SWAP_ROUND_GAP_MS = 3_000L
+        /** Rounds of them in which a lossless file came in too slowly, before the song stays as it is. */
+        const val SLOW_LOADS_HOLD = 2
         /** The volume dip around a swap: quickly down, gently back. */
         /** Each crossfade between the main player and the bridge. */
         const val BRIDGE_FADE_MS = 160L

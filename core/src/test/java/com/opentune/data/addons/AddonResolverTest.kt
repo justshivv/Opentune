@@ -19,6 +19,7 @@ class AddonResolverTest {
         assertEquals("OpenTune device verification failed", AddonResolver.failureDescription("searching catalogue",
             FirstPartyAddonAuth.VerificationFailure("OpenTune device verification failed")))
         assertEquals("checking audio header: connection timed out", AddonResolver.failureDescription("checking audio header", java.net.SocketTimeoutException("https://private.example/token")))
+        assertEquals("resolving audio: connection timed out", AddonResolver.failureDescription("resolving audio", java.io.InterruptedIOException("timeout")))
         assertEquals("searching catalogue: rate limited; retry in 12s", AddonResolver.failureDescription("searching catalogue", AddonHttp.Failure(429, 12)))
         assertEquals("resolving audio: No CD-quality FLAC version of this track is available. Try Hi-Res or Auto quality.",
             AddonResolver.failureDescription("resolving audio", AddonHttp.Failure(404, code = "ceiling_lossless", serverMessage = "raw server words")))
