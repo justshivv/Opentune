@@ -4926,5 +4926,9 @@
   "Remove 1 copy": "1 કૉપિ દૂર કરો",
   "Remove {0} copies": "{0} કૉપિ દૂર કરો",
   "Tap a copy to keep or remove it": "રાખવા કે દૂર કરવા માટે કૉપિ પર ટૅપ કરો",
-  "{0} songs appear more than once": "{0} ગીતો એકથી વધુ વાર છે"
+  "{0} songs appear more than once": "{0} ગીતો એકથી વધુ વાર છે",
+  "Get beta versions": "બીટા વર્ઝન મેળવો",
+  "New features early, with more bugs": "નવી સુવિધાઓ વહેલી, પણ વધુ બગ સાથે",
+  "Turn on beta versions?": "બીટા વર્ઝન ચાલુ કરવા છે?",
+  "Betas bring new features early and may have bugs. Turning this off keeps the beta you have until a newer full version is out.": "બીટામાં નવી સુવિધાઓ વહેલી આવે છે અને તેમાં બગ હોઈ શકે છે. તેને બંધ કરવાથી નવું સંપૂર્ણ વર્ઝન ન આવે ત્યાં સુધી તમારું બીટા રહેશે."
 }

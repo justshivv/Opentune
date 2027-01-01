@@ -4926,5 +4926,9 @@
   "Remove 1 copy": "حذف ۱ نسخه",
   "Remove {0} copies": "حذف {0} نسخه",
   "Tap a copy to keep or remove it": "برای نگه داشتن یا حذف هر نسخه روی آن بزنید",
-  "{0} songs appear more than once": "{0} آهنگ بیش از یک بار آمده‌اند"
+  "{0} songs appear more than once": "{0} آهنگ بیش از یک بار آمده‌اند",
+  "Get beta versions": "دریافت نسخه‌های بتا",
+  "New features early, with more bugs": "قابلیت‌های تازه زودتر، با خطاهای بیشتر",
+  "Turn on beta versions?": "نسخه‌های بتا روشن شود؟",
+  "Betas bring new features early and may have bugs. Turning this off keeps the beta you have until a newer full version is out.": "نسخه‌های بتا قابلیت‌های تازه را زودتر می‌آورند و ممکن است خطا داشته باشند. با خاموش کردن، بتای فعلی می‌ماند تا نسخه کامل جدیدتری منتشر شود."
 }

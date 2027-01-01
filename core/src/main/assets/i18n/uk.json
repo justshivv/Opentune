@@ -4926,5 +4926,9 @@
   "Remove 1 copy": "Вилучити 1 копію",
   "Remove {0} copies": "Вилучити копії ({0})",
   "Tap a copy to keep or remove it": "Торкніться копії, щоб залишити або вилучити її",
-  "{0} songs appear more than once": "Пісень, що повторюються: {0}"
+  "{0} songs appear more than once": "Пісень, що повторюються: {0}",
+  "Get beta versions": "Отримувати бета-версії",
+  "New features early, with more bugs": "Нові функції раніше, але помилок більше",
+  "Turn on beta versions?": "Увімкнути бета-версії?",
+  "Betas bring new features early and may have bugs. Turning this off keeps the beta you have until a newer full version is out.": "Бета-версії приносять нові функції раніше й можуть мати помилки. Після вимкнення поточна бета залишиться, доки не вийде новіша повна версія."
 }

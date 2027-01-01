@@ -4926,5 +4926,9 @@
   "Remove 1 copy": "移除 1 個副本",
   "Remove {0} copies": "移除 {0} 個副本",
   "Tap a copy to keep or remove it": "輕觸副本即可保留或移除",
-  "{0} songs appear more than once": "{0} 首歌曲重複出現"
+  "{0} songs appear more than once": "{0} 首歌曲重複出現",
+  "Get beta versions": "取得測試版",
+  "New features early, with more bugs": "搶先體驗新功能，但問題較多",
+  "Turn on beta versions?": "要開啟測試版嗎？",
+  "Betas bring new features early and may have bugs. Turning this off keeps the beta you have until a newer full version is out.": "測試版會更早帶來新功能，但可能有問題。關閉後會保留目前的測試版，直到推出更新的正式版。"
 }

@@ -4926,5 +4926,9 @@
   "Remove 1 copy": "1 kopie verwijderen",
   "Remove {0} copies": "{0} kopieën verwijderen",
   "Tap a copy to keep or remove it": "Tik op een kopie om die te houden of te verwijderen",
-  "{0} songs appear more than once": "{0} nummers komen vaker dan één keer voor"
+  "{0} songs appear more than once": "{0} nummers komen vaker dan één keer voor",
+  "Get beta versions": "Bètaversies ontvangen",
+  "New features early, with more bugs": "Nieuwe functies eerder, met meer bugs",
+  "Turn on beta versions?": "Bètaversies inschakelen?",
+  "Betas bring new features early and may have bugs. Turning this off keeps the beta you have until a newer full version is out.": "Bèta’s brengen nieuwe functies eerder en kunnen bugs bevatten. Als je dit uitschakelt, houd je je bèta tot er een nieuwere volledige versie is."
 }

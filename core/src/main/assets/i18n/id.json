@@ -4926,5 +4926,9 @@
   "Remove 1 copy": "Hapus 1 salinan",
   "Remove {0} copies": "Hapus {0} salinan",
   "Tap a copy to keep or remove it": "Ketuk salinan untuk menyimpan atau menghapusnya",
-  "{0} songs appear more than once": "{0} lagu muncul lebih dari sekali"
+  "{0} songs appear more than once": "{0} lagu muncul lebih dari sekali",
+  "Get beta versions": "Dapatkan versi beta",
+  "New features early, with more bugs": "Fitur baru lebih awal, dengan lebih banyak bug",
+  "Turn on beta versions?": "Aktifkan versi beta?",
+  "Betas bring new features early and may have bugs. Turning this off keeps the beta you have until a newer full version is out.": "Beta membawa fitur baru lebih awal dan mungkin memiliki bug. Jika dimatikan, beta Anda tetap ada sampai versi penuh yang lebih baru dirilis."
 }

@@ -4926,5 +4926,9 @@
   "Remove 1 copy": "1 ಪ್ರತಿಯನ್ನು ತೆಗೆದುಹಾಕಿ",
   "Remove {0} copies": "{0} ಪ್ರತಿಗಳನ್ನು ತೆಗೆದುಹಾಕಿ",
   "Tap a copy to keep or remove it": "ಇರಿಸಿಕೊಳ್ಳಲು ಅಥವಾ ತೆಗೆದುಹಾಕಲು ಪ್ರತಿಯನ್ನು ಟ್ಯಾಪ್ ಮಾಡಿ",
-  "{0} songs appear more than once": "{0} ಹಾಡುಗಳು ಒಂದಕ್ಕಿಂತ ಹೆಚ್ಚು ಬಾರಿ ಇವೆ"
+  "{0} songs appear more than once": "{0} ಹಾಡುಗಳು ಒಂದಕ್ಕಿಂತ ಹೆಚ್ಚು ಬಾರಿ ಇವೆ",
+  "Get beta versions": "ಬೀಟಾ ಆವೃತ್ತಿಗಳನ್ನು ಪಡೆಯಿರಿ",
+  "New features early, with more bugs": "ಹೊಸ ವೈಶಿಷ್ಟ್ಯಗಳು ಮೊದಲೇ, ಆದರೆ ಹೆಚ್ಚು ದೋಷಗಳೊಂದಿಗೆ",
+  "Turn on beta versions?": "ಬೀಟಾ ಆವೃತ್ತಿಗಳನ್ನು ಆನ್ ಮಾಡುವುದೇ?",
+  "Betas bring new features early and may have bugs. Turning this off keeps the beta you have until a newer full version is out.": "ಬೀಟಾಗಳು ಹೊಸ ವೈಶಿಷ್ಟ್ಯಗಳನ್ನು ಮೊದಲೇ ತರುತ್ತವೆ ಮತ್ತು ದೋಷಗಳಿರಬಹುದು. ಇದನ್ನು ಆಫ್ ಮಾಡಿದರೆ ಹೊಸ ಪೂರ್ಣ ಆವೃತ್ತಿ ಬರುವವರೆಗೆ ನಿಮ್ಮ ಬೀಟಾ ಉಳಿಯುತ್ತದೆ."
 }

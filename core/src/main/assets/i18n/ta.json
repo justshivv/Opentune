@@ -4926,5 +4926,9 @@
   "Remove 1 copy": "1 நகலை அகற்று",
   "Remove {0} copies": "{0} நகல்களை அகற்று",
   "Tap a copy to keep or remove it": "வைத்திருக்க அல்லது அகற்ற நகலைத் தட்டவும்",
-  "{0} songs appear more than once": "{0} பாடல்கள் ஒன்றுக்கு மேற்பட்ட முறை உள்ளன"
+  "{0} songs appear more than once": "{0} பாடல்கள் ஒன்றுக்கு மேற்பட்ட முறை உள்ளன",
+  "Get beta versions": "பீட்டா பதிப்புகளைப் பெறுக",
+  "New features early, with more bugs": "புதிய அம்சங்கள் முன்பே, கூடுதல் பிழைகளுடன்",
+  "Turn on beta versions?": "பீட்டா பதிப்புகளை இயக்கவா?",
+  "Betas bring new features early and may have bugs. Turning this off keeps the beta you have until a newer full version is out.": "பீட்டாக்கள் புதிய அம்சங்களை முன்பே தரும், பிழைகள் இருக்கலாம். இதை அணைத்தாலும் புதிய முழுப் பதிப்பு வரும் வரை உங்கள் பீட்டா தொடரும்."
 }

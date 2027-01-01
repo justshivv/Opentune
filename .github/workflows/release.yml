@@ -13,7 +13,8 @@ name: Release
 
 on:
   push:
-    tags: ["v*"]
+    # Beta tags are beta.yml's own, published there as prereleases.
+    tags: ["v*", "!v*-beta.*"]
     branches: [main]
   # Run on main, it releases main's versionName (used by discord-milestone.yml).
   workflow_dispatch:

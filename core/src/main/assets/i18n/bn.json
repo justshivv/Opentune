@@ -4926,5 +4926,9 @@
   "Remove 1 copy": "১টি কপি সরান",
   "Remove {0} copies": "{0}টি কপি সরান",
   "Tap a copy to keep or remove it": "রাখতে বা সরাতে কোনো কপিতে ট্যাপ করুন",
-  "{0} songs appear more than once": "{0}টি গান একাধিকবার আছে"
+  "{0} songs appear more than once": "{0}টি গান একাধিকবার আছে",
+  "Get beta versions": "বিটা সংস্করণ নিন",
+  "New features early, with more bugs": "নতুন ফিচার আগে, তবে বাগও বেশি",
+  "Turn on beta versions?": "বিটা সংস্করণ চালু করবেন?",
+  "Betas bring new features early and may have bugs. Turning this off keeps the beta you have until a newer full version is out.": "বিটা সংস্করণে নতুন ফিচার আগে আসে এবং বাগ থাকতে পারে। এটি বন্ধ করলে নতুন পূর্ণ সংস্করণ না আসা পর্যন্ত আপনার বিটা থেকে যাবে।"
 }

@@ -4926,5 +4926,9 @@
   "Remove 1 copy": "1 కాపీని తీసివేయండి",
   "Remove {0} copies": "{0} కాపీలను తీసివేయండి",
   "Tap a copy to keep or remove it": "ఉంచడానికి లేదా తీసివేయడానికి కాపీని నొక్కండి",
-  "{0} songs appear more than once": "{0} పాటలు ఒకటి కంటే ఎక్కువ సార్లు ఉన్నాయి"
+  "{0} songs appear more than once": "{0} పాటలు ఒకటి కంటే ఎక్కువ సార్లు ఉన్నాయి",
+  "Get beta versions": "బీటా వెర్షన్‌లను పొందండి",
+  "New features early, with more bugs": "కొత్త ఫీచర్లు ముందుగా, ఎక్కువ బగ్‌లతో",
+  "Turn on beta versions?": "బీటా వెర్షన్‌లను ఆన్ చేయాలా?",
+  "Betas bring new features early and may have bugs. Turning this off keeps the beta you have until a newer full version is out.": "బీటాలు కొత్త ఫీచర్లను ముందుగా తెస్తాయి, బగ్‌లు ఉండవచ్చు. దీన్ని ఆఫ్ చేసినా కొత్త పూర్తి వెర్షన్ వచ్చే వరకు మీ బీటా అలాగే ఉంటుంది."
 }

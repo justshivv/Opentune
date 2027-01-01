@@ -36,7 +36,7 @@ object Updater {
         Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, "package:${context.packageName}".toUri())
 
     private fun dir(context: Context) = File(context.cacheDir, "updates")
-    private val VERSION_IN_NAME = Regex("""^(?:NepTune|OpenTune)-v([0-9][0-9.]*)-[A-Za-z0-9_\-]+\.apk$""")
+    private val VERSION_IN_NAME = Regex("""^(?:NepTune|OpenTune)-v([0-9][0-9.]*(?:-beta\.[0-9]+)?)-[A-Za-z0-9_\-]+\.apk$""")
 
     /** The version an update APK's file name carries, like 1.2.0 in NepTune-v1.2.0-arm64-v8a.apk
      * (releases before 1.2.0 were named OpenTune-v…). */

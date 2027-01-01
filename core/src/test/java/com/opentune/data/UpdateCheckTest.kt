@@ -1,6 +1,7 @@
 package com.opentune.data
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -28,6 +29,42 @@ class UpdateCheckTest {
         // Other suffixes count for nothing, as before: a preview build isn't offered its own release.
         assertFalse(UpdateCheck.isNewer("1.2.0", "1.2.0-preview"))
         assertFalse(UpdateCheck.isNewer("1.2.0-preview", "1.2.0"))
+    }
+
+    private fun listed(tag: String, prerelease: Boolean = "-beta" in tag, draft: Boolean = false, apk: Boolean = true) =
+        """{"tag_name":"$tag","prerelease":$prerelease,"draft":$draft,"assets":[""" +
+            (if (apk) """{"name":"NepTune-$tag-arm64-v8a.apk","browser_download_url":"https://x/$tag.apk","size":1}""" else "") + "]}"
+
+    private fun offered(vararg releases: String) =
+        UpdateCheck.newestOffered(Json.parseToJsonElement(releases.joinToString(",", "[", "]")).jsonArray, listOf("arm64-v8a"))?.version
+
+    @Test fun aTesterIsOfferedTheHighestOfBetasAndReleases() {
+        assertEquals("1.3.0-beta.10", offered(listed("v1.3.0-beta.9"), listed("v1.2.0"), listed("v1.3.0-beta.10")))
+        assertEquals("1.3.0", offered(listed("v1.3.0-beta.10"), listed("v1.3.0")))
+    }
+
+    @Test fun otherPrereleasesDraftsAndReleasesWithoutAPhoneApkAreNotOffered() {
+        assertEquals(
+            "1.2.0",
+            offered(
+                listed("ios", prerelease = true), listed("v1.4.0", prerelease = true),
+                listed("v1.3.0-beta.2", draft = true), listed("v1.3.0-beta.1", apk = false), listed("v1.2.0"),
+            ),
+        )
+        assertNull(offered(listed("ios", prerelease = true)))
+    }
+
+    @Test fun theFeedOffersBetasWhenTheApiSaysNo() {
+        val link = { tag: String -> """<link href="https://github.com/justshivv/Opentune/releases/tag/$tag"/>""" }
+        val r = UpdateCheck.fromFeed(link("v1.2.0") + link("v1.3.0-beta.2") + link("ios") + link("v1.3.0-beta.1"), listOf("arm64-v8a"))!!
+        assertEquals("1.3.0-beta.2", r.version)
+        assertEquals("NepTune-v1.3.0-beta.2-arm64-v8a.apk", r.apk?.name)
+        assertNull(UpdateCheck.fromFeed(link("ios"), listOf("arm64-v8a")))
+    }
+
+    @Test fun aDownloadedBetaKeepsItsVersion() {
+        assertEquals("1.3.0-beta.1", Updater.versionOf("NepTune-v1.3.0-beta.1-arm64-v8a.apk"))
+        assertEquals("1.2.0", Updater.versionOf("NepTune-v1.2.0-universal.apk"))
     }
 
     private val release = Json.parseToJsonElement(

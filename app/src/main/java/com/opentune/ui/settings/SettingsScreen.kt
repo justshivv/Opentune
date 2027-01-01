@@ -1008,6 +1008,7 @@ private fun settingsSections(
     val scrobblesWaiting by LastFm.queued.collectAsState()
     val lyricsSettings by AppSettings.lyrics.collectAsState()
     var confirmSignOut by remember { mutableStateOf(false) }
+    var confirmBeta by remember { mutableStateOf(false) }
     var listenAsOpen by remember { mutableStateOf(false) }
     if (listenAsOpen) ListenAsSheet(
         onDismiss = { listenAsOpen = false },
@@ -1389,6 +1390,15 @@ private fun settingsSections(
             label = { "${it.label} · ${it.summary}" },
             onSelect = { c -> AppSettings.updatePlayback { it.withDownloadedPlayback(c) } },
             onDismiss = { downloadedPlaybackDialog = false },
+        )
+    }
+    if (confirmBeta) {
+        FloatingDialog(
+            onDismissRequest = { confirmBeta = false },
+            title = { Text("Turn on beta versions?") },
+            text = { Text("Betas bring new features early and may have bugs. Turning this off keeps the beta you have until a newer full version is out.") },
+            confirmButton = { SheetButton("Turn on", onClick = { confirmBeta = false; UpdateCheck.setBeta(context, true) }) },
+            dismissButton = { SheetButton("Cancel", onClick = { confirmBeta = false }, closes = true) },
         )
     }
     if (confirmSignOut) {
@@ -3159,6 +3169,9 @@ private fun settingsSections(
                 },
                 Entry("Check for updates automatically", "update new version release auto") {
                     ToggleRow("Check for updates automatically", ui.checkForUpdates, { v -> AppSettings.updateUi { it.copy(checkForUpdates = v) }; com.opentune.data.UpdateCheck.schedule(context) }, summary = "Checks GitHub for new versions and offers updates", icon = ImageVector.vectorResource(AppIcons.Autorenew))
+                },
+                Entry("Get beta versions", "beta prerelease test early access update") {
+                    ToggleRow("Get beta versions", ui.betaUpdates, { v -> if (v) confirmBeta = true else UpdateCheck.setBeta(context, false) }, summary = "New features early, with more bugs", icon = ImageVector.vectorResource(AppIcons.NewReleases))
                 },
                 Entry("Count this phone in usage numbers", "anonymous usage statistics analytics counter privacy telemetry") {
                     ToggleRow(

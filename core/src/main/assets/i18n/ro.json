@@ -4926,5 +4926,9 @@
   "Remove 1 copy": "Elimină 1 copie",
   "Remove {0} copies": "Elimină {0} copii",
   "Tap a copy to keep or remove it": "Atinge o copie pentru a o păstra sau a o elimina",
-  "{0} songs appear more than once": "{0} melodii apar de mai multe ori"
+  "{0} songs appear more than once": "{0} melodii apar de mai multe ori",
+  "Get beta versions": "Primește versiuni beta",
+  "New features early, with more bugs": "Funcții noi mai devreme, cu mai multe erori",
+  "Turn on beta versions?": "Activați versiunile beta?",
+  "Betas bring new features early and may have bugs. Turning this off keeps the beta you have until a newer full version is out.": "Versiunile beta aduc funcții noi mai devreme și pot avea erori. Dacă dezactivați, beta actuală rămâne până apare o versiune completă mai nouă."
 }

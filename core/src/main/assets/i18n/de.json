@@ -4926,5 +4926,9 @@
   "Remove 1 copy": "1 Kopie entfernen",
   "Remove {0} copies": "{0} Kopien entfernen",
   "Tap a copy to keep or remove it": "Tippe auf eine Kopie, um sie zu behalten oder zu entfernen",
-  "{0} songs appear more than once": "{0} Titel kommen mehrfach vor"
+  "{0} songs appear more than once": "{0} Titel kommen mehrfach vor",
+  "Get beta versions": "Beta-Versionen erhalten",
+  "New features early, with more bugs": "Neue Funktionen früher, mit mehr Fehlern",
+  "Turn on beta versions?": "Beta-Versionen aktivieren?",
+  "Betas bring new features early and may have bugs. Turning this off keeps the beta you have until a newer full version is out.": "Betas bringen neue Funktionen früher und können Fehler enthalten. Wenn du sie deaktivierst, behältst du deine Beta, bis eine neuere Vollversion erscheint."
 }

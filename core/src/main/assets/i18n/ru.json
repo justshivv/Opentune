@@ -4926,5 +4926,9 @@
   "Remove 1 copy": "Убрать 1 копию",
   "Remove {0} copies": "Убрать копии ({0})",
   "Tap a copy to keep or remove it": "Нажмите на копию, чтобы оставить или убрать её",
-  "{0} songs appear more than once": "Повторяющихся треков: {0}"
+  "{0} songs appear more than once": "Повторяющихся треков: {0}",
+  "Get beta versions": "Получать бета-версии",
+  "New features early, with more bugs": "Новые функции раньше, но ошибок больше",
+  "Turn on beta versions?": "Включить бета-версии?",
+  "Betas bring new features early and may have bugs. Turning this off keeps the beta you have until a newer full version is out.": "Бета-версии приносят новые функции раньше и могут содержать ошибки. После отключения текущая бета останется, пока не выйдет более новая полная версия."
 }
