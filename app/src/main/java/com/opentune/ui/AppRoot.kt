@@ -1215,6 +1215,7 @@ fun AppRoot(vm: PlayerViewModel, mountStage: Int = Int.MAX_VALUE) {
                     reduceMotion = chromeUi.reduceAnimation,
                     modifier = Modifier.pageBleedPadding(pageBleed),
                     santa = santa,
+                    sweat = chromeUi.sweatInApp && com.opentune.ui.components.SeasonNow.sweats(chromeUi.openingSeason),
                     santaStill = !com.opentune.ui.theme.schemeFades() || com.opentune.ui.components.systemAnimationsRemoved(),
                 )
             }

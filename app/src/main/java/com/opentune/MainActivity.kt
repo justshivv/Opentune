@@ -146,6 +146,7 @@ class MainActivity : ComponentActivity(), PipHost {
         com.opentune.playback.AppOnScreen.shown.value = false
         com.opentune.ui.components.GlassPerformance.unwatch(this)
         com.opentune.ui.FrameWatch.unwatch(this)
+        if (!isChangingConfigurations) com.opentune.ui.settings.SeasonalIcon.leftScreen(this)
         // Off the screen, the app can be closed at any moment: a like or a playlist change made
         // just before was still waiting for its save, and was lost.
         Thread { com.opentune.data.Core.flush() }.start()
@@ -181,6 +182,8 @@ class MainActivity : ComponentActivity(), PipHost {
             val country = com.opentune.data.UserCountry.quick(applicationContext, languageRegion)
             com.opentune.data.innertube.Innertube.regionOverride = country
             val season = com.opentune.data.Seasons.at(java.time.LocalDate.now().monthValue, country)
+            com.opentune.ui.components.SeasonNow.country = country
+            com.opentune.ui.components.SeasonNow.known = true
             runOnUiThread { com.opentune.ui.components.SeasonNow.auto = season }
         }, "startup-country")
             .apply { isDaemon = true }.start()

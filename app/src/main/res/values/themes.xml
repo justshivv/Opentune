@@ -72,4 +72,16 @@
         <item name="windowSplashScreenAnimationDuration">0</item>
         <item name="postSplashScreenTheme">@style/Theme.OpenTune</item>
     </style>
+    <style name="Theme.OpenTune.Starting.Snow" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/opening_field</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/splash_snow</item>
+        <item name="windowSplashScreenAnimationDuration">0</item>
+        <item name="postSplashScreenTheme">@style/Theme.OpenTune</item>
+    </style>
+    <style name="Theme.OpenTune.Starting.Fire" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/opening_field</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/splash_fire</item>
+        <item name="windowSplashScreenAnimationDuration">0</item>
+        <item name="postSplashScreenTheme">@style/Theme.OpenTune</item>
+    </style>
 </resources>

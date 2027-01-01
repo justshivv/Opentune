@@ -95,6 +95,46 @@ class SeasonScreenshotTest {
         save(shot(), "season/santa")
     }
 
+    /** Drops fly off the account button and run down it, then it's dry again; with motion reduced two just sit there. */
+    @Test fun theAccountButtonSweats() {
+        compose.mainClock.autoAdvance = false
+        var dark by mutableStateOf(true)
+        var still by mutableStateOf(false)
+        var opened = 0
+        compose.setContent {
+            androidx.compose.material3.MaterialTheme(if (dark) androidx.compose.material3.darkColorScheme() else androidx.compose.material3.lightColorScheme()) {
+                val registry = remember { TabPillRegistry() }
+                Box(Modifier.fillMaxSize().background(androidx.compose.material3.MaterialTheme.colorScheme.background)) {
+                    androidx.compose.runtime.CompositionLocalProvider(LocalTabPill provides registry) {
+                        rememberTabPill { GlassIconButton(androidx.compose.ui.graphics.vector.ImageVector.vectorResource(com.opentune.ui.theme.AppIcons.GraphicEq), "Listen", {}) }
+                    }
+                    TabPillBar(registry, page = registry.specs.keys.firstOrNull(), visible = true, onOpenSettings = { opened++ }, reduceMotion = false, sweat = true, santaStill = still)
+                }
+            }
+        }
+        compose.mainClock.advanceTimeBy(1_000)
+        fun corner() = shot().let { Bitmap.createBitmap(it, it.width - 420, 0, 420, 480) }
+        val dry = corner()
+        val frames = (1..11).map { compose.mainClock.advanceTimeBy(if (it == 1) 700 else 380); corner() }
+        val sheet = Bitmap.createBitmap(420 * 4, 480 * 3, Bitmap.Config.ARGB_8888)
+        (listOf(dry) + frames).forEachIndexed { i, b -> android.graphics.Canvas(sheet).drawBitmap(b, (i % 4) * 420f, (i / 4) * 480f, null) }
+        save(sheet, "season/sweat")
+        assertTrue("never sweated", frames.count { !it.sameAs(dry) } > 6)
+        compose.mainClock.advanceTimeBy(2_500)
+        assertTrue("still wet", dry.sameAs(corner()))
+        still = true
+        androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+        compose.mainClock.advanceTimeBy(300)
+        val sitting = corner()
+        assertFalse("nothing with motion reduced", dry.sameAs(sitting))
+        compose.mainClock.advanceTimeBy(20_000)
+        assertTrue("moved with motion reduced", sitting.sameAs(corner()))
+        dark = false
+        androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+        compose.mainClock.advanceTimeBy(300)
+        save(corner(), "season/sweat-still-light")
+    }
+
     /** On the button itself, dark and light: he covers none of its buttons, and a tap on him is a tap on the account. */
     @Test fun santaSitsOnTheAccountButton() {
         var dark by mutableStateOf(true)

@@ -56,7 +56,10 @@ internal enum class AppIcon(
     Ocean("Ocean", R.mipmap.ic_launcher_ocean),
     Aurora("Aurora", R.mipmap.ic_launcher_aurora),
     Gold("Gold", R.mipmap.ic_launcher_gold),
-    Neon("Neon", R.mipmap.ic_launcher_neon);
+    Neon("Neon", R.mipmap.ic_launcher_neon),
+    // The two Classic turns into through the year ([SeasonalIcon]); either can be kept all year too.
+    Snow("Snow", R.mipmap.ic_launcher_snow),
+    Fire("Fire", R.mipmap.ic_launcher_fire);
 
     fun component(context: Context) = ComponentName(context, "$ICON_PACKAGE.$name")
     companion object {
@@ -121,7 +124,11 @@ internal fun AppIconDialog(onDismiss: () -> Unit) {
                         Column(
                             Modifier.weight(1f).clip(AppShapes.large).semantics { this.selected = chosen }
                                 .clickable(role = Role.RadioButton) {
-                                    runCatching { selectAppIcon(context, icon) }.onSuccess { selected = icon; error = null }
+                                    runCatching { selectAppIcon(context, icon) }.onSuccess {
+                                        selected = icon; error = null
+                                        // Picked by hand, it stays whatever the season.
+                                        com.opentune.data.settings.AppSettings.updateUi { it.copy(seasonalIcon = false) }
+                                    }
                                         .onFailure { error = "Couldn't change the launcher icon. Try again." }
                                 }
                                 .padding(vertical = 8.dp),

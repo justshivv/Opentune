@@ -24,6 +24,13 @@ import kotlin.random.Random
 internal object SeasonNow {
     var auto by mutableStateOf<Season?>(null)
 
+    /** The country it was worked out for, and that it has been. */
+    @Volatile var country: String? = null
+    @Volatile var known = false
+
+    /** Today's season, in an app left open since the last one too; null until the country has been looked up. */
+    fun today(): Season? = if (known) com.opentune.data.Seasons.at(java.time.LocalDate.now().monthValue, country) else null
+
     /** The season the opening shows with [choice]; null for the mark alone, or while it isn't known yet. */
     fun opening(choice: OpeningSeason): Season? = when (choice) {
         OpeningSeason.LOGO -> null
@@ -33,6 +40,9 @@ internal object SeasonNow {
 
     /** Whether the tab pages get snow with [choice]: in winter, or with winter chosen for the opening. */
     fun snows(choice: OpeningSeason): Boolean = (choice.season ?: auto) == Season.WINTER
+
+    /** Whether the account button sweats with [choice]: in every season but winter, once it's known. */
+    fun sweats(choice: OpeningSeason): Boolean = (choice.season ?: auto).let { it != null && it != Season.WINTER }
 }
 
 /**

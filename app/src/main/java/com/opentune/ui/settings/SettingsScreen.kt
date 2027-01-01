@@ -2140,8 +2140,21 @@ private fun settingsSections(
                     NavRow("App language", { languageDialog = true }, icon = ImageVector.vectorResource(AppIcons.Language),
                         value = com.opentune.ui.theme.AppLanguages.selected(context).label)
                 },
-                Entry("App icon", "launcher icon design glass pearl midnight rose sunset ocean aurora gold neon") {
+                Entry("App icon", "launcher icon design glass pearl midnight rose sunset ocean aurora gold neon snow fire") {
                     NavRow("App icon", { appIconDialog = true }, summary = "Choose the NepTune icon on your home screen", icon = ImageVector.vectorResource(AppIcons.Palette))
+                },
+                Entry("Icon follows the season", "launcher icon season snow snowflakes winter fire flames summer automatic") {
+                    val context = androidx.compose.ui.platform.LocalContext.current
+                    // The launcher's own state, read again when the picker closes or the switch is used.
+                    var changes by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+                    val follows = remember(ui.seasonalIcon, appIconDialog, changes) { SeasonalIcon.follows(ui.seasonalIcon, AppIcon.selected(context)) }
+                    ToggleRow("Icon follows the season", follows, { v ->
+                        runCatching {
+                            selectAppIcon(context, if (v) com.opentune.ui.components.SeasonNow.today()?.let(SeasonalIcon::of) ?: AppIcon.Classic else AppIcon.Classic)
+                            AppSettings.updateUi { it.copy(seasonalIcon = v) }
+                        }
+                        changes++
+                    }, summary = "Snow in winter and fire the rest of the year. Some launchers take the app off the home screen when its icon changes.", icon = ImageVector.vectorResource(AppIcons.Palette))
                 },
                 Entry("Fonts & readability", "font typeface text weight bold thin ttf otf import custom") {
                     NavRow("Fonts & readability", { fontDialog = true }, summary = "Built-in fonts, text weight and your own font file", icon = ImageVector.vectorResource(AppIcons.TextFields), value = theme.font.label)
@@ -2226,6 +2239,10 @@ private fun settingsSections(
                 Entry("Snow in winter", "snowflakes snowfall falling flakes winter snow home") {
                     ToggleRow("Snow in winter", ui.snowInApp, { v -> AppSettings.updateUi { it.copy(snowInApp = v) } }, summary = "Small snowflakes fall over the main pages for half a minute at a time", icon = ImageVector.vectorResource(AppIcons.Snowflake),
                         enabled = !reduced && lively, disabledReason = if (reduced) "Off while Reduce animation is on" else "Off in Lite mode, on Battery saver and with lighter glass")
+                },
+                Entry("Sweat drops", "sweat drops hot summer heat water account button home") {
+                    // With motion reduced two drops just sit there.
+                    ToggleRow("Sweat drops", ui.sweatInApp, { v -> AppSettings.updateUi { it.copy(sweatInApp = v) } }, summary = "Roll off the account button now and then, in every season but winter", icon = ImageVector.vectorResource(AppIcons.SweatDrops))
                 },
                 Entry("Santa at Christmas", "santa claus christmas hat december account button wave") {
                     // With motion reduced he's still there, sitting still.

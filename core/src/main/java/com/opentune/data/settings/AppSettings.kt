@@ -959,6 +959,10 @@ data class InterfaceSettings(
     val openingSeason: OpeningSeason = OpeningSeason.AUTO,
     /** Small snowflakes drift down over the tab pages for a while, in winter. */
     val snowInApp: Boolean = true,
+    /** Drops of sweat run off the account button now and then, in every season but winter. */
+    val sweatInApp: Boolean = true,
+    /** The launcher icon has snow in winter and fire the rest of the year, unless another was picked. */
+    val seasonalIcon: Boolean = true,
     /** Santa looks over the account button in December and the first days of January. */
     val santa: Boolean = true,
     /**

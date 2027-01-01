@@ -199,7 +199,7 @@ internal val SETTINGS_CATEGORIES = listOf(
             ),
             "Glass" to listOf("Glass style", "Frosted top edge", "Solid system bars", "Sheet style"),
             "Large screens" to listOf("Wide-screen layout", "Player beside the page"),
-            "Language and icon" to listOf("App language", "App icon"),
+            "Language and icon" to listOf("App language", "App icon", "Icon follows the season"),
         ),
     ),
     SettingsCategory(
@@ -217,7 +217,7 @@ internal val SETTINGS_CATEGORIES = listOf(
         listOf(
             "Dock" to listOf("Dock animation", "Dock lens", "Dock slides away", "Hide dock labels"),
             "Pages and player" to listOf("Opening animation", "Opening season", "Page transitions", "Liquid song start"),
-            "Winter and Christmas" to listOf("Snow in winter", "Santa at Christmas"),
+            "Seasons" to listOf("Snow in winter", "Sweat drops", "Santa at Christmas"),
             "Feel" to listOf("Haptic feedback", "Show tips", "Show tips again"),
         ),
     ),

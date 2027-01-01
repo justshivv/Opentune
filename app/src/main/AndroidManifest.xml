@@ -257,6 +257,25 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity-alias>
+        <!-- The icon through the year (SeasonalIcon): snow in winter, fire the rest of it. -->
+        <activity-alias android:name=".icon.Snow" android:targetActivity=".MainActivity"
+            android:theme="@style/Theme.OpenTune.Starting.Snow"
+            android:enabled="false" android:exported="true"
+            android:icon="@mipmap/ic_launcher_snow" android:roundIcon="@mipmap/ic_launcher_snow" android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias android:name=".icon.Fire" android:targetActivity=".MainActivity"
+            android:theme="@style/Theme.OpenTune.Starting.Fire"
+            android:enabled="false" android:exported="true"
+            android:icon="@mipmap/ic_launcher_fire" android:roundIcon="@mipmap/ic_launcher_fire" android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
         <!-- The character icons (Kitty, Sleepy, Chef, Bunny, Skull, Ember) are no longer offered.
              Their aliases stay, with Classic's icon, so a phone that had one picked keeps a
              launcher icon after the update; the app moves it to Classic when it next starts

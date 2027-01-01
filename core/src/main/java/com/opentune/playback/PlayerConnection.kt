@@ -1411,6 +1411,9 @@ internal object CarQueue {
 object AppOnScreen {
     val shown = MutableStateFlow(true)
 
+    /** Whether the player here has a song on, playing or loading. */
+    val songOn: Boolean get() = SongFirst.playing
+
     /**
      * Returns at once while the app is on screen, otherwise when it comes back. For loops on a
      * timer in the screens: the screens stay composed while the app is in the background or the

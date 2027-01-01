@@ -340,9 +340,16 @@ Everything NepTune does, in detail. The short version is in the [README](../READ
   get a rainy season, the southern half of the world is six months round);
   nothing is looked up online. Or pick one, or the logo alone, under
   Settings › Motion and feel › Opening season.
-- **Snow and Santa.** In winter small snowflakes drift over the main pages
-  for half a minute at a time, and in December and early January Santa
-  waves from the account button. Each has its own switch in the same place.
+- **Snow, sweat and Santa.** In winter small snowflakes drift over the main
+  pages for half a minute at a time; in every other season drops of sweat
+  roll off the account button now and then. In December and early January
+  Santa waves from that button. Each has its own switch in the same place.
+- **An app icon that follows the season.** Snowflakes in winter, flames the
+  rest of the year, splash screen included. It changes a few seconds after
+  the app leaves the screen with no music playing, and only when the season
+  asks for the other one. An icon picked by hand stays. Some launchers take
+  an app off the home screen when its icon changes. Settings › Icon follows
+  the season.
 - **Liquid Glass.** The floating bars and player buttons frost and bend
   what's behind them, like Apple's material (Android 13 and newer; frosted
   glass below that, solid with "Reduce dynamic blur"). The glass blurs the
