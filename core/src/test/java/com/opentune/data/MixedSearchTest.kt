@@ -145,4 +145,32 @@ class MixedSearchTest {
         assertEquals("Lata Mangeshkar", songs[0].artist)
         assertEquals(listOf("rahe na rahe hum"), InnertubeParser.parseSearchSuggestions(response))
     }
+
+    /** Signed in, YouTube Music can leave out the very song asked for; signed out it has it. */
+    @Test fun theSongNamedIsAddedFromTheSignedOutSearch() {
+        val wanted = song("wanted", "Motoliya Botahe", "Zubeen Garg & Mahalakshmi iyer")
+        val duet = song("duet", "Motolya (Duet)", "Zubeen Garg & Mahalakshmi")
+        val cover = song("cover", "Motoliya Botahe (feat. Gunjan Das)", "Dipankar Kayshap")
+        val found = listOf(duet, wanted, cover)
+        val query = "motoliya botahe Zubeen Garg"
+        assertEquals(listOf(wanted), MixedSearch.leftOut(query, found, listOf(duet, cover)))
+        // Still being typed.
+        assertEquals(listOf(wanted), MixedSearch.leftOut("motoliya bota zubeen", found, emptyList()))
+        // Already there, under this id or another.
+        assertEquals(emptyList<Song>(), MixedSearch.leftOut(query, found, listOf(wanted)))
+        assertEquals(emptyList<Song>(), MixedSearch.leftOut(query, found, listOf(wanted.copy(videoId = "album"))))
+        // A search for the artist names no song: what the account gets stays as it is.
+        assertEquals(emptyList<Song>(), MixedSearch.leftOut("zubeen garg", found, emptyList()))
+    }
+
+    @Test fun aSongTheAccountAlreadyNamesKeepsItsPlace() {
+        val cover = song("cover", "Motoliya Botahe (feat. Gunjan Das)", "Dipankar Kayshap")
+        val other = song("other", "Kinu Khuria", "Zubeen Garg")
+        val wanted = song("wanted", "Motoliya Botahe", "Zubeen Garg")
+        val rows = listOf(track(other), track(cover), track(salamat))
+        // Only the title typed: the account's cover stays ahead, the one it lacks follows.
+        assertEquals(listOf("other", "cover", "wanted", "salamat"), ids(MixedSearch.placed("motoliya botahe", rows, listOf(wanted))))
+        // With the artist typed the cover isn't what's asked for: the left out one goes first.
+        assertEquals(listOf("wanted", "other", "cover", "salamat"), ids(MixedSearch.placed("motoliya botahe zubeen", rows, listOf(wanted))))
+    }
 }

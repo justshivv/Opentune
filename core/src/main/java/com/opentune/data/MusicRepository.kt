@@ -944,6 +944,7 @@ object MusicRepository {
     private suspend fun mixed(query: String): List<SearchResult> = coroutineScope {
         val songs = async { songsOrNull { InnertubeParser.parseSearchSongs(Innertube.search(query, SearchFilter.SONGS.params)) } }
         val suggested = async { songsOrNull { suggested(query).songs } }
+        val signedOut = async { signedOutSongs(query) }
         val page = try {
             InnertubeParser.parseSearchPage(Innertube.search(query))
         } catch (e: CancellationException) {
@@ -959,8 +960,33 @@ object MusicRepository {
             kotlinx.coroutines.withTimeoutOrNull((end - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(1)) { found.await() }.orEmpty()
         val guesses = soon(suggested)
         val more = soon(songs)
-        songs.cancel(); suggested.cancel()
-        MixedSearch.merged(query, page, guesses, more)
+        val open = soon(signedOut)
+        songs.cancel(); suggested.cancel(); signedOut.cancel()
+        val own = page.rows.mapNotNull { it.song() } + guesses + more
+        val left = MixedSearch.leftOut(query, open, own)
+        // Goes to the top, as a suggestion does, only when the account has no song the words name.
+        if (own.none { MixedSearch.names(query, it) }) MixedSearch.merged(query, page, left + guesses, more)
+        else MixedSearch.merged(query, page, guesses, left + more)
+    }
+
+    private fun SearchResult.song(): Song? = when (this) {
+        is SearchResult.TopTrack -> song
+        is SearchResult.Track -> song
+        is SearchResult.Browse, is SearchResult.Episode -> null
+    }
+
+    /** The Songs search asked again without the account, see [MixedSearch.leftOut]; nothing when signed out. */
+    private suspend fun signedOutSongs(query: String): List<Song>? =
+        if (Innertube.cookie == null) null
+        else songsOrNull { InnertubeParser.parseSearchSongs(Innertube.searchSignedOut(query, SearchFilter.SONGS.params!!)) }
+
+    /** [page] of a Songs search, with the songs the account's results lack in front. */
+    private suspend fun withLeftOut(query: String, page: suspend () -> InnertubeParser.SearchPage): InnertubeParser.SearchPage = coroutineScope {
+        val signedOut = async { signedOutSongs(query) }
+        val own = page()
+        val found = kotlinx.coroutines.withTimeoutOrNull(MORE_SONGS_MS) { signedOut.await() }.orEmpty()
+        signedOut.cancel()
+        own.copy(rows = MixedSearch.placed(query, own.rows, MixedSearch.leftOut(query, found, own.rows.mapNotNull { it.song() })))
     }
 
     private suspend fun songsOrNull(read: suspend () -> List<Song>): List<Song>? = try {
@@ -1007,8 +1033,11 @@ object MusicRepository {
      */
     suspend fun searchPage(query: String, filter: SearchFilter): Pair<List<SearchResult>, String?> = io {
         if (filter == SearchFilter.ALL) return@io ContentFilter.results(mixed(query)) to null
-        val first = InnertubeParser.parseSearchPage(Innertube.search(query, filter.params), includeVideos = filter == SearchFilter.VIDEOS)
-        val page = songsOrVideos(query, filter, first) { Innertube.search(query, SearchFilter.VIDEOS.params) }
+        suspend fun own(): InnertubeParser.SearchPage {
+            val first = InnertubeParser.parseSearchPage(Innertube.search(query, filter.params), includeVideos = filter == SearchFilter.VIDEOS)
+            return songsOrVideos(query, filter, first) { Innertube.search(query, SearchFilter.VIDEOS.params) }
+        }
+        val page = if (filter == SearchFilter.SONGS) withLeftOut(query, ::own) else own()
         ContentFilter.results(page.rows) to page.continuation
     }
 

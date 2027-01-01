@@ -14,6 +14,7 @@ internal object MixedSearch {
     /** Songs on the page, at least, where the Songs page has that many. */
     const val SONGS = 8
     private const val VIDEOS = 5
+    private const val LEFT_OUT = 3
 
     /**
      * [page]'s rows with the songs it misses: those [suggested] for these words before its own,
@@ -58,6 +59,34 @@ internal object MixedSearch {
         val after = if (start < 0) body else body.drop(end)
         val songRows = first.map(SearchResult::Track) + inner + more.map(SearchResult::Track)
         return top + before + (if (found) songRows + videos else videos + songRows) + after
+    }
+
+    /**
+     * The songs [query] names that the signed-out search [found] and the account's results ([have])
+     * lack: signed in, YouTube Music can leave out the very song asked for. A song is named when
+     * its title (without bracketed extras) is among the words typed, so a search for an artist
+     * leaves the account's own results as they are.
+     */
+    fun leftOut(query: String, found: List<Song>, have: List<Song>): List<Song> {
+        return found.filter { s -> names(query, s) && have.none { it.videoId == s.videoId || same(it, s) } }
+            .distinctBy { it.videoId }
+            .take(LEFT_OUT)
+    }
+
+    /** Whether [query] asks for [song] by name: it answers the words, and its whole title is among them. */
+    fun names(query: String, song: Song): Boolean {
+        val asked = words(query)
+        val title = words(song.title.replace(BRACKETS, " "))
+        return answers(song, query) && title.isNotEmpty() && title.all { t -> asked.any { t.startsWith(it) } }
+    }
+
+    /**
+     * A Songs search's [rows] with the songs left out of it ([left]): in front when the account has
+     * none the words name, else after the last one it does have, which keeps its place.
+     */
+    fun placed(query: String, rows: List<SearchResult>, left: List<Song>): List<SearchResult> {
+        val after = rows.indexOfLast { it is SearchResult.Track && names(query, it.song) } + 1
+        return rows.take(after) + left.map(SearchResult::Track) + rows.drop(after)
     }
 
     /** Whether [song] is one that [query] could mean: each of its words starts one of the song's. */
