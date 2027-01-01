@@ -1,6 +1,6 @@
 import { withBackgroundVocals, type LyricLine } from './model';
 import { lyricsGet } from './http';
-import type { Parsed } from './parse';
+import type { LyricsCredit, Parsed } from './parse';
 import * as providers from './providers';
 import { enabledSources, useLyricsSettings } from './settings';
 import { artistForLyricsSearch, forLyricsSearch, sourceById, type LyricsSourceId } from './sources';
@@ -37,6 +37,7 @@ export interface LyricsResult {
   ttml: string;
   wordSynced: boolean;
   synced: boolean;
+  credit?: LyricsCredit;
 }
 
 /** One provider's part in a lookup, for the provider picker. */
@@ -70,6 +71,7 @@ function toResult(source: LyricsSourceId, parsed: Parsed): LyricsResult {
     ttml: parsed.ttml ?? writeTtml(lines),
     wordSynced: lines.some((l) => l.words.length),
     synced: lines.some((l) => l.timeMs > 0 || l.words.length),
+    credit: parsed.credit,
   };
 }
 

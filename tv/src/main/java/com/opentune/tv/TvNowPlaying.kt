@@ -67,6 +67,7 @@ import androidx.compose.ui.unit.dp
 import com.opentune.data.library.LibraryStore
 import com.opentune.data.lyrics.LyricLine
 import com.opentune.data.lyrics.Lyrics
+import com.opentune.data.lyrics.LyricsCredit
 import com.opentune.data.lyrics.lyricsOffset
 import com.opentune.data.model.Song
 import com.opentune.i18n.Tr
@@ -410,7 +411,7 @@ private fun LyricsPane(p: TvPlayer) {
                 }
                 is Lyrics.Plain -> {
                     val duration = p.durationMs.collectAsState()
-                    PlainLyrics(l.text, { position.value }, { duration.value })
+                    PlainLyrics(l.text, l.credit, { position.value }, { duration.value })
                 }
             }
         }
@@ -443,6 +444,7 @@ internal fun SyncedLyrics(lyrics: Lyrics.Synced, position: () -> Long) {
         verticalArrangement = Arrangement.spacedBy(TvSpace.L), userScrollEnabled = false,
     ) {
         itemsIndexed(lines, key = { i, l -> "$i:${l.startMs}" }) { i, line -> LyricRow(line, i - active) }
+        lyrics.credit?.let { item(key = "credit") { UnisonCreditText(it) } }
     }
 }
 
@@ -469,7 +471,7 @@ private fun LyricRow(line: LyricLine, distance: Int) {
  * the part being sung is roughly in view. Each step is a jump, at most every few seconds.
  */
 @Composable
-private fun PlainLyrics(text: String, position: () -> Long, duration: () -> Long) {
+private fun PlainLyrics(text: String, credit: LyricsCredit?, position: () -> Long, duration: () -> Long) {
     val scroll = rememberScrollState()
     val step = with(LocalDensity.current) { PLAIN_STEP.roundToPx() }
     val target by remember(scroll, step) {
@@ -485,7 +487,20 @@ private fun PlainLyrics(text: String, position: () -> Long, duration: () -> Long
     LaunchedEffect(target) { scroll.scrollTo(target) }
     Column(Modifier.fillMaxSize().verticalScroll(scroll, enabled = false)) {
         Text(text, style = TvType.Title, color = TvColors.TextDim, textAlign = TextAlign.Start)
+        credit?.let { UnisonCreditText(it) }
     }
+}
+
+/** Unison's credit, its address written out: a remote has no way to follow a link. */
+@Composable
+private fun UnisonCreditText(credit: LyricsCredit) {
+    Text(
+        listOfNotNull(
+            Tr.f("Lyrics from {0}", "Unison (unison.betterlyrics.org)"),
+            credit.submitter?.let { Tr.f("submitted by {0}", it) },
+        ).joinToString(" · "),
+        style = TvType.Body, color = TvColors.TextFaint, modifier = Modifier.padding(top = TvSpace.L),
+    )
 }
 
 /** About three lines of plain lyrics: how far they jump at a time. */

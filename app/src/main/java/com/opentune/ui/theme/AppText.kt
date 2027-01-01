@@ -15,6 +15,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.ParagraphStyle
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
@@ -192,10 +193,7 @@ fun Text(
     // there are no font or paragraph spans. Never flatten an AnnotatedString:
     // the content direction is added as one more paragraph style over the
     // whole range, and only the direction property is taken from it.
-    val directed = if (LocalTextDirectionHandled.current) text else AnnotatedString(
-        text.text, text.spanStyles,
-        text.paragraphStyles + AnnotatedString.Range(ParagraphStyle(textDirection = TextDirection.Content), 0, text.length),
-    )
+    val directed = if (LocalTextDirectionHandled.current) text else directedByContent(text)
     androidx.compose.material3.Text(
         text = directed,
         modifier = modifier, color = color, fontSize = fontSize, fontStyle = fontStyle,
@@ -203,6 +201,12 @@ fun Text(
         textAlign = textAlign, lineHeight = lineHeight, overflow = overflow, softWrap = softWrap, maxLines = maxLines,
         minLines = minLines, inlineContent = inlineContent, onTextLayout = onTextLayout, style = style,
     )
+}
+
+/** [text] read in its content's own direction, with all it carries: appended, links and other annotations stay. */
+internal fun directedByContent(text: AnnotatedString): AnnotatedString = buildAnnotatedString {
+    append(text)
+    addStyle(ParagraphStyle(textDirection = TextDirection.Content), 0, text.length)
 }
 
 @Composable

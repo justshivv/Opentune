@@ -9,6 +9,7 @@ import { Menu, MenuHeader, MenuItem, MenuSeparator } from '@/components/Menu';
 import { LyricClock } from '@/lyrics/clock';
 import { RemoteLyricFollower } from '@/lyrics/remoteFollow';
 import { onUngrantedChange, ungrantedOrigins } from '@/lyrics/http';
+import type { LyricsCredit } from '@/lyrics/parse';
 import type { SourceState } from '@/lyrics/repository';
 import { enabledSources } from '@/lyrics/settings';
 import { sourceById, type LyricsSourceId } from '@/lyrics/sources';
@@ -496,6 +497,21 @@ const fullSizes =
  * (report §7), and the right-hand column of the full-screen player, where the
  * lines are larger and the player's mesh stands in for the Canvas.
  */
+/** Unison asks for a link to the song there and one to who submitted its lyrics. */
+function UnisonCredit({ credit }: { credit: LyricsCredit }) {
+  const link = (text: string, url: string) => (
+    <a className="underline hover:text-primary" href={url} target="_blank" rel="noreferrer">
+      {text}
+    </a>
+  );
+  return (
+    <p className="relative flex shrink-0 flex-wrap justify-center gap-x-3 px-4 py-1 text-center type-[400_12px/16px] text-secondary">
+      {link('Lyrics from Unison', credit.songUrl)}
+      {credit.submitter && credit.submitterUrl && link(`submitted by ${credit.submitter}`, credit.submitterUrl)}
+    </p>
+  );
+}
+
 export function LyricsPanel({ variant = 'panel' }: { variant?: 'panel' | 'full' }) {
   const lyrics = useLyrics();
   const hasTrack = useShownNowPlaying() !== null;
@@ -552,7 +568,10 @@ export function LyricsPanel({ variant = 'panel' }: { variant?: 'panel' | 'full' 
           <Loader2 size={20} className="animate-spin" />
         </div>
       ) : result ? (
-        <LyricsView ttml={result.ttml} full={full} onDark={canvasShowing} />
+        <>
+          <LyricsView ttml={result.ttml} full={full} onDark={canvasShowing} />
+          {result.credit && <UnisonCredit credit={result.credit} />}
+        </>
       ) : (
         <div className={empty}>
           <p className={emptyTitle}>No lyrics available</p>
