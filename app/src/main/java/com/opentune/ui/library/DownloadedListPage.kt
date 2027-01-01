@@ -183,7 +183,7 @@ fun DownloadedListScreen(
     // looked at (LibraryArtwork); with no connection and no kept copy of the list's own, the
     // downloaded songs' covers stand in, read from their files.
     val artKey = remember(rows) { rows.filter { it.done }.mapNotNull { it.entry?.song?.videoId } }
-    val localArt = remember(artKey) { artKey.mapNotNull { id -> Downloads.artFor(id)?.toURI()?.toString() }.distinct().take(4) }
+    val localArt = remember(artKey) { artKey.asSequence().mapNotNull { id -> Downloads.artFor(id)?.toURI()?.toString() }.distinct().take(4).toList() }
     val cover = remember(saved?.thumbnailUrl, localArt) { pageCover(saved?.thumbnailUrl, localArt) }
     LaunchedEffect(saved?.id) {
         if (saved != null && AppSettings.isOnline()) LibraryArtwork.keepPage(saved.thumbnailUrl, rows.map { it.song.thumbnailUrl })
