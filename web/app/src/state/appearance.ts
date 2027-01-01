@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 
 export const ACCENTS = [
-  ['Red', '#e53935'], ['Amber', '#ff6f00'], ['Yellow', '#fdd835'], ['Green', '#43a047'],
+  ['Coral', '#ff6b57'], ['Red', '#e53935'], ['Amber', '#ff6f00'], ['Yellow', '#fdd835'], ['Green', '#43a047'],
   ['Teal', '#00897b'], ['Sky', '#039be5'], ['Indigo', '#3949ab'], ['Purple', '#8e24aa'],
   ['Pink', '#d81b60'], ['Brown', '#6d4c41'],
 ] as const;
@@ -22,7 +22,7 @@ export interface Appearance {
   pageTone: 'auto' | 'dark' | 'light';
 }
 export const DEFAULT_APPEARANCE: Appearance = {
-  mode: 'system', accent: '#e53935', pureBlack: true, artworkColors: true,
+  mode: 'system', accent: '#ff6b57', pureBlack: true, artworkColors: true,
   playerBackground: 'mesh', playerStyle: 'classic', motion: true, liquidGlass: true, homeGlow: false, pageTone: 'auto',
 };
 export function appearanceOf(value: unknown): Appearance {

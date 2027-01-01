@@ -1,3 +1,5 @@
+@import '../../styles/font.css';
+
 /* The tray mini player (PopupApp.tsx). The window is transparent; the card sits inside a 14px
    margin (web/desktop/src/main/trayPopupLayout.ts, POPUP_MARGIN) that holds its shadow. */
 
@@ -27,7 +29,7 @@ body {
   height: 100%;
   background: transparent;
   overflow: hidden;
-  font-family: 'DM Sans', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  font-family: 'Outfit', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   color: var(--tp-text);
   user-select: none;
   -webkit-font-smoothing: antialiased;

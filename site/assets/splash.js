@@ -14,7 +14,8 @@
     seen = !!window.sessionStorage.getItem('neptune-splash');
     if (!seen) window.sessionStorage.setItem('neptune-splash', '1');
   } catch (e) { /* storage unavailable: play the opening as before */ }
-  if (seen) { splash.remove(); return; }
+  // A script that arrives late finds the splash already clearing (splash.css): it stays gone.
+  if (seen || performance.now() > 2000) { splash.remove(); return; }
   // The page stays put until the opening is over.
   document.documentElement.classList.add('opening');
   function unlock() { document.documentElement.classList.remove('opening'); }

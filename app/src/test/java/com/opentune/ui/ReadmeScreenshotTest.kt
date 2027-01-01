@@ -63,9 +63,9 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 /**
- * The README's screenshots: the app's own screens, drawn with real covers.
- * Covers aren't kept in the repository, so this runs only when
- * OPENTUNE_SHOT_ART points at a folder of them, and writes to
+ * The website's screenshots: the app's own screens, with made-up songs, shows and stations and
+ * covers drawn for them, so nobody's artwork is used. The covers aren't kept here at full size, so
+ * this runs only when OPENTUNE_SHOT_ART points at a folder of them (name.jpg), and writes to
  * build/screenshots/readme.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -116,13 +116,19 @@ class ReadmeScreenshotTest {
         File(dir, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
-    private val blinding = Song("4NRXx6U8ABQ", "Blinding Lights", "The Weeknd", cover("00hd"), "3:20", albumName = "After Hours")
-    private val queue = listOf(
-        blinding,
-        Song("TUVcZfQe-Kw", "Levitating", "Dua Lipa", cover("01"), "3:23"),
-        Song("H5v3kku4y6Q", "As It Was", "Harry Styles", cover("16"), "2:47"),
-        Song("4m1EFMoRFvY", "Do I Wanna Know?", "Arctic Monkeys", cover("08"), "4:32"),
-    )
+    private fun song(art: String, title: String, artist: String, length: String, album: String = title) =
+        Song("made-up-$art", title, artist, cover(art), length, albumName = album)
+
+    private val lowSun = song("dunes", "Low Sun", "Ona Verrel", "3:34")
+    private val ferry = song("ferry", "Last Ferry Out", "Halcyon Wick", "4:08", "Night Crossing")
+    private val glass = song("glass", "Glasshouse", "Juno Ashgrove", "3:12")
+    private val moons = song("moons", "Paper Moons", "Low Orbit Choir", "3:51")
+    private val signal = song("signal", "Slow Signal", "Theo Marchetti Trio", "5:02")
+    private val marigold = song("marigold", "Marigold Road", "Tara Ninth", "2:58")
+    private val kites = song("kites", "Let It Climb", "The Kite Hours", "3:40")
+    private val bloom = song("bloom", "Static Bloom", "Mirelle Oster", "3:27")
+    private val postcards = song("harbour", "Postcards", "Saffron Lane", "3:05")
+    private val queue = listOf(lowSun, ferry, glass, moons)
     private val noActions = PlayerActions({}, {}, {}, {}, {}, {}, {}, {}, {})
 
     private fun player(
@@ -135,18 +141,27 @@ class ReadmeScreenshotTest {
         controls: com.opentune.data.settings.ControlStyle = com.opentune.data.settings.ControlStyle.BLOOM,
         playing: Boolean = true,
         theme: ThemeSettings = ThemeSettings(),
-    ) = PlayerUiState(
-        song = song, isPlaying = playing, isSounding = playing, isBuffering = false, hasNext = true, shuffle = false, repeatMode = Player.REPEAT_MODE_OFF,
-        durationMs = 200_000, lyrics = lyrics, queue = queue, currentIndex = 0, upNext = listOf(1, 2, 3),
-        sound = SoundSettings(), theme = theme, source = song.albumName,
-        // Liquid Glass needs the GPU's shaders, which this software drawing can't run; the frosted look stands in.
-        // The new designs move every frame while playing; a still needs that held, or the test never goes idle.
-        ui = com.opentune.data.settings.InterfaceSettings(playerStyle = style, reduceAnimation = style != com.opentune.data.settings.PlayerStyle.CLASSIC, fullScreenCover = fullCover, controlStyle = controls),
-    ).let { state -> @Composable { PlayerLayout(state, position = { position }, buffered = { position + 30_000 }, actions = noActions, initialLyrics = initialLyrics) } }
+    ): @Composable () -> Unit {
+        // Which stream this is, so the quality plate reads as it does while a song plays.
+        com.opentune.data.NerdStats.onPlaybackSource(com.opentune.data.NerdStats.Source("YouTube Music", kbps = 141, mediaId = song.videoId))
+        val state = PlayerUiState(
+            song = song, isPlaying = playing, isSounding = playing, isBuffering = false, hasNext = true, shuffle = false, repeatMode = Player.REPEAT_MODE_OFF,
+            durationMs = 200_000, lyrics = lyrics, queue = queue, currentIndex = 0, upNext = listOf(1, 2, 3),
+            sound = SoundSettings(), theme = theme, source = song.albumName,
+            // What YouTube Music streams to everyone, which is what these songs would be playing.
+            audioFormat = com.opentune.playback.AudioFormatInfo("opus", 141, 48_000, 2, mime = "audio/opus"),
+            // Liquid Glass needs the GPU's shaders, which this software drawing can't run; the frosted look stands in.
+            // The new designs move every frame while playing; a still needs that held, or the test never goes idle.
+            ui = com.opentune.data.settings.InterfaceSettings(playerStyle = style, reduceAnimation = true, fullScreenCover = fullCover, controlStyle = controls),
+        )
+        return { PlayerLayout(state, position = { position }, buffered = { position + 30_000 }, actions = noActions, initialLyrics = initialLyrics) }
+    }
 
-    @Test fun nowPlaying() = shoot("player", content = player(blinding, com.opentune.ui.LyricsState.NotFound, false, 64_000))
+    private val noWords = com.opentune.ui.LyricsState.NotFound
 
-    @Test fun fullCover() = shoot("player-full-cover", content = player(blinding, com.opentune.ui.LyricsState.NotFound, false, 64_000, fullCover = true))
+    @Test fun nowPlaying() = shoot("player", content = player(ferry, noWords, false, 64_000))
+
+    @Test fun fullCover() = shoot("player-full-cover", content = player(lowSun, noWords, false, 64_000, fullCover = true))
 
     /** Each button design, playing and paused, swapped into one composition (a test can set content only once). */
     @Test fun buttons() {
@@ -156,7 +171,7 @@ class ReadmeScreenshotTest {
         var first = true
         com.opentune.data.settings.ControlStyle.entries.forEach { c ->
             listOf(true, false).forEach { playing ->
-                shown = player(blinding, com.opentune.ui.LyricsState.NotFound, false, 64_000, controls = c, playing = playing)
+                shown = player(lowSun, noWords, false, 64_000, controls = c, playing = playing)
                 val name = "buttons-${c.name.lowercase()}-${if (playing) "playing" else "paused"}"
                 if (first) shoot(name) { shown() } else capture(name)
                 first = false
@@ -164,46 +179,45 @@ class ReadmeScreenshotTest {
         }
     }
 
-    @Test fun appleInspired() = shoot("style-apple-inspired", content = player(blinding, com.opentune.ui.LyricsState.NotFound, false, 64_000, com.opentune.data.settings.PlayerStyle.APPLE_MUSIC))
-    @Test fun amoledPlayer() = shoot("player-amoled", content = player(blinding, com.opentune.ui.LyricsState.NotFound, false, 64_000, com.opentune.data.settings.PlayerStyle.APPLE_MUSIC, theme = ThemeSettings(playerBackground = com.opentune.data.settings.PlayerBackground.AMOLED)))
+    @Test fun appleInspired() = shoot("style-apple-inspired", content = player(lowSun, noWords, false, 64_000, com.opentune.data.settings.PlayerStyle.APPLE_MUSIC, fullCover = true))
+    @Test fun amoledPlayer() = shoot("player-amoled", content = player(signal, noWords, false, 64_000, com.opentune.data.settings.PlayerStyle.APPLE_MUSIC, theme = ThemeSettings(playerBackground = com.opentune.data.settings.PlayerBackground.AMOLED)))
 
-    @Test fun cassette() = shoot("style-cassette", content = player(blinding, com.opentune.ui.LyricsState.NotFound, false, 64_000, com.opentune.data.settings.PlayerStyle.CASSETTE))
-    @Test fun halo() = shoot("style-halo", content = player(blinding, com.opentune.ui.LyricsState.NotFound, false, 64_000, com.opentune.data.settings.PlayerStyle.HALO))
-    @Test fun polaroid() = shoot("style-polaroid", content = player(blinding, com.opentune.ui.LyricsState.NotFound, false, 64_000, com.opentune.data.settings.PlayerStyle.POLAROID))
+    // The record turns on every frame, and is stopped only by a hand-moved clock.
+    @Test fun vinyl() {
+        compose.mainClock.autoAdvance = false
+        shoot("style-vinyl", content = player(signal, noWords, false, 64_000, com.opentune.data.settings.PlayerStyle.VINYL))
+    }
+    @Test fun minimal() = shoot("style-minimal", content = player(kites, noWords, false, 64_000, com.opentune.data.settings.PlayerStyle.MINIMAL))
+    @Test fun cassette() = shoot("style-cassette", content = player(marigold, noWords, false, 64_000, com.opentune.data.settings.PlayerStyle.CASSETTE))
+    @Test fun halo() = shoot("style-halo", content = player(glass, noWords, false, 64_000, com.opentune.data.settings.PlayerStyle.HALO))
+    @Test fun polaroid() = shoot("style-polaroid", content = player(postcards, noWords, false, 64_000, com.opentune.data.settings.PlayerStyle.POLAROID))
 
-    @Test fun lyrics() = lyricsShot("lyrics")
-
-    private fun lyricsShot(name: String) {
-        // Words by Frederic Weatherly, 1913: in the public domain.
+    /** The layout that is all words, on words written for this picture. */
+    @Test fun lyrics() {
         val text = listOf(
-            "Oh Danny boy, the pipes, the pipes are calling",
-            "From glen to glen, and down the mountain side",
-            "The summer's gone, and all the roses falling",
-            "'Tis you, 'tis you must go and I must bide",
-            "But come ye back when summer's in the meadow",
-            "Or when the valley's hushed and white with snow",
+            "We cut the moon from paper", "And we hung it on a wire", "You said it wouldn't last the night",
+            "I said it's all we require", "So turn the lamp down, darling", "Let the room go blue",
+            "Paper moons are good enough", "When I'm looking up with you",
         )
         val lines = text.mapIndexed { i, t ->
-            val start = 10_000L + i * 7_000L
+            val start = 40_000L + i * 5_000L
             val words = t.split(' ')
-            LyricLine(start, start + 7_000, t, words.mapIndexed { j, w -> LyricWord("$w ", start + j * 7_000L / words.size, start + (j + 1) * 7_000L / words.size) }, wordSynced = true)
+            LyricLine(start, start + 5_000, t, words.mapIndexed { j, w -> LyricWord("$w ", start + j * 5_000L / words.size, start + (j + 1) * 5_000L / words.size) }, wordSynced = true)
         }
-        val danny = Song("dannyboycash", "Danny Boy", "Johnny Cash", cover("danny"), "3:20", albumName = "American IV: The Man Comes Around")
-        shoot(name, content = player(danny, com.opentune.ui.LyricsState.Found(Lyrics.Synced(lines, "LRCLIB")), true, 25_500))
+        shoot("lyrics", content = player(moons, com.opentune.ui.LyricsState.Found(Lyrics.Synced(lines, "LRCLIB")), true, 53_000, com.opentune.data.settings.PlayerStyle.LYRICS_FIRST))
     }
 
     @Test fun explore() {
-        val artists = listOf("The Weeknd" to "00", "Dua Lipa" to "01", "Taylor Swift" to "05", "SZA" to "06", "Billie Eilish" to "07")
-            .mapIndexed { i, (n, c) -> ExploreFeed.Artist("UC$i", n, cover(c)) }
+        val artists = listOf(lowSun, ferry, glass, moons, signal).mapIndexed { i, s -> ExploreFeed.Artist("UC$i", s.artist, s.thumbnailUrl) }
+        fun albums(vararg songs: Song, from: String, kind: ExploreFeed.Kind) =
+            songs.map { ExploreFeed.Tile.Item(ShelfItem(it.albumName!!, "Album", it.thumbnailUrl, null, "MPRE${it.videoId}"), from, kind) }
         val canvas = ExploreFeed.Canvas(
             artists = artists,
             tiles = ExploreFeed.weave(
                 listOf(
                     listOf("Chill", "Workout", "Focus", "Party", "Sleep", "Romance").map { ExploreFeed.Tile.Mood(MoodGenre(it, "FEmusic_moods_and_genres_category", it), ExploreFeed.Kind.MOOD) },
-                    listOf("SOS" to "06", "Midnights" to "22", "Short n' Sweet" to "19", "HIT ME HARD AND SOFT" to "20")
-                        .map { (n, c) -> ExploreFeed.Tile.Item(ShelfItem(n, "Album", cover(c), null, "MPRE$n"), "New albums", ExploreFeed.Kind.NEW) },
-                    listOf("After Hours" to "00", "Harry's House" to "16")
-                        .map { (n, c) -> ExploreFeed.Tile.Item(ShelfItem(n, "Album", cover(c), null, "MPRE$n"), "Charts", ExploreFeed.Kind.CHART) },
+                    albums(kites, marigold, bloom, moons, from = "New albums", kind = ExploreFeed.Kind.NEW),
+                    albums(lowSun, signal, from = "Charts", kind = ExploreFeed.Kind.CHART),
                 ),
             ),
         )
@@ -211,25 +225,33 @@ class ReadmeScreenshotTest {
     }
 
     @Test fun radio() {
-        val body = javaClass.classLoader!!.getResource("radio-browser-nearby.json")!!.readText()
-        val found = Radio.parseNearby(body, 28.61, 77.21)
+        val found = listOf(
+            Triple("Lantern FM 92.3", "glass", 1.8), Triple("Harbour Jazz 101.5", "signal", 3.2), Triple("Radio Marigold", "marigold", 4.6),
+            Triple("Night Bus 98.1", "avenue", 7.4), Triple("The Long Wave", "tidal", 9.0), Triple("Kite Radio 105.3", "kites", 12.5),
+            Triple("Static Garden", "bloom", 15.1), Triple("Prism 88.7", "prism", 21.0), Triple("Slow Coast Radio", "harbour", 28.3),
+            Triple("Paper Moon Classics", "moons", 36.2),
+        ).mapIndexed { i, (name, art, km) ->
+            Radio.Nearby(Radio.Station("s$i", name, "https://covers.invalid/$art", cover(art), codec = if (i % 3 == 1) "MP3" else "AAC", bitrate = listOf(128, 192, 96, 320)[i % 4], state = "Delhi"), km)
+        }
         shoot("radio") {
             Column {
                 com.opentune.ui.components.PageHeader("Radio", onBack = {})
                 SectionHeader("Live near you", subtitle = "${found.size} stations within 36 km")
-                found.take(7).forEach { StationRow(it.station, false, {}, details = it.station.nearbyDetails(it.distanceKm)) }
+                found.forEach { StationRow(it.station, false, {}, details = it.station.nearbyDetails(it.distanceKm)) }
             }
         }
     }
 
     @Test fun together() {
+        // The frosted buttons need a GPU's blur; the plain ones draw here.
+        AppSettings.updateUi { it.copy(reduceBlur = true) }
         val room = Together.Room(
             code = RoomCode.parse("K7QX-M2PA-9DTE")!!, hosting = true, myName = "Asha", phase = Together.Phase.Live, relays = 6,
             members = listOf(Member("a", "Asha", host = true), Member("b", "Ravi"), Member("c", "Meera")),
-            hostName = "Asha", track = Track("4NRXx6U8ABQ", "Blinding Lights", "The Weeknd", cover("00")),
+            hostName = "Asha", track = Track(bloom.videoId, bloom.title, bloom.artist, bloom.thumbnailUrl),
             chat = listOf(
                 Together.ChatLine("", "Ravi joined", system = true),
-                Together.ChatLine("Ravi", "this one's a classic"),
+                Together.ChatLine("Ravi", "who found this one"),
                 Together.ChatLine("Asha", "turn it up", mine = true),
             ),
         )
@@ -238,16 +260,22 @@ class ReadmeScreenshotTest {
 
     @Test fun podcasts() {
         val actions = SongActions(null, false, { _, _, _, _ -> }, {}, {})
-        val show = PodcastShow("MPSPexploder", "Song Exploder", "Hrishikesh Hirway", cover("exploder"))
+        val shows = listOf(
+            PodcastShow("MPSPink", "Liner Notes", "Ines Calloway", cover("podink")), PodcastShow("MPSPlab", "Small Wonders", "Dev Aranha", cover("podlab")),
+            PodcastShow("MPSPsea", "The Long Way Home", "Marit Solberg", cover("podsea")),
+        )
         val episodes = listOf(
-            "Olivia Rodrigo - The Cure" to "26 min", "Natalie Merchant - Sister Tilly" to "25 min", "Paula Cole - I Don't Want to Wait" to "29 min",
-            "Charli XCX - Camera" to "23 min", "Mitski - Your Best American Girl" to "15 min",
-        ).mapIndexed { i, (t, d) -> PodcastEpisode("ep$i", t, "Song Exploder", "MPSPexploder", cover("exploder"), published = listOf("Sep 23", "Sep 16", "Sep 9", "Aug 19", "Aug 5")[i], durationText = d) }
+            Triple(0, "The song that took nine years", "42 min"), Triple(2, "Three days on a slow train", "1 hr 4 min"),
+            Triple(1, "Why bread rises", "26 min"), Triple(0, "A chorus written in a lift", "38 min"),
+        ).mapIndexed { i, (s, t, d) ->
+            val show = shows[s]
+            PodcastEpisode("ep$i", t, show.title, show.browseId, show.thumbnailUrl, published = listOf("Dec 31", "Dec 30", "Dec 28", "Dec 24")[i], durationText = d)
+        }
         shoot("podcasts") {
             Column {
                 com.opentune.ui.components.PageHeader("Podcasts", onBack = {})
                 SectionHeader("Your shows")
-                ShowRow(show) {}
+                shows.forEach { ShowRow(it) {} }
                 SectionHeader("Latest episodes")
                 episodes.forEach { EpisodeRow(it, actions, showShow = true, onOpenShow = {}) {} }
             }

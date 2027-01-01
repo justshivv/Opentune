@@ -10,7 +10,7 @@
 <link rel="apple-touch-icon" sizes="180x180" href="/Opentune/apple-touch-icon.png?v=20261015">
 <link rel="manifest" href="/Opentune/site.webmanifest">
 <meta name="apple-mobile-web-app-title" content="NepTune">
-<meta name="description" content="How NepTune handles local music data, optional usage counting, website download counts and connected services.">
+<meta name="description" content="What NepTune keeps on your device, what it sends and where: the Android, TV, desktop, iPhone and web apps, usage counting and this website.">
 <meta name="robots" content="index,follow">
 <link rel="canonical" href="https://justshivv.github.io/Opentune/privacy/">
 <meta name="theme-color" content="#07070a">
@@ -18,8 +18,6 @@
 <link rel="stylesheet" href="../assets/site.css">
 </head>
 <body>
-<div class="cursor-ring" id="cRing" aria-hidden="true"></div>
-<div class="cursor-dot" id="cDot" aria-hidden="true"></div>
 <a class="skip" href="#main">Skip to content</a>
 <header class="nav" id="nav">
   <div class="wrap nav-in">
@@ -32,31 +30,42 @@
         <li class="opt"><a href="../#faq">FAQ</a></li>
       </ul>
     </nav>
-    <a class="btn btn-primary" href="https://github.com/justshivv/Opentune/releases/latest">Get the app</a>
+    <a class="btn btn-primary" href="../#download">Get the app</a>
+    <button type="button" class="menu-btn" id="menuBtn" aria-expanded="false" aria-controls="menu" aria-label="Menu" hidden><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path class="m1" d="M4 8h16"/><path class="m2" d="M4 16h16"/></svg></button>
   </div>
+  <nav class="menu" id="menu" aria-label="Menu" hidden><ul><li><a href="../#features">Features</a></li><li><a href="../#download">Download</a></li><li><a href="../player/">Web player</a></li><li><a href="../#faq">FAQ</a></li></ul></nav>
 </header>
 <main id="main" class="wrap">
-  <div class="page-head"><h1>Privacy, in plain language.</h1><p class="lede">This policy describes NepTune for Android and the project website. NepTune is open-source and does not display in-app advertising.</p></div>
+  <div class="page-head"><h1>Privacy, in plain language.</h1><p class="lede">This covers every NepTune app (Android, TV, watch, desktop, iPhone and the web player) and this website. NepTune used to be called OpenTune. It is open source and shows no ads.</p></div>
   <div class="prose"><h2>Your music and settings</h2>
 <p>Listening history, local playlists, preferences and downloaded files are stored on your device. Optional account connections may also read or change data on the service you connect. Clearing app data or uninstalling removes the app’s local data; Android backups and exports you create are separate copies. If you link your devices with Connect, they share your plays with each other so Replay and Wrapped count all of them. Those plays are encrypted with a key only your devices hold before they reach the public relays, and you can turn this off in Your devices.</p>
-<h2>Optional app usage counting</h2>
-<p>Usage counting is enabled by default. It sends a random installation identifier, current app version, activity dates and daily play totals to the project’s analytics service hosted on Cloudflare. The identifier distinguishes installations and version updates; it is not a hardware or advertising identifier. These usage requests do not include song titles, artist names, your Google email or your name.</p>
-<p>Turn off <strong>Settings → About → Count this phone in usage numbers</strong> to stop future usage reports. Disabling reporting does not delete previously submitted totals. The owner’s analytics dashboard requires authentication.</p>
-<h2>Website downloads</h2>
-<p>When you click an APK download link, the website uses a random browser identifier in local storage to count unique download browsers and the selected release. Clearing site storage removes that browser identifier. GitHub serves the APK itself, and the main website loads typefaces from Google Fonts. GitHub Pages, Cloudflare and other network providers necessarily receive connection information such as IP addresses when handling requests.</p>
+<h2>Usage counting on Android phones</h2>
+<p>The Android phone app counts usage, and this is <strong>on by default</strong>. It sends a random installation identifier, the app version, the dates you used the app and how many songs you played on each of them to the project’s own server, hosted on Cloudflare. The identifier tells installations and updates apart; it is not a hardware or advertising identifier. These reports do not include song titles, artist names, your Google email or your name.</p>
+<p>To stop it, turn off <strong>Settings → About → Count this phone in usage numbers</strong>. Totals already sent are not deleted. Overall counts are shown publicly on the project’s GitHub page; the detailed dashboard needs the owner’s sign-in.</p>
+<p>The TV, watch, desktop, iPhone and web versions do not count usage.</p>
+<h2>Desktop app</h2>
+<p>Settings and history stay on your computer. Sign-ins (YouTube Music, Spotify, Last.fm) are sealed with the system’s own protection: Windows data protection, the macOS Keychain, or the Secret Service on Linux. If a Linux desktop has none, NepTune asks you before it keeps anything. YouTube Music sign-in comes from your phone over your home network, encrypted with the key in the code you scan. The Discord card goes through the Discord app on the same computer.</p>
+<h2>iPhone app</h2>
+<p>The early iPhone build has no account sign-in. Your library and settings stay on the phone. It asks YouTube for music and LRCLIB for lyrics, and reads a small file from GitHub that playback needs.</p>
+<h2>Web player and extension</h2>
+<p>The web player keeps your library and settings in your browser’s storage for this site. Playing music needs the NepTune extension, which makes the requests a web page isn’t allowed to make. If you connect YouTube Music or Spotify, the extension uses the sign-in your browser already has with them; it stays inside the extension, and the page only gets the results. Clearing the site’s data and removing the extension removes what they stored.</p>
+<h2>The project’s own servers</h2>
+<p>The Android, TV, desktop and web apps read a settings file and the list of audio add-ons from the project’s servers. The Android and desktop apps also look on GitHub for new versions. These requests carry no account or installation identifier, but like any request they show the server your IP address.</p>
+<h2>This website</h2>
+<p>When you click an APK download link, the website sends a random browser identifier, kept in local storage, and the release you chose, so unique download browsers can be counted. It doesn’t do this if your browser sends Do Not Track or Global Privacy Control. Clearing site storage removes the identifier. Fonts, pictures and scripts come from this site itself; nothing is loaded from Google Fonts. The home page asks GitHub’s API for the latest release, and GitHub serves the download. GitHub Pages and Cloudflare receive your IP address when they answer a request.</p>
 <h2>Services you use</h2>
 <p>Music, artwork, lyrics, radio, podcasts, recommendations and song recognition require requests to their providers. Optional sign-in, music-server connections, scrobbling, listening rooms and voice features send the information needed to perform the action you choose. Those providers have their own privacy practices. Room participants receive information shared within the room, and public relays carry room messages.</p>
 <h2>Permissions and controls</h2>
 <p>Microphone access is used when you choose recognition or room voice features. Media access is used for device music. Notifications support playback and downloads. The app’s update installer asks Android for permission before installing an APK. You can change granted permissions in Android settings and disconnect optional services in NepTune.</p>
 <h2>Questions and source code</h2>
 <p>You can review the implementation or contact the maintainer through <a href="https://github.com/justshivv/Opentune">the GitHub repository</a>. Do not post passwords, account tokens or private identifiers in public issues. Provider retention practices are governed by their own policies.</p>
-<section><h2>Spotify connection and custom audio servers</h2><p>Optional Spotify sign-in reads your playlists and saved tracks to import into NepTune. Tokens are encrypted on your phone and sent only to Spotify. NepTune does not write to your Spotify account. You can disconnect in the app or revoke access in Spotify. If you configure a ClashFLAC server, track titles and artists are sent to that server to find matching audio. These services receive your IP address when contacted.</p></section>
+<section><h2>Spotify connection and custom audio servers</h2><p>Optional Spotify sign-in reads your playlists and saved tracks to import into NepTune. On Android, tokens are encrypted on your phone and sent only to Spotify. NepTune does not write to your Spotify account. You can disconnect in the app or revoke access in Spotify. If you configure a ClashFLAC server, track titles and artists are sent to that server to find matching audio. These services receive your IP address when contacted.</p></section>
   </div>
 </main>
 <footer class="footer">
   <div class="wrap">
     <div class="footer-grid">
-      <div><a class="brand" href="../"><img src="../img/opentune-logo.svg" alt="" width="32" height="32">NepTune</a><p style="margin-top:12px;max-width:34ch">A free, open-source music player for Android, TV, desktop and the web.</p></div>
+      <div><a class="brand" href="../"><img src="../img/opentune-logo.svg" alt="" width="32" height="32">NepTune</a><p style="margin-top:12px;max-width:34ch">A free, open-source music player for Android, TV, desktop and the web. Formerly OpenTune.</p></div>
       <div><h3>App</h3><ul><li><a href="../#features">Features</a></li><li><a href="../#download">Download</a></li><li><a href="../player/">Web player</a></li></ul></div>
       <div><h3>Project</h3><ul><li><a href="https://github.com/justshivv/Opentune">Source code</a></li><li><a href="../addons/">Audio add-ons</a></li><li><a href="./">Privacy</a></li></ul></div>
       <div><h3>Help</h3><ul><li><a href="../#faq">FAQ</a></li><li><a href="https://discord.gg/aqGA9ekG2H">Discord</a></li><li><a href="https://github.com/justshivv/Opentune/issues/new">Report a problem</a></li></ul></div>
@@ -64,6 +73,5 @@
   </div>
 </footer>
 <script src="../assets/glass.js" defer></script>
-<script src="../assets/cursor.js" defer></script>
-<script>(()=>{const n=document.getElementById('nav');const f=()=>n.classList.toggle('scrolled',scrollY>8);addEventListener('scroll',f,{passive:true});f();})();</script>
+<script src="../assets/nav.js" defer></script>
 </body></html>

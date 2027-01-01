@@ -39,7 +39,7 @@ type AmLyricsElement = HTMLElement & {
 const HIDE_FOOTER = '.lyrics-footer { visibility: hidden !important; pointer-events: none !important; }';
 
 /** The phone's lyric typeface (@font-face in styles/global.css), then the app's. */
-const LYRIC_FONT = "'DM Sans', 'DM Sans', system-ui, sans-serif";
+const LYRIC_FONT = "'Outfit', system-ui, sans-serif";
 
 /** How long CanvasBackdrop takes to fade in; the on-dark palette waits for it. */
 const CANVAS_FADE_MS = 600;

@@ -3,14 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>NepTune: a free, open-source music player</title>
-<meta name="description" content="NepTune is a free, ad-free music player for Android, TV, desktop and the web, with synced lyrics, offline downloads, live radio, podcasts and listening together.">
+<title>NepTune (formerly OpenTune): a free, open-source music player</title>
+<meta name="description" content="NepTune, formerly OpenTune, is a free, ad-free music player for Android, TV, desktop and the web, with synced lyrics, offline downloads, radio and podcasts.">
 <meta property="og:type" content="website">
 <meta property="og:title" content="NepTune: free, open-source music">
 <meta property="og:description" content="Every song. No ads. No account. Synced lyrics, live radio, podcasts and listening together.">
 <meta property="og:url" content="https://justshivv.github.io/Opentune/">
-<meta property="og:image" content="https://justshivv.github.io/Opentune/img/share-card-v3.jpg">
-<meta property="og:image:secure_url" content="https://justshivv.github.io/Opentune/img/share-card-v3.jpg">
+<meta property="og:image" content="https://justshivv.github.io/Opentune/img/share-card-v4.jpg">
+<meta property="og:image:secure_url" content="https://justshivv.github.io/Opentune/img/share-card-v4.jpg">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta property="og:image:type" content="image/jpeg">
@@ -20,7 +20,7 @@
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="NepTune: a free, open-source music player">
 <meta name="twitter:description" content="Every song. No ads. No account. Synced lyrics, live radio, podcasts and listening together.">
-<meta name="twitter:image" content="https://justshivv.github.io/Opentune/img/share-card-v3.jpg">
+<meta name="twitter:image" content="https://justshivv.github.io/Opentune/img/share-card-v4.jpg">
 <meta name="twitter:image:alt" content="NepTune: free music, with the waveform logo and app screenshots">
 <meta name="robots" content="index,follow,max-image-preview:large">
 <meta name="theme-color" content="#07070a">
@@ -35,24 +35,25 @@
 <link rel="preload" as="font" href="assets/outfit.woff2" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="assets/site.css">
 <link rel="stylesheet" href="assets/splash.css">
-<noscript><style>#splash{display:none}</style></noscript>
-<link rel="preload" as="image" href="img/covers/weeknd.webp" type="image/webp">
+<noscript><style>#splash,.lyrics-btn{display:none}</style></noscript>
+<link rel="preload" as="image" href="img/covers/dunes.webp" type="image/webp">
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
   "@type": "SoftwareApplication",
   "@id": "https://justshivv.github.io/Opentune/#app",
   "name": "NepTune",
+  "alternateName": "OpenTune",
   "url": "https://justshivv.github.io/Opentune/",
   "description": "A free, ad-free music player for Android phones and TVs, Windows, macOS, Linux and the browser, with synced lyrics, offline downloads, live radio, podcasts and listening together.",
   "applicationCategory": "MultimediaApplication",
-  "operatingSystem": "Android 8.0 or later",
+  "operatingSystem": "Android 8.0 or later, Windows, macOS, Linux",
   "isAccessibleForFree": true,
   "license": "https://github.com/justshivv/Opentune/blob/main/LICENSE",
   "downloadUrl": "https://github.com/justshivv/Opentune/releases/latest",
   "image": "https://justshivv.github.io/Opentune/img/opentune-logo-current.png",
   "screenshot": [
-    "https://justshivv.github.io/Opentune/img/app/fullcover.webp",
+    "https://justshivv.github.io/Opentune/img/app/classic.webp",
     "https://justshivv.github.io/Opentune/img/app/lyrics.webp"
   ],
   "sameAs": ["https://github.com/justshivv/Opentune"],
@@ -63,8 +64,6 @@
 <body>
 <div id="splash" aria-hidden="true"><div class="smark"><div class="sglint"></div></div></div>
 <script src="assets/splash.js"></script>
-<div class="cursor-ring" id="cRing" aria-hidden="true"></div>
-<div class="cursor-dot" id="cDot" aria-hidden="true"></div>
 <a class="skip" href="#main">Skip to content</a>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
   <symbol id="i-down" viewBox="0 0 24 24"><path fill="currentColor" d="M11.625 15.513q-.175-.063-.325-.213l-3.6-3.6q-.3-.3-.288-.7t.288-.7q.3-.3.713-.312t.712.287L11 12.15V5q0-.425.288-.712T12 4t.713.288T13 5v7.15l1.875-1.875q.3-.3.713-.288t.712.313q.275.3.288.7t-.288.7l-3.6 3.6q-.15.15-.325.213t-.375.062t-.375-.062M6 20q-.825 0-1.412-.587T4 18v-2q0-.425.288-.712T5 15t.713.288T6 16v2h12v-2q0-.425.288-.712T19 15t.713.288T20 16v2q0 .825-.587 1.413T18 20z"/></symbol>
@@ -86,8 +85,10 @@
         <li class="opt"><a href="#faq">FAQ</a></li>
       </ul>
     </nav>
-    <a class="btn btn-primary" href="https://github.com/justshivv/Opentune/releases/latest" data-latest-apk><svg aria-hidden="true"><use href="#i-down"/></svg>Get the app</a>
+    <a class="btn btn-primary" href="#download" data-get-row><svg aria-hidden="true"><use href="#i-down"/></svg>Get the app</a>
+    <button type="button" class="menu-btn" id="menuBtn" aria-expanded="false" aria-controls="menu" aria-label="Menu" hidden><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path class="m1" d="M4 8h16"/><path class="m2" d="M4 16h16"/></svg></button>
   </div>
+  <nav class="menu" id="menu" aria-label="Menu" hidden><ul><li><a href="#features">Features</a></li><li><a href="#download">Download</a></li><li><a href="player/">Web player</a></li><li><a href="#whats-new">What's new</a></li><li><a href="#faq">FAQ</a></li></ul></nav>
 </header>
 
 <main id="main">
@@ -100,17 +101,17 @@
         <h1>Every song.<br><em>No ads.</em></h1>
         <p class="lede">NepTune plays the whole YouTube Music catalogue with synced lyrics, offline downloads, live radio and podcasts. No account, no subscription.</p>
         <div class="btn-row">
-          <a class="btn btn-primary" href="https://github.com/justshivv/Opentune/releases/latest" data-latest-apk><svg aria-hidden="true"><use href="#i-down"/></svg>Download for Android <span class="sub" id="dl-size" hidden></span></a>
-          <a class="btn" href="player/"><svg aria-hidden="true"><use href="#i-play"/></svg>Listen in your browser</a>
+          <a class="btn btn-primary" href="#download" data-get><svg aria-hidden="true"><use href="#i-down"/></svg><span data-get-label>Get the app</span> <span class="sub" data-get-size hidden></span></a>
+          <a class="btn" href="player/" data-browser><svg aria-hidden="true"><use href="#i-play"/></svg>Play in your browser <span class="sub">needs an extension</span></a>
         </div>
-        <p class="hero-meta">Android 8.0 or newer · GPL-3.0 · <a href="https://github.com/justshivv/Opentune">Source on GitHub</a></p>
+        <p class="hero-meta">Formerly OpenTune · GPL-3.0 · <a href="https://github.com/justshivv/Opentune">Source on GitHub</a></p>
       </div>
       <div>
         <div class="np hires" id="np" role="group" aria-label="A preview of the NepTune player">
           <p class="np-from">Playing from <b>Your mix</b></p>
-          <div class="np-art" id="np-art"><img class="on" src="img/covers/weeknd.webp" width="560" height="560" alt="The cover of After Hours by The Weeknd" fetchpriority="high"></div>
+          <div class="np-art" id="np-art"><img class="on" src="img/covers/dunes.webp" width="560" height="560" alt="The cover of Low Sun: a pale sun going down behind red dunes" fetchpriority="high"></div>
           <div class="np-meta">
-            <div><p class="np-title" id="np-title">Blinding Lights</p><p class="np-artist" id="np-artist">The Weeknd</p></div>
+            <div><p class="np-title" id="np-title">Low Sun</p><p class="np-artist" id="np-artist">Ona Verrel</p></div>
             <span class="np-round" aria-hidden="true"><svg viewBox="0 0 24 24" fill="#fff"><path fill="currentColor" d="m8.85 16.825l3.15-1.9l3.15 1.925l-.825-3.6l2.775-2.4l-3.65-.325l-1.45-3.4l-1.45 3.375l-3.65.325l2.775 2.425zM5.825 21l1.625-7.025L2 9.25l7.2-.625L12 2l2.8 6.625l7.2.625l-5.45 4.725L18.175 21L12 17.275zM12 12.25"/></svg></span>
             <span class="np-round" aria-hidden="true"><svg viewBox="0 0 24 24" fill="#fff"><path fill="currentColor" d="M6 14q-.825 0-1.412-.587T4 12t.588-1.412T6 10t1.413.588T8 12t-.587 1.413T6 14m6 0q-.825 0-1.412-.587T10 12t.588-1.412T12 10t1.413.588T14 12t-.587 1.413T12 14m6 0q-.825 0-1.412-.587T16 12t.588-1.412T18 10t1.413.588T20 12t-.587 1.413T18 14"/></svg></span>
           </div>
@@ -149,12 +150,15 @@
 
   <section class="section" id="features" aria-labelledby="features-title">
     <div class="wrap chapter">
-      <p class="karaoke" aria-label="Four lines of a song, each word lighting up as it is sung">
+      <div class="sung">
+      <p class="karaoke" id="karaoke" aria-label="Four lines of a song, each word lighting up as it is sung">
         <span class="kl" style="--l:0.0s"><span class="kw" style="--t:0.0s">Turn <i aria-hidden="true">Turn</i></span><span class="kw" style="--t:0.28s">it <i aria-hidden="true">it</i></span><span class="kw" style="--t:0.56s">up, <i aria-hidden="true">up,</i></span><span class="kw" style="--t:0.84s">let <i aria-hidden="true">let</i></span><span class="kw" style="--t:1.12s">the <i aria-hidden="true">the</i></span><span class="kw" style="--t:1.4s">evening <i aria-hidden="true">evening</i></span><span class="kw" style="--t:1.68s">glow<i aria-hidden="true">glow</i></span></span>
         <span class="kl" style="--l:2.4s"><span class="kw" style="--t:2.4s">Every <i aria-hidden="true">Every</i></span><span class="kw" style="--t:2.68s">street <i aria-hidden="true">street</i></span><span class="kw" style="--t:2.96s">is <i aria-hidden="true">is</i></span><span class="kw" style="--t:3.24s">a <i aria-hidden="true">a</i></span><span class="kw" style="--t:3.52s">melody<i aria-hidden="true">melody</i></span></span>
         <span class="kl" style="--l:4.8s"><span class="kw" style="--t:4.8s">Sing <i aria-hidden="true">Sing</i></span><span class="kw" style="--t:5.08s">it <i aria-hidden="true">it</i></span><span class="kw" style="--t:5.36s">back <i aria-hidden="true">back</i></span><span class="kw" style="--t:5.64s">so <i aria-hidden="true">so</i></span><span class="kw" style="--t:5.92s">the <i aria-hidden="true">the</i></span><span class="kw" style="--t:6.2s">whole <i aria-hidden="true">whole</i></span><span class="kw" style="--t:6.48s">town <i aria-hidden="true">town</i></span><span class="kw" style="--t:6.76s">knows<i aria-hidden="true">knows</i></span></span>
         <span class="kl" style="--l:7.2s"><span class="kw" style="--t:7.2s">This <i aria-hidden="true">This</i></span><span class="kw" style="--t:7.48s">one <i aria-hidden="true">one</i></span><span class="kw" style="--t:7.76s">is <i aria-hidden="true">is</i></span><span class="kw" style="--t:8.04s">yours, <i aria-hidden="true">yours,</i></span><span class="kw" style="--t:8.32s">and <i aria-hidden="true">and</i></span><span class="kw" style="--t:8.6s">it <i aria-hidden="true">it</i></span><span class="kw" style="--t:8.88s">plays <i aria-hidden="true">plays</i></span><span class="kw" style="--t:9.16s">free<i aria-hidden="true">free</i></span></span>
       </p>
+      <button type="button" class="lyrics-btn" id="lyricsBtn" aria-pressed="false"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path class="i-pause" fill="currentColor" d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/><path class="i-play" fill="currentColor" d="M8 5.5v13l10.5-6.5z"/></svg><span>Pause the lyrics</span></button>
+      </div>
       <div class="chapter-copy reveal">
         <h2 id="features-title">Lyrics that keep time.</h2>
         <p>Lines light up word by word as they're sung. Tap a line to jump there, or share the ones you love as a video.</p>
@@ -198,6 +202,19 @@
         <figure><div class="screen"><img src="img/app/together.webp" width="640" height="1387" loading="lazy" alt="A Listen together room with its code, three listeners and the song playing."></div><figcaption><b>Listen together</b>Share a room code and friends hear the same second of the same song, kept in step over an encrypted connection.</figcaption></figure>
         <figure><div class="screen"><img src="img/app/radio.webp" width="640" height="1387" loading="lazy" alt="Live radio stations near you, each with its distance, format and bitrate."></div><figcaption><b>Live radio near you</b>More than 50,000 stations, sorted by distance, with each stream's format and bitrate.</figcaption></figure>
         <figure><div class="screen"><img src="img/app/podcasts.webp" width="640" height="1387" loading="lazy" alt="The podcasts page: followed shows and their latest episodes."></div><figcaption><b>Podcasts that remember</b>Follow shows and every episode picks up where you stopped, next to your music.</figcaption></figure>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" aria-labelledby="big-title">
+    <div class="wrap">
+      <div class="section-head reveal">
+        <h2 id="big-title">At the desk, and on the sofa.</h2>
+        <p>An app of its own for the computer, and another made for a remote.</p>
+      </div>
+      <div class="big">
+        <figure><img class="frame" src="img/app/desktop.webp" width="1600" height="1000" loading="lazy" alt="The desktop app: a sidebar, an album with its songs, and the synced lyrics beside it."><figcaption><b>Windows, macOS and Linux</b>The library on one side, the lyrics or the queue on the other.</figcaption></figure>
+        <figure><img class="frame" src="img/app/tv.webp" width="1600" height="900" loading="lazy" alt="NepTune on a TV: the song playing on the left and its lyrics in large type on the right."><figcaption><b>Android TV and Google TV</b>Large type, and everything a few presses away.</figcaption></figure>
       </div>
     </div>
   </section>
@@ -258,38 +275,41 @@
         <h2 id="download-title">Get NepTune for Android.</h2>
         <p class="version" id="android-version">The latest release, straight from GitHub.</p>
         <div class="btn-row">
-          <a class="btn btn-primary" href="https://github.com/justshivv/Opentune/releases/latest" data-latest-apk><svg aria-hidden="true"><use href="#i-down"/></svg>Download the APK</a>
-          <a class="btn" href="https://github.com/justshivv/Opentune/releases">All releases</a>
+          <a class="btn btn-primary" href="https://github.com/justshivv/Opentune/releases/latest" data-file="arm64"><svg aria-hidden="true"><use href="#i-down"/></svg>Download the APK</a>
+          <a class="btn" href="https://github.com/justshivv/Opentune/releases/latest" data-file="universal">Universal APK</a>
         </div>
         <ol class="steps">
-          <li><b>Download the APK</b><span>The universal build runs on every phone with Android 8.0 or newer.</span></li>
+          <li><b>Download the APK</b><span>This is the 64-bit build most phones use. If Android says it isn't compatible, take the universal one: bigger, and it runs on any phone with Android 8.0 or newer.</span></li>
           <li><b>Allow the install</b><span>Open the file. If Android asks, let your browser install apps, just this once.</span></li>
           <li><b>Press play</b><span>No sign-in needed. NepTune checks for updates daily and can update itself.</span></li>
         </ol>
-        <p class="small-print">Every release lists the SHA-256 checksums of its APKs. You can also follow it with <a href="https://github.com/ImranR98/Obtainium">Obtainium</a>.</p>
+        <p class="small-print">NepTune was called OpenTune until version 1.2.0, so the web address and the GitHub repository still use that name. Every release lists the SHA-256 checksums of its APKs. You can also follow it with <a href="https://github.com/ImranR98/Obtainium">Obtainium</a>.</p>
       </div>
       <ul class="elsewhere reveal" id="everywhere">
-        <li>
+        <li id="get-tv">
           <h3>Android TV and Google TV</h3>
-          <p>The same APK opens a TV layout for the remote. Sign in by scanning a code with your phone.</p>
-          <div class="btn-row"><a class="btn btn-sm" href="https://github.com/justshivv/Opentune/releases/latest" data-latest-apk>Get the APK for your TV</a></div>
+          <p>A separate app made for the remote. Sign in by scanning a code with your phone.</p>
+          <div class="btn-row"><a class="btn btn-sm" href="https://github.com/justshivv/Opentune/releases/latest" data-file="tv">TV APK</a></div>
         </li>
-        <li>
+        <li id="get-computer">
           <h3>Windows, macOS and Linux</h3>
           <p>A desktop app with a sidebar, lyrics beside the page and the queue in view.</p>
           <div class="btn-row">
-            <a class="btn btn-sm" href="https://github.com/justshivv/Opentune/releases/latest" data-desktop="windows">Windows</a>
-            <a class="btn btn-sm" href="https://github.com/justshivv/Opentune/releases/latest" data-desktop="mac">macOS</a>
-            <a class="btn btn-sm" href="https://github.com/justshivv/Opentune/releases/latest" data-desktop="linux">Linux</a>
+            <a class="btn btn-sm" href="https://github.com/justshivv/Opentune/releases/latest" data-file="windows">Windows</a>
+            <a class="btn btn-sm" href="https://github.com/justshivv/Opentune/releases/latest" data-file="mac-arm">Mac, Apple silicon</a>
+            <a class="btn btn-sm" href="https://github.com/justshivv/Opentune/releases/latest" data-file="mac-intel">Mac, Intel</a>
+            <a class="btn btn-sm" href="https://github.com/justshivv/Opentune/releases/latest" data-file="linux">Linux AppImage</a>
+            <a class="btn btn-sm" href="https://github.com/justshivv/Opentune/releases/latest" data-file="deb">Linux .deb</a>
           </div>
-          <p class="note">Not yet signed by Apple or Microsoft, so the first launch shows a warning. On a Mac, close the warning, then choose Open Anyway in System Settings &gt; Privacy &amp; Security.</p>
+          <p class="note">Not yet signed by Apple or Microsoft, so the first launch shows a warning. On a Mac, close it, then go to System Settings &gt; Privacy &amp; Security and choose Open Anyway. On Windows, choose More info, then Run anyway. Macs from 2020 or later with an M-series chip need the Apple silicon build.</p>
         </li>
-        <li>
+        <li id="get-browser">
           <h3>In your browser</h3>
-          <p>Chrome, Edge, Brave or Firefox, with a small extension that plays the music.</p>
+          <p>Needs our extension, which isn't in the browser stores yet, so you add it by hand.</p>
           <div class="btn-row"><a class="btn btn-sm" href="player/"><svg aria-hidden="true"><use href="#i-play"/></svg>Open the web player</a></div>
+          <p class="note">In Chrome, Edge and Brave you download a zip, unpack it, turn on Developer mode and load the folder. In Firefox it's a temporary add-on that goes away when the browser closes. The desktop app needs none of this.</p>
         </li>
-        <li>
+        <li id="get-iphone">
           <h3>iPhone and iPad <span class="muted">· early</span></h3>
           <p>Installs through SideStore or AltStore with your own Apple ID. iOS 16 or newer.</p>
           <div class="btn-row">
@@ -327,12 +347,13 @@
       <div class="section-head reveal"><h2 id="faq-title">Questions, answered.</h2></div>
       <div class="faq">
         <details><summary>Is NepTune free and ad-free?</summary><p>Yes. NepTune is free, open-source software under GPL-3.0, with no ads and no subscription. The source is on <a href="https://github.com/justshivv/Opentune">GitHub</a>.</p></details>
+        <details><summary>Is this the same app as OpenTune?</summary><p>Yes. OpenTune was renamed NepTune with version 1.2.0. It's the same project from the same people. The website address, the GitHub repository and some file names still say Opentune, because changing them would break existing links and updates.</p></details>
         <details><summary>Do I need an account?</summary><p>No. Search and play straight away. You can sign in to YouTube Music if you want your likes and playlists, and connect Spotify, Last.fm or ListenBrainz if you use them.</p></details>
         <details><summary>Can I listen offline?</summary><p>Yes. Download songs, albums or whole playlists from their menus, and play the music files already on your phone.</p></details>
-        <details><summary>Which Android phones are supported?</summary><p>Android 8.0 or newer. The download button gets the universal APK, which runs on any processor; arm64 builds for newer phones are on <a href="https://github.com/justshivv/Opentune/releases/latest">GitHub</a>.</p></details>
+        <details><summary>Which Android phones are supported?</summary><p>Android 8.0 or newer. The download button gets the 64-bit build, which most phones use. The universal APK is larger and runs on any processor. Builds for single processor types are on <a href="https://github.com/justshivv/Opentune/releases/latest">GitHub</a>.</p></details>
         <details><summary>Is it on the Play Store?</summary><p>No. Official builds come only from NepTune's <a href="https://github.com/justshivv/Opentune/releases">GitHub Releases</a>, each with checksums. Apps such as Obtainium can follow that page and keep it updated.</p></details>
-        <details><summary>Can I use it on a computer or a TV?</summary><p>Yes. There's a desktop app for Windows, macOS and Linux, a <a href="player/">web player</a> for Chrome, Edge, Brave and Firefox, and the Android app switches to a TV layout on Android TV and Google TV.</p></details>
-        <details><summary>What does NepTune collect?</summary><p>Usage counting sends a random installation ID, the app version and daily play totals, never song titles or your name. You can turn it off in Settings › About. The <a href="privacy/">privacy page</a> has the details.</p></details>
+        <details><summary>Can I use it on a computer or a TV?</summary><p>Yes. There's a desktop app for Windows, macOS and Linux, a separate app for Android TV and Google TV, and a <a href="player/">web player</a> for Chrome, Edge, Brave and Firefox that needs <a href="#get-browser">an extension you add by hand</a>.</p></details>
+        <details><summary>What does NepTune collect?</summary><p>The Android phone app counts usage, and this is on by default. It sends a random installation ID, the app version, and for each day you use the app, its date and how many songs you played. It never sends song titles or your name. Turn it off in Settings › About › Count this phone in usage numbers. The TV, desktop, iPhone and web versions don't count usage. The <a href="privacy/">privacy page</a> has the details.</p></details>
       </div>
     </div>
   </section>
@@ -342,8 +363,8 @@
       <h2 id="closing-title">Press play.</h2>
       <p>Free, open source, and yours to keep.</p>
       <div class="btn-row">
-        <a class="btn btn-primary" href="https://github.com/justshivv/Opentune/releases/latest" data-latest-apk><svg aria-hidden="true"><use href="#i-down"/></svg>Download for Android</a>
-        <a class="btn" href="player/"><svg aria-hidden="true"><use href="#i-play"/></svg>Open the web player</a>
+        <a class="btn btn-primary" href="#download" data-get><svg aria-hidden="true"><use href="#i-down"/></svg><span data-get-label>Get the app</span></a>
+        <a class="btn" href="#everywhere">Every device</a>
       </div>
     </div>
   </section>
@@ -354,19 +375,19 @@
     <div class="footer-grid">
       <div>
         <a class="brand" href="./"><img src="img/opentune-logo.svg" alt="" width="32" height="32">NepTune</a>
-        <p style="margin-top:12px;max-width:34ch">A free, open-source music player for Android, TV, desktop and the web.</p>
+        <p style="margin-top:12px;max-width:34ch">A free, open-source music player for Android, TV, desktop and the web. Formerly OpenTune.</p>
       </div>
       <div><h3>App</h3><ul><li><a href="#features">Features</a></li><li><a href="#download">Download</a></li><li><a href="player/">Web player</a></li><li><a href="#whats-new">What's new</a></li></ul></div>
       <div><h3>Project</h3><ul><li><a href="https://github.com/justshivv/Opentune">Source code</a></li><li><a href="addons/">Audio add-ons</a></li><li><a href="https://github.com/justshivv/Opentune/blob/main/LICENSE">GPL-3.0 licence</a></li><li><a href="privacy/">Privacy</a></li></ul></div>
       <div><h3>Help</h3><ul><li><a href="#faq">FAQ</a></li><li><a href="https://discord.gg/aqGA9ekG2H">Discord</a></li><li><a href="https://github.com/justshivv/Opentune/issues/new">Report a problem</a></li></ul></div>
     </div>
-    <div class="legal-row"><p class="legal">NepTune is not affiliated with or endorsed by YouTube, Google, Spotify or any music service. Album covers shown on this page illustrate the app and belong to their owners.</p></div>
+    <div class="legal-row"><p class="legal">NepTune is not affiliated with or endorsed by YouTube, Google, Spotify or any music service. The songs, artists, podcasts and covers pictured on this page are made up, and the artwork was drawn for it.</p></div>
   </div>
 </footer>
 
 <script src="download-tracking.js" defer></script>
 <script src="assets/glass.js" defer></script>
-<script src="assets/cursor.js" defer></script>
+<script src="assets/nav.js" defer></script>
 <script src="assets/looks.js" defer></script>
 <script src="assets/player3d.js" defer></script>
 <script src="assets/home.js" defer></script>
