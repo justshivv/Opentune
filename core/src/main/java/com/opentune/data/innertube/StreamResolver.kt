@@ -782,6 +782,8 @@ object StreamResolver {
         unplayable.clear()
         standDownUntil.clear()
         refusalsByClient.clear()
+        walkDownloads.clear()
+        downloadMisses.set(0)
         preferred = null
         upgrades.clear()
         late.newSession()
@@ -901,7 +903,10 @@ object StreamResolver {
             val found = try {
                 withTimeoutOrNull(INNERTUBEX_TIMEOUT_MS) { InnerTubeXResolver.extract(videoId, maxKbps, skip, requireM4a) }
             } catch (e: CancellationException) {
-                throw e
+                // InnerTubeX cancels its own requests when another song's lookup changes the
+                // visitor id. That's no cancelling of this one: asked again.
+                currentCoroutineContext().ensureActive()
+                return@repeat
             } catch (e: Throwable) {
                 // Errors as well as exceptions: it is third-party code, and a
                 // linkage error here must not take the track down with it.
@@ -1211,37 +1216,56 @@ object StreamResolver {
             // while an MP4 that won't probe is a bad afternoon on Google's side.
             var offered = false
 
-            repeat(DOWNLOAD_ATTEMPTS) { attempt ->
-                if (attempt > 0) delay(DOWNLOAD_RETRY_MS)
-                com.opentune.playback.SongFirst.await()
-                // Fresh each time. Responses are only cached once a client has
-                // answered, and re-deriving a URL from a cached response produces
-                // the same URL that just failed to probe — so carrying the map
-                // across attempts would make every attempt after the first a
-                // no-op.
-                val responses = mutableMapOf<PlayerClient, JsonObject>()
-                playerStream(
-                    videoId,
-                    { response ->
-                        val candidates = if (requireM4a) {
-                            pickAac(response, maxKbps)
-                        } else {
-                            pickOpus(response, maxKbps)
-                        }
-                        candidates.also { if (it.isNotEmpty()) offered = true }
-                    },
-                    responses,
-                )?.let { return@withContext it }
-            }
+            // The engine the songs play on goes first here too. While YouTube refuses [CLIENTS],
+            // walking them first held up a download InnerTubeX had an address for, and swapped
+            // the visitor id InnerTubeX was being served with. Not for a low ceiling or for MP4:
+            // InnerTubeX only has its best or its smallest to give, and picks Opus.
+            leadingFirst(
+                leads = !requireM4a && maxKbps >= com.opentune.data.settings.AudioQuality.HIGH.maxKbps && engine == Engine.INNERTUBEX && !downloadsWalkFirst(videoId),
+                innerTubeX = {
+                    com.opentune.playback.SongFirst.await()
+                    innerTubeXStream(videoId, maxKbps, requireM4a)?.also { downloadMisses.set(0) }
+                },
+                // InnerTubeX has no ceiling of its own: over it, the walk may have a smaller one.
+                // A tenth over is still the 160 kbps Opus, whose rate varies.
+                fits = { it.downloadExtension == "webm" && it.kbps - it.kbps / 10 <= maxKbps },
+                walk = walk@{
+                    repeat(DOWNLOAD_ATTEMPTS) { attempt ->
+                        if (attempt > 0) delay(DOWNLOAD_RETRY_MS)
+                        com.opentune.playback.SongFirst.await()
+                        // Fresh each time. Responses are only cached once a client has
+                        // answered, and re-deriving a URL from a cached response produces
+                        // the same URL that just failed to probe — so carrying the map
+                        // across attempts would make every attempt after the first a
+                        // no-op.
+                        val responses = mutableMapOf<PlayerClient, JsonObject>()
+                        playerStream(
+                            videoId,
+                            { response ->
+                                val candidates = if (requireM4a) {
+                                    pickAac(response, maxKbps)
+                                } else {
+                                    pickOpus(response, maxKbps)
+                                }
+                                candidates.also { if (it.isNotEmpty()) offered = true }
+                            },
+                            responses,
+                        )?.let { return@walk it }
+                    }
+                    null
+                },
+                // One track says little; after a few in a row the next don't wait for it to give up again.
+                gaveUp = {
+                    walkDownloadsFirst(videoId)
+                    if (downloadMisses.incrementAndGet() >= REFUSALS_BEFORE_STANDING_DOWN) walkDownloadsFirst(ANY_DOWNLOAD)
+                },
+            )?.takeIf { !requireM4a || it.downloadExtension == "m4a" }
+                ?.let { return@withContext it }
 
             // Not "try again later" — every client being refused at once is a state
             // that lasts hours, and it is precisely the state [resolve] extracts its
             // way out of. The failsafe changes how the URL is found, not which
             // container the destination can accept.
-            innerTubeXStream(videoId, maxKbps, requireM4a)
-                ?.takeIf { if (requireM4a) it.downloadExtension == "m4a" else true }
-                ?.let { return@withContext it }
-
             val format = if (requireM4a) "MP4" else "Opus"
             TrackLog.w(TAG, "no client or InnerTubeX minted a usable $format URL for $videoId; extracting")
             // One extraction runs at a time: the song being waited for goes first.
@@ -1263,6 +1287,49 @@ object StreamResolver {
             if (offered) error("Couldn't reach a downloadable copy just now — try again")
             error("No downloadable audio for this track")
         }
+
+    /**
+     * InnerTubeX's stream before the [walk] when it [leads] and the stream [fits], otherwise
+     * after it: a stream that didn't fit is still better than none. [gaveUp] is told when it led
+     * with nothing and the walk had a stream.
+     */
+    internal suspend fun <T : Any> leadingFirst(
+        leads: Boolean,
+        innerTubeX: suspend () -> T?,
+        fits: (T) -> Boolean,
+        walk: suspend () -> T?,
+        gaveUp: () -> Unit,
+    ): T? {
+        val first = if (leads) innerTubeX() else null
+        if (first != null && fits(first)) return first
+        val walked = walk() ?: return if (leads) first else innerTubeX()
+        if (leads && first == null) gaveUp()
+        return walked
+    }
+
+    /**
+     * The downloads the walk goes first for, and until when: a track's, or all under
+     * [ANY_DOWNLOAD]. Apart from [engine], so a download never changes what songs play on.
+     */
+    private val walkDownloads = ConcurrentHashMap<String, Long>()
+
+    /** Downloads in a row that InnerTubeX had nothing for and the walk did. */
+    private val downloadMisses = java.util.concurrent.atomic.AtomicInteger()
+
+    private fun walkDownloadsFirst(key: String) {
+        walkDownloads[key] = SystemClock.elapsedRealtime() + ENGINE_RETRY_MS
+    }
+
+    internal fun downloadsWalkFirst(videoId: String): Boolean {
+        val now = SystemClock.elapsedRealtime()
+        walkDownloads.values.removeAll { it <= now }
+        return videoId in walkDownloads.keys || ANY_DOWNLOAD in walkDownloads.keys
+    }
+
+    /** A download's address was refused after its probe: its next try has the walk first, and skips that client. */
+    internal fun onDownloadRefused(url: String, responseCode: Int) {
+        if (responseCode in REFUSAL_CODES) InnerTubeXResolver.onRefused(url)?.let(::walkDownloadsFirst)
+    }
 
     /**
      * Walks [CLIENTS] until one produces a URL that actually serves audio.
@@ -2750,6 +2817,9 @@ object StreamResolver {
 
     /** See [resolveForDownload]: one walk to burn a stale visitor id, one to use its replacement. */
     private const val DOWNLOAD_ATTEMPTS = 2
+
+    /** Not a video id: every download, in [walkDownloads]. */
+    private const val ANY_DOWNLOAD = "*"
 
     private const val ENGINE_RETRY_MS = 10 * 60 * 1000L
 

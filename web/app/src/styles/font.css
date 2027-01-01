@@ -1,0 +1,8 @@
+/* Outfit, NepTune's typeface on the phone, the website and here. Kept with the app, so nothing
+   is asked of a font service and the desktop app has it offline. */
+@font-face {
+  font-family: 'Outfit';
+  src: url('../assets/outfit.woff2') format('woff2');
+  font-weight: 100 900;
+  font-display: swap;
+}

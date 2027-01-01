@@ -74,8 +74,6 @@ article code { font-size: 0.88em; background: var(--bg-3); padding: 2px 6px; bor
 </style>
 </head>
 <body>
-<div class="cursor-ring" id="cRing" aria-hidden="true"></div>
-<div class="cursor-dot" id="cDot" aria-hidden="true"></div>
 <a class="skip" href="#main">Skip to content</a>
 <header class="nav" id="nav">
   <div class="wrap nav-in">
@@ -89,7 +87,9 @@ article code { font-size: 0.88em; background: var(--bg-3); padding: 2px 6px; bor
       </ul>
     </nav>
     <a class="btn" href="https://discord.gg/aqGA9ekG2H">Discord</a>
+    <button type="button" class="menu-btn" id="menuBtn" aria-expanded="false" aria-controls="menu" aria-label="Menu" hidden><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path class="m1" d="M4 8h16"/><path class="m2" d="M4 16h16"/></svg></button>
   </div>
+  <nav class="menu" id="menu" aria-label="Menu" hidden><ul><li><a href="../#features">Features</a></li><li><a href="../#download">Download</a></li><li><a href="../player/">Web player</a></li><li><a href="../#faq">FAQ</a></li><li><a href="https://github.com/justshivv/Opentune/tree/main/examples/audio-addon">Starter</a></li></ul></nav>
 </header>
 
 <main class="wrap" id="main">
@@ -208,7 +208,7 @@ npx wrangler deploy</code></pre></div>
 <footer class="footer">
   <div class="wrap">
     <div class="footer-grid">
-      <div><a class="brand" href="../"><img src="../img/opentune-logo.svg" alt="" width="32" height="32">NepTune</a><p style="margin-top:12px;max-width:34ch">A free, open-source music player for Android, TV, desktop and the web.</p></div>
+      <div><a class="brand" href="../"><img src="../img/opentune-logo.svg" alt="" width="32" height="32">NepTune</a><p style="margin-top:12px;max-width:34ch">A free, open-source music player for Android, TV, desktop and the web. Formerly OpenTune.</p></div>
       <div><h3>App</h3><ul><li><a href="../#features">Features</a></li><li><a href="../#download">Download</a></li><li><a href="../player/">Web player</a></li></ul></div>
       <div><h3>Project</h3><ul><li><a href="https://github.com/justshivv/Opentune">Source code</a></li><li><a href="./">Audio add-ons</a></li><li><a href="../privacy/">Privacy</a></li></ul></div>
       <div><h3>Help</h3><ul><li><a href="../#faq">FAQ</a></li><li><a href="https://discord.gg/aqGA9ekG2H">Discord</a></li><li><a href="https://github.com/justshivv/Opentune/issues/new">Report a problem</a></li></ul></div>
@@ -217,13 +217,9 @@ npx wrangler deploy</code></pre></div>
 </footer>
 
 <script src="../assets/glass.js" defer></script>
-<script src="../assets/cursor.js" defer></script>
+<script src="../assets/nav.js" defer></script>
 <script>
 (() => {
-  const nav = document.getElementById('nav');
-  const onScroll = () => nav.classList.toggle('scrolled', scrollY > 8);
-  addEventListener('scroll', onScroll, { passive: true });
-  onScroll();
 
   // Copy buttons: the code next to them, without the button's own label.
   for (const button of document.querySelectorAll('.copy')) {

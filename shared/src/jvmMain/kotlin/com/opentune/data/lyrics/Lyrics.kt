@@ -59,9 +59,31 @@ const val VOICE_TOGETHER = 2
 @Serializable
 data class SongPart(val name: String, val startMs: Long, val endMs: Long)
 
+/** Who to thank for lyrics whose source asks to be linked, with the person who wrote them down. */
+@Serializable
+data class LyricsCredit(val songUrl: String, val submitter: String? = null, val submitterUrl: String? = null)
+
+/** Better Lyrics' community database: its terms ask for a link to the song and to whoever submitted the lyrics. */
+const val UNISON_SOURCE = "Unison"
+const val UNISON_SITE = "https://unison.betterlyrics.org"
+
+/** [this] as it's shown for [videoId]: a Unison answer kept without its credit is still linked to the song. */
+fun Lyrics.credited(videoId: String): Lyrics {
+    if (source != UNISON_SOURCE || credit != null || videoId.isEmpty()) return this
+    val song = LyricsCredit("$UNISON_SITE/song/$videoId")
+    return when (this) {
+        is Lyrics.Synced -> copy(credit = song)
+        is Lyrics.Plain -> copy(credit = song)
+    }
+}
+
+/** Kept from before the submitter's name was: worth asking again. */
+fun Lyrics.lacksSubmitter(): Boolean = source == UNISON_SOURCE && credit?.submitter == null
+
 @Serializable
 sealed interface Lyrics {
     val source: String
+    val credit: LyricsCredit?
 
     @Serializable
     data class Synced(
@@ -77,10 +99,11 @@ sealed interface Lyrics {
          * instead. See [lyricsOffset].
          */
         val autoOffsetMs: Long = 0,
+        override val credit: LyricsCredit? = null,
     ) : Lyrics
 
     @Serializable
-    data class Plain(val text: String, override val source: String) : Lyrics
+    data class Plain(val text: String, override val source: String, override val credit: LyricsCredit? = null) : Lyrics
 }
 
 /** What to add to the playback position for [lyrics]: the listener's own offset for the song ([manual]), else the one found automatically. */

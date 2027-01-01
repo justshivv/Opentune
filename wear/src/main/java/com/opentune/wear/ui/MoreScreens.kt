@@ -50,6 +50,8 @@ import com.opentune.wear.WatchPlayer
 import com.opentune.wear.WatchVolume
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.first
 
 /** What else the player screen leads to: lyrics, the sleep timer, devices, headphones. */
@@ -214,12 +216,16 @@ fun Lyrics(player: WatchPlayer) {
         // Off the main thread: weighing the sources against each other kept the watch's busy for
         // seconds, and the system closed the app for not answering.
         val started = System.currentTimeMillis()
-        lyrics = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-            runCatching { LyricsRepository.lyricsFor(song.videoId, song.title, song.artist, length ?: song.durationMillis()) }
-                .onFailure { android.util.Log.w("WatchLyrics", "lookup failed for ${song.videoId}", it) }
-                .getOrNull()
-        }
-        android.util.Log.i("WatchLyrics", "${song.videoId} length=${length ?: song.durationMillis()} (player ${length != null}) found=${lyrics?.let { it::class.simpleName + " " + it.source }} in ${System.currentTimeMillis() - started}ms")
+        // The updates, not one answer: kept lyrics asked again (a submitter still to be named,
+        // word timing that turned up since) show when the answer is in.
+        LyricsRepository.lyricsUpdates(song.videoId, song.title, song.artist, length ?: song.durationMillis())
+            .flowOn(kotlinx.coroutines.Dispatchers.Default)
+            .catch { android.util.Log.w("WatchLyrics", "lookup failed for ${song.videoId}", it) }
+            .collect {
+                lyrics = it
+                loading = false
+                android.util.Log.i("WatchLyrics", "${song.videoId} length=${length ?: song.durationMillis()} (player ${length != null}) found=${it?.let { l -> l::class.simpleName + " " + l.source }} in ${System.currentTimeMillis() - started}ms")
+            }
         loading = false
     }
     val synced = lyrics as? com.opentune.data.lyrics.Lyrics.Synced
@@ -251,15 +257,23 @@ fun Lyrics(player: WatchPlayer) {
                     item { ListHeader { Text(song?.title.orEmpty(), maxLines = 1, overflow = TextOverflow.Ellipsis) } }
                     val lines = l.text.lines().filter { it.isNotBlank() }
                     items(lines.size, key = { it }) { i -> LyricText(lines[i], current = true) }
+                    l.credit?.let { item(key = "credit") { LyricText(creditText(it), current = false) } }
                 }
                 is com.opentune.data.lyrics.Lyrics.Synced -> {
                     item(key = "title") { ListHeader { Text(song?.title.orEmpty(), maxLines = 1, overflow = TextOverflow.Ellipsis) } }
                     items(l.lines.size, key = { it }) { i -> LyricText(l.lines[i].text.ifBlank { "♪" }, current = i == at) }
+                    l.credit?.let { item(key = "credit") { LyricText(creditText(it), current = false) } }
                 }
             }
         }
     }
 }
+
+/** Unison's credit, its address written out: the watch has no browser to follow a link with. */
+private fun creditText(credit: com.opentune.data.lyrics.LyricsCredit): String = listOfNotNull(
+    com.opentune.i18n.Tr.f("Lyrics from {0}", "Unison (unison.betterlyrics.org)"),
+    credit.submitter?.let { com.opentune.i18n.Tr.f("submitted by {0}", it) },
+).joinToString("\n")
 
 @Composable
 private fun LyricText(text: String, current: Boolean) {

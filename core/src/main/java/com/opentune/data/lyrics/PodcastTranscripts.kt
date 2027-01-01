@@ -24,8 +24,10 @@ object PodcastTranscripts {
 
     /** A sentence ends here once a line has this many characters. */
     private const val MIN_CHARS = 20
-    /** No line longer than this, sentence or not: lyrics are shown large. */
+    /** No line of several sentences, or of words that end none, longer than this: lyrics are shown large. */
     private const val MAX_CHARS = 70
+    /** One sentence is let finish up to here; a longer one is split evenly. */
+    private const val MAX_SENTENCE_CHARS = 120
     /** A silence this long starts a new line. */
     private const val PAUSE_MS = 1_500L
 
@@ -107,9 +109,7 @@ object PodcastTranscripts {
             if (next >= pieces[i].startMs) pieces[i].endMs = minOf(pieces[i].endMs, next).coerceAtLeast(pieces[i].startMs)
         }
         val lines = mutableListOf<LyricLine>()
-        var current = mutableListOf<Piece>()
-        fun flush() {
-            if (current.isEmpty()) return
+        fun line(current: List<Piece>) {
             val text = current.joinToString(" ") { it.text }
             val words = if (wordTimed) current.mapIndexed { i, w -> LyricWord(if (i < current.size - 1) w.text + " " else w.text, w.startMs, w.endMs) }
             else current.flatMapIndexed { i, c ->
@@ -118,20 +118,67 @@ object PodcastTranscripts {
                 }
             }
             lines += LyricLine(current.first().startMs, current.last().endMs, text, words, wordSynced = wordTimed)
-            current = mutableListOf()
+        }
+        // A sentence too short for a line of its own, waiting for the next to join it.
+        var short = emptyList<Piece>()
+        var sentence = mutableListOf<Piece>()
+        fun flush(mayJoinNext: Boolean) {
+            if (sentence.isEmpty()) return
+            var whole: List<Piece> = sentence
+            sentence = mutableListOf()
+            if (short.isNotEmpty()) {
+                if (length(short + whole) <= MAX_CHARS) whole = short + whole else line(short)
+                short = emptyList()
+            }
+            if (mayJoinNext && length(whole) + 1 < MIN_CHARS) short = whole
+            else split(whole, if (endsSentence(whole.last().text)) MAX_SENTENCE_CHARS else MAX_CHARS).forEach(::line)
         }
         for (piece in pieces) {
-            val last = current.lastOrNull()
-            if (last != null) {
-                val length = current.sumOf { it.text.length + 1 }
-                if (piece.newSpeaker || piece.startMs - last.endMs > PAUSE_MS ||
-                    (endsSentence(last.text) && length >= MIN_CHARS) ||
-                    length + piece.text.length > MAX_CHARS
-                ) flush()
+            val last = sentence.lastOrNull() ?: short.lastOrNull()
+            if (last != null && (piece.newSpeaker || piece.startMs - last.endMs > PAUSE_MS)) {
+                flush(mayJoinNext = false)
+                if (short.isNotEmpty()) line(short).also { short = emptyList() }
+            } else if (sentence.isNotEmpty() && endsSentence(sentence.last().text)) {
+                flush(mayJoinNext = true)
             }
-            current += piece
+            sentence += piece
         }
-        flush()
+        flush(mayJoinNext = false)
+        if (short.isNotEmpty()) line(short)
+        return lines
+    }
+
+    private fun length(pieces: List<Piece>) = pieces.sumOf { it.text.length + 1 } - 1
+
+    /**
+     * [sentence] as the fewest lines of at most [max] characters, about as long as each other:
+     * filled one after the other, its last word was often left on a line of its own.
+     */
+    private fun split(sentence: List<Piece>, max: Int): List<List<Piece>> {
+        // cost[i]: the best for the first i pieces, their last line starting at from[i]. A line
+        // costs more than any unevenness, so none is added for looks.
+        val cost = IntArray(sentence.size + 1) { if (it == 0) 0 else Int.MAX_VALUE }
+        val from = IntArray(sentence.size + 1)
+        for (end in 1..sentence.size) {
+            var length = -1
+            for (start in end - 1 downTo 0) {
+                length += sentence[start].text.length + 1
+                // A single piece longer than a line (a hand-made caption) stands as it is.
+                if (length > max && start < end - 1) break
+                val free = (max - length).coerceAtLeast(0)
+                val total = cost[start] + max * max + free * free
+                if (total < cost[end]) {
+                    cost[end] = total
+                    from[end] = start
+                }
+            }
+        }
+        val lines = ArrayDeque<List<Piece>>()
+        var end = sentence.size
+        while (end > 0) {
+            lines.addFirst(sentence.subList(from[end], end))
+            end = from[end]
+        }
         return lines
     }
 

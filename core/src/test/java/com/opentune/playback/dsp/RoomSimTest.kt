@@ -293,4 +293,26 @@ class RoomSimTest {
         }
         assertTrue("tail energy $energy", energy > 0.0)
     }
+
+    /** A room at rest stops working its figures out; asked to move, it must still get there. */
+    @Test
+    fun aRoomAtRestStillMovesWhenAsked() {
+        for (fs in listOf(44_100, 192_000)) {
+            val here = RoomParams(azimuth = 0.7f, elevation = 0.2f)
+            val there = RoomParams(azimuth = -0.8f, front = -0.5f, distance = 2f)
+            val moved = RoomSim(fs, placementOnly = true)
+            val fresh = RoomSim(fs, placementOnly = true)
+            repeat(fs) { moved.process(floatArrayOf(0f, 0f), here) }
+            repeat(fs) { moved.process(floatArrayOf(0f, 0f), there) }
+            for (i in 0 until fs / 50) {
+                val x = sin(2 * PI * 900 * i / fs).toFloat()
+                val a = floatArrayOf(x, x)
+                val b = floatArrayOf(x, x)
+                moved.process(a, there)
+                fresh.process(b, there)
+                assertEquals("$fs left $i", b[0], a[0], 1e-3f)
+                assertEquals("$fs right $i", b[1], a[1], 1e-3f)
+            }
+        }
+    }
 }

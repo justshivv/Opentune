@@ -130,8 +130,10 @@ fun ReplayScreen(contentPadding: PaddingValues, actions: SongActions, onBack: ()
     val ink = remember(look, dark) { inkFor(look, dark) }
     val empty = summary.totalPlays == 0
     // The year's covers, for Wrapped's card: the same whichever period is showing.
-    val yearCovers = remember(records) {
-        History.replay(records, ReplayRange.YEAR.since()).topSongs.mapNotNull { it.thumbnailUrl?.artworkAt(CARD_ART_PX) }.distinct().take(12)
+    val yearCovers by androidx.compose.runtime.produceState(emptyList<String>(), records) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            History.replay(records, ReplayRange.YEAR.since()).topSongs.mapNotNull { it.thumbnailUrl?.artworkAt(CARD_ART_PX) }.distinct().take(12)
+        }
     }
     val year = remember { java.util.Calendar.getInstance().get(java.util.Calendar.YEAR) }
     val songMenu = LocalSongMenu.current

@@ -14,6 +14,17 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.unit.LayoutDirection
+import com.opentune.ui.components.glass
+import com.opentune.ui.components.posterGlass
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.offset
@@ -779,26 +790,54 @@ private fun fitVideo(view: TextureView, video: VideoSize) {
 /** The player's Song | Video switch, shown only for songs that have a video. An episode or a chapter is no song: its side of the switch reads Audio. */
 @Composable
 internal fun SongVideoToggle(videoMode: Boolean, onSelect: (Boolean) -> Unit, modifier: Modifier = Modifier, isEpisode: Boolean = false) {
-    Row(modifier.clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
-        Segment(Tr.f(if (isEpisode) "Audio" else "Song"), selected = !videoMode) { if (videoMode) onSelect(false) }
-        Segment(Tr.f("Video"), selected = videoMode) { if (!videoMode) onSelect(true) }
+    // The player's own glass, clear in the Poster layout; a plain pill where glass is off.
+    val glass = if (com.opentune.ui.components.posterLayout()) Modifier.posterGlass(CircleShape) else Modifier.glass(CircleShape)
+    val still = com.opentune.data.settings.AppSettings.ui.collectAsState().value.reduceAnimation
+    // The lit half slides to the side tapped; read only as it's drawn.
+    val at = androidx.compose.animation.core.animateFloatAsState(
+        if (videoMode) 1f else 0f,
+        if (still) androidx.compose.animation.core.snap() else androidx.compose.animation.core.spring(dampingRatio = 0.82f, stiffness = 520f),
+        label = "songVideoThumb",
+    )
+    val ink = MaterialTheme.colorScheme.onSurface
+    val dark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    Row(
+        modifier.then(glass).padding(3.dp)
+            // Both halves as wide as the longer word, so the lit one keeps its size as it slides.
+            .width(IntrinsicSize.Max)
+            .drawBehind {
+                val half = size.width / 2f
+                val x = half * at.value
+                val round = CornerRadius(size.height / 2f)
+                val from = Offset(if (layoutDirection == LayoutDirection.Rtl) half - x else x, 0f)
+                drawRoundRect(if (dark) Color.White.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.72f), from, Size(half, size.height), round)
+                val line = 1.dp.toPx()
+                drawRoundRect(
+                    Brush.verticalGradient(listOf(Color.White.copy(alpha = if (dark) 0.5f else 0.95f), Color.White.copy(alpha = if (dark) 0.1f else 0.35f))),
+                    from + Offset(line / 2f, line / 2f), Size(half - line, size.height - line), round, style = Stroke(line),
+                )
+            },
+    ) {
+        Segment(Tr.f(if (isEpisode) "Audio" else "Song"), selected = !videoMode, ink, Modifier.weight(1f)) { if (videoMode) onSelect(false) }
+        Segment(Tr.f("Video"), selected = videoMode, ink, Modifier.weight(1f)) { if (!videoMode) onSelect(true) }
     }
 }
 
 @Composable
-private fun Segment(label: String, selected: Boolean, onClick: () -> Unit) {
+private fun Segment(label: String, selected: Boolean, ink: Color, modifier: Modifier, onClick: () -> Unit) {
     Box(
-        Modifier
+        modifier
             .clip(CircleShape)
-            .background(if (selected) MaterialTheme.colorScheme.onSurface else Color.Transparent)
-            .clickable(onClickLabel = label, onClick = onClick)
-            .padding(horizontal = 20.dp, vertical = 7.dp),
+            .selectable(selected, role = androidx.compose.ui.semantics.Role.Tab, onClick = onClick)
+            .padding(horizontal = 20.dp, vertical = 6.dp),
+        contentAlignment = Alignment.Center,
     ) {
         Text(
             label,
-            color = if (selected) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.onSurfaceVariant,
+            color = if (selected) ink else ink.copy(alpha = 0.8f),
             fontSize = 13.sp,
-            fontWeight = FontWeight.Medium,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            maxLines = 1,
         )
     }
 }

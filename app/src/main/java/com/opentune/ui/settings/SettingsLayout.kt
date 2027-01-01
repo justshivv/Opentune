@@ -52,6 +52,7 @@ internal val GROUP_NOTES = mapOf(
  * Where every setting lives. Each page is named for what someone opening it is looking for,
  * and each setting is on the page they'd try first: everything about a service with that
  * service, every kind of quality with sound, everything about listening history together,
+ * whatever moves in the cover's place on one page and whatever makes the app lighter on another,
  * Home and Library's own options with Home and Library. A setting not named here lands under
  * "More" on its section's page, so a new one is never lost, but every setting today has its place
  * (SettingsLayoutTest checks it).
@@ -73,7 +74,7 @@ internal val SETTINGS_CATEGORIES = listOf(
         "account", "Account & integrations", "YouTube Music, Spotify, Telegram, scrobbling, Discord and your other devices", AppIcons.Person,
         listOf(
             "YouTube Music" to listOf("YouTube Music account", "Listen as", "Add another account", "Sign out"),
-            "Spotify & Discord" to listOf("Spotify account", "Spotify Canvas", "Behind the title and controls", "Canvas takes the screen", "Canvas lyrics line stays", "Save likes to Spotify", "Spotify mixes on Home", "Show on Discord", "Show listening card", "Discord card"),
+            "Spotify & Discord" to listOf("Spotify account", "Save likes to Spotify", "Spotify mixes on Home", "Show on Discord", "Show listening card", "Discord card"),
             "More services" to listOf("Last.fm scrobbling", "ListenBrainz", "Music server", "Music Assistant", "Telegram"),
             "Import data" to listOf("Amazon Music"),
             "Other devices" to listOf("Your devices", "Link a device"),
@@ -159,12 +160,11 @@ internal val SETTINGS_CATEGORIES = listOf(
         ),
     ),
     SettingsCategory(
-        "playback", "Playback", "Loading ahead, autoplay, headphones and music videos", AppIcons.PlayCircle,
+        "playback", "Playback", "Loading ahead, autoplay, headphones and background", AppIcons.PlayCircle,
         listOf(
             "Loading ahead" to listOf("Data saver", "Preload upcoming songs", "Preload more songs", "Songs to preload", "Preload whole lossless songs", "Boost preloading on Wi-Fi"),
-            "Autoplay and suggestions" to listOf("Autoplay", "Recommendations", "Smart shuffle", "Songs, not music videos", "Don't repeat songs in current session"),
+            "Autoplay and suggestions" to listOf("Autoplay", "Recommendations", "Smart shuffle", "Don't repeat songs in current session"),
             "Headphones and background" to listOf("Resume when headphones connect", "Resume after other apps", "Pause at zero volume", "Background playback", "Media notification buttons", "Stop music on close from recents"),
-            "Music videos" to listOf("Video mode", "Grow video while playing", "Video takes the screen", "Lyrics line stays", "Video quality on Wi-Fi", "Video quality on mobile data", "SponsorBlock", "SponsorBlock categories"),
             "What's this song?" to listOf("Listen over other apps"),
         ),
     ),
@@ -174,8 +174,18 @@ internal val SETTINGS_CATEGORIES = listOf(
             "Display" to listOf("Synced lyrics", "Lyrics text size", "Lyrics alignment"),
             "Effects" to listOf("Lyrics animation", "Glow on the sung line", "Blur unfocused lyrics"),
             "Lyrics page" to listOf("Lyrics take the screen", "Keep the screen on for lyrics", "Hide the navigation bar on the lyrics page", "Hide the status bar on the lyrics page"),
+            "On the player" to listOf("Lyrics preview", "Lyric preview while seeking"),
             "Outside the app" to listOf("Lyrics on widgets", "Floating lyrics"),
             "Sources" to listOf("Lyrics sources"),
+        ),
+    ),
+    // Everything that moves where the cover is: a song's video, Spotify's Canvas and animated covers.
+    SettingsCategory(
+        "video", "Video and Canvas", "Music videos, Spotify Canvas and animated covers", AppIcons.Tv,
+        listOf(
+            "Music videos" to listOf("Video mode", "Songs, not music videos", "Video quality on Wi-Fi", "Video quality on mobile data", "Grow video while playing", "Video takes the screen", "Lyrics line stays", "SponsorBlock", "SponsorBlock categories"),
+            "Spotify Canvas" to listOf("Spotify Canvas", "Behind the title and controls", "Canvas takes the screen", "Canvas lyrics line stays"),
+            "Animated covers" to listOf("Animated covers", "Animated covers on Wi-Fi only", "Moving cover art", "Moving covers on Home"),
         ),
     ),
     SettingsCategory(
@@ -187,34 +197,42 @@ internal val SETTINGS_CATEGORIES = listOf(
                 "Page layout", "Page buttons", "Full-screen playlist covers", "Playlist page background", "Liked Music cover",
                 "Artist pages take the photo's colour", "Artist page shade", "Artist signatures", "Choice menus",
             ),
-            "Glass" to listOf("Glass style", "Lighter Liquid Glass", "Frosted top edge", "Solid system bars", "Reduce dynamic blur", "Sheet style"),
-            "Language and icon" to listOf("App language", "App icon"),
+            "Glass" to listOf("Glass style", "Frosted top edge", "Solid system bars", "Sheet style"),
+            "Large screens" to listOf("Wide-screen layout", "Player beside the page"),
+            "Language and icon" to listOf("App language", "App icon", "Icon follows the season"),
         ),
     ),
     SettingsCategory(
-        "player", "Player", "Layout, background, cover art, Canvas, seek bar and what it shows", AppIcons.Album,
+        "player", "Player", "Layout, background, cover art, seek bar and what it shows", AppIcons.Album,
         listOf(
-            "Layout" to listOf("Player layout", "Player background", "Player buttons", "Player beside the page"),
+            "Layout" to listOf("Player layout", "Player background", "Player buttons"),
             "Cover art" to listOf("Full-screen cover art", "Match background to cover", "Cover corners", "Glow under the cover", "Song change", "Album covers"),
-            "Animated covers and Canvas" to listOf("Animated covers", "Moving cover art", "Animated covers on Wi-Fi only", "Moving covers on Home"),
-            "Seek bar" to listOf("Wavy seek bar", "Seek bar waveform", "Lyric preview while seeking", "Seek bar thickness", "Seek bar handle", "Seek bar colour", "Seek bar time", "Song part marks"),
-            "On the player" to listOf("Lyrics preview", "Audio quality label", "Audio details page", "Comments button", "Skip to chorus", "Like button colour", "Double-tap to skip 10 seconds", "Show stats for nerds"),
+            "Seek bar" to listOf("Wavy seek bar", "Seek bar waveform", "Seek bar thickness", "Seek bar handle", "Seek bar colour", "Seek bar time", "Song part marks"),
+            "On the player" to listOf("Audio quality label", "Audio details page", "Comments button", "Skip to chorus", "Like button colour", "Double-tap to skip 10 seconds", "Show stats for nerds"),
             "Hide from the player" to listOf("Hide volume bar", "Hide device volume bar", "Hide song status", "Hide output device"),
         ),
     ),
     SettingsCategory(
-        "motion", "Motion and feel", "Animations, haptics, smoothness and battery", AppIcons.Animation,
+        "motion", "Motion and feel", "Dock, page animations, haptics and tips", AppIcons.Animation,
         listOf(
             "Dock" to listOf("Dock animation", "Dock lens", "Dock slides away", "Hide dock labels"),
-            "Pages and player" to listOf("Opening animation", "Page transitions", "Liquid song start"),
+            "Pages and player" to listOf("Opening animation", "Opening season", "Page transitions", "Liquid song start"),
+            "Winter and Christmas" to listOf("Snow in winter", "Santa at Christmas"),
             "Feel" to listOf("Haptic feedback", "Show tips", "Show tips again"),
-            "Smoothness" to listOf("Performance profile", "High performance mode", "Lite mode", "Reduce animation", "Lite three-dot menu"),
+        ),
+    ),
+    // For a phone that lags, warms up or runs down: what to try, in one place.
+    SettingsCategory(
+        "performance", "Performance and battery", "Performance profile, Lite mode, fewer animations and lighter glass", AppIcons.Speed,
+        listOf(
+            "Performance" to listOf("Performance profile", "High performance mode", "Lite mode"),
+            "Smoothness" to listOf("Reduce animation", "Lite three-dot menu", "Lighter Liquid Glass", "Reduce dynamic blur"),
         ),
     ),
     SettingsCategory(
         "library", "Home and Library", "Tabs, Home, Library, new releases and what's hidden", AppIcons.LibraryMusic,
         listOf(
-            "Home and tabs" to listOf("Speed dial", "Streaks on Home", "Daylist on Home", "Podcasts", "Radio tab", "Wide-screen layout"),
+            "Home and tabs" to listOf("Speed dial", "Streaks on Home", "Daylist on Home", "Podcasts", "Radio tab"),
             "Library" to listOf("Playlists in Library", "Import a playlist", "Swipe songs to queue them"),
             "New releases" to listOf("New-release alerts", "Followed artists"),
             "What's hidden" to listOf("Hide explicit content", "Machine-made songs", "Hidden songs and artists"),
@@ -279,10 +297,10 @@ internal val PAGE_CHILDREN = mapOf(
 
 internal val SETTINGS_HOME = listOf(
     "You" to listOf("account", "history"),
-    "Listening" to listOf("audio", "playback", "lyrics"),
+    "Listening" to listOf("audio", "playback", "lyrics", "video"),
     "Look and feel" to listOf("look", "player", "motion"),
     "Your music" to listOf("library", "data"),
-    "App" to listOf("updates", "about"),
+    "App" to listOf("performance", "updates", "about"),
 )
 
 /** For a setting no category names: the page its old section belongs on. */

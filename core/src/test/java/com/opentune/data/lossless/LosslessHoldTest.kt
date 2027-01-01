@@ -13,7 +13,7 @@ class LosslessHoldTest {
 
     @Test fun itEndsOnceTheConnectionHasBeenFastForAWhile() {
         assertFalse(hold.holds { true })
-        hold.begin()
+        hold.begin(onMobile = true)
         repeat(3) { minute(5_000) }
         assertTrue(hold.holds { true })
         // One slow stretch starts the wait again.
@@ -27,16 +27,38 @@ class LosslessHoldTest {
     }
 
     @Test fun leavingMobileDataEndsIt() {
-        hold.begin()
+        hold.begin(onMobile = true)
         assertFalse(hold.holds { false })
         assertFalse("and it's over back on mobile data", hold.holds { true })
-        hold.begin()
+        hold.begin(onMobile = true)
         hold.end()
         assertFalse(hold.holds { true })
     }
 
+    @Test fun weakWifiHoldsItUntilTheConnectionIsSteadyOrAnother() {
+        hold.begin(onMobile = false)
+        assertTrue(hold.holds { false })
+        repeat(4) { minute(5_000) }
+        assertFalse(hold.holds { false })
+        hold.begin(onMobile = false)
+        assertFalse("mobile data is another connection", hold.holds { true })
+        assertFalse(hold.holds { false })
+    }
+
+    @Test fun itDoesntOutlastWhatItWasFor() {
+        hold.begin(onMobile = false)
+        now += 29 * 60_000
+        assertTrue(hold.holds { false })
+        // Still slow: it's kept from here.
+        hold.fetched(500_000, 10_000)
+        now += 29 * 60_000
+        assertTrue(hold.holds { false })
+        now += 60_000
+        assertFalse("another day, maybe another Wi-Fi", hold.holds { false })
+    }
+
     @Test fun aHiResFileNeedsAFasterConnection() {
-        hold.begin(kbps = 3_000)
+        hold.begin(onMobile = true, kbps = 3_000)
         repeat(5) { minute(3_000) }
         assertTrue(hold.holds { true })
         repeat(4) { minute(5_000) }
@@ -44,6 +66,14 @@ class LosslessHoldTest {
     }
 
     private fun looks(vararg ahead: Long, loading: Boolean = true) = Draining().let { d -> ahead.map { d.look("a", it, loading) }.last() }
+
+    @Test fun theSameStreamTriedAgainIsJudgedAfresh() {
+        val draining = Draining()
+        fun looks(vararg ahead: Long) = ahead.map { draining.look("a", it, true) }.last()
+        assertTrue(looks(18_000, 17_200, 16_400, 15_500, 14_600, 13_700, 12_800, 11_900))
+        assertFalse("back on it and filling", looks(10_000))
+        assertTrue("running out again", looks(14_500, 14_100, 13_700, 13_300, 12_900, 12_500, 12_100, 11_700))
+    }
 
     @Test fun aStreamRunningOutIsNoticedBeforeItStops() {
         assertTrue(looks(18_000, 17_200, 16_400, 15_500, 14_600, 13_700, 12_800, 11_900))

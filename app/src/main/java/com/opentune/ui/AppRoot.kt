@@ -54,6 +54,7 @@ import androidx.compose.ui.Modifier
 import com.opentune.data.model.ROW_ART_PX
 import com.opentune.data.model.artworkAt
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.foundation.background
 import androidx.compose.foundation.LocalOverscrollFactory
@@ -332,6 +333,8 @@ fun AppRoot(vm: PlayerViewModel, mountStage: Int = Int.MAX_VALUE) {
             playAll = { songs, index, shuffle, source -> vm.playAll(songs, index, shuffle, source) },
             playNext = vm::playNext,
             addToQueue = vm::addToQueue,
+            playNextAll = vm::playNextAll,
+            addAllToQueue = vm::addAllToQueue,
             smartShuffle = { songs, source -> vm.smartShuffle(songs, source) },
             playSong = { song, source -> vm.play(song, source) },
         )
@@ -363,9 +366,8 @@ fun AppRoot(vm: PlayerViewModel, mountStage: Int = Int.MAX_VALUE) {
         fun withSongs(id: String, use: (List<com.opentune.data.model.Song>) -> Unit) = withCollection(id) { use(it.songs) }
         com.opentune.ui.components.CollectionMenuActions(
             play = { id, title, shuffle -> withSongs(id) { vm.playAll(it, 0, shuffle, title) } },
-            // Last first, so the list plays next in its own order.
-            playNext = { id -> withSongs(id) { songs -> songs.asReversed().forEach(vm::playNext); com.opentune.data.Pills.done(com.opentune.i18n.Tr.f("{0} songs play next", songs.size)) } },
-            addToQueue = { id -> withSongs(id) { songs -> songs.forEach(vm::addToQueue); com.opentune.data.Pills.done(com.opentune.i18n.Tr.f("{0} songs added to the queue", songs.size)) } },
+            playNext = { id -> withSongs(id) { songs -> vm.playNextAll(songs); com.opentune.data.Pills.done(com.opentune.i18n.Tr.f("{0} songs play next", songs.size)) } },
+            addToQueue = { id -> withSongs(id) { songs -> vm.addAllToQueue(songs); com.opentune.data.Pills.done(com.opentune.i18n.Tr.f("{0} songs added to the queue", songs.size)) } },
             downloadAll = { id -> withCollection(id) { c ->
                 com.opentune.data.download.Downloads.enqueueAll(appContext.applicationContext, c.songs)
                 // Kept as a list, so Downloads shows it under Playlists with its name and cover.
@@ -731,6 +733,7 @@ fun AppRoot(vm: PlayerViewModel, mountStage: Int = Int.MAX_VALUE) {
     // stays put as the tabs change; each tab's root page says which buttons go in it.
     val tabPills = remember { com.opentune.ui.components.TabPillRegistry() }
     // Explore has no dock tab, but its header keeps the pill's room, so the pill stands there too.
+    val santa = chromeUi.santa && remember { java.time.LocalDate.now().let { com.opentune.data.Seasons.christmas(it.monthValue, it.dayOfMonth) } }
     val onTabRoot = dockTabs.any { it.route == route } || route == Tab.EXPLORE.route
 
     // Back on the first page while music plays: the app shrinks up into a pill at the
@@ -1123,6 +1126,15 @@ fun AppRoot(vm: PlayerViewModel, mountStage: Int = Int.MAX_VALUE) {
             // which draw their own inside the page (see GlassPage).
             if (mountStage >= MOUNT_CHROME && chromeRoute) com.opentune.ui.theme.SystemBarBackdrops(top = route != "liked" && route != "playlist/{id}" && route != "collection/{id}", bottom = true)
 
+            // Snow over the tab pages in winter: outside the recorded layer, so no glass is drawn
+            // again for it, and under the dock and the pill.
+            if (mountStage >= MOUNT_HOSTS && chromeVisible && onTabRoot && chromeUi.snowInApp &&
+                com.opentune.ui.components.SeasonNow.snows(chromeUi.openingSeason) &&
+                com.opentune.ui.theme.schemeFades() && !com.opentune.ui.components.systemAnimationsRemoved()
+            ) {
+                com.opentune.ui.components.Snowfall(entry?.id, dark = MaterialTheme.colorScheme.background.luminance() < 0.5f)
+            }
+
             // Floating chrome: the mini player above the nav pill and search button.
             // It sits outside the recorded layer, so its Liquid Glass can sample it.
             if (mountStage >= MOUNT_CHROME && chromeVisible) CompositionLocalProvider(LocalBackdrop provides backdrop.takeIf { sampled }) {
@@ -1202,6 +1214,8 @@ fun AppRoot(vm: PlayerViewModel, mountStage: Int = Int.MAX_VALUE) {
                     onOpenSettings = { pages.open("settings") },
                     reduceMotion = chromeUi.reduceAnimation,
                     modifier = Modifier.pageBleedPadding(pageBleed),
+                    santa = santa,
+                    santaStill = !com.opentune.ui.theme.schemeFades() || com.opentune.ui.components.systemAnimationsRemoved(),
                 )
             }
 

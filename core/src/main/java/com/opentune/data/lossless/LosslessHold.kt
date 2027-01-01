@@ -1,27 +1,32 @@
 package com.opentune.data.lossless
 
 /**
- * Lossless held back because a mobile connection couldn't keep up with it. A song dropped to normal
+ * Lossless held back because the connection couldn't keep up with it. A song dropped to normal
  * quality used to say nothing about the next, which started on its FLAC and stopped in turn.
- * It ends once what the songs are fetched at has been fast for [STEADY_MS], or on leaving
- * mobile data. No speed is measured by itself: only the songs' own downloads count.
+ * It ends once what the songs are fetched at has been fast for [STEADY_MS], on going from
+ * mobile data to Wi-Fi or back, or [STALE_MS] after anything last came in slowly: that may
+ * have been another Wi-Fi, which can't be told from this one. No speed is measured by itself: only the songs' own downloads count.
  */
 internal class LosslessHold(private val clock: () -> Long) {
     private var held = false
+    private var heldOnMobile = false
     private var fastSince: Long? = null
+    private var slowAt = 0L
     private var needKbps = FAST_KBPS
 
     /** [kbps] is what the file it couldn't keep up with takes, where known. */
-    @Synchronized fun begin(kbps: Int? = null) {
+    @Synchronized fun begin(onMobile: Boolean, kbps: Int? = null) {
         held = true
+        heldOnMobile = onMobile
         needKbps = ((kbps ?: 0) * 3L / 2).coerceIn(FAST_KBPS, FASTEST_KBPS)
         fastSince = null
+        slowAt = clock()
     }
 
     @Synchronized fun end() { held = false }
 
     @Synchronized fun holds(onMobileData: () -> Boolean): Boolean {
-        if (held && !onMobileData()) held = false
+        if (held && (clock() - slowAt >= STALE_MS || onMobileData() != heldOnMobile)) held = false
         return held
     }
 
@@ -29,7 +34,7 @@ internal class LosslessHold(private val clock: () -> Long) {
     @Synchronized fun fetched(bytes: Long, ms: Long) {
         // A few kilobytes are mostly waiting for an answer, however fast the connection.
         if (!held || ms <= 0 || (bytes < ENOUGH_BYTES && ms < ENOUGH_MS)) return
-        if (bytes * 8 / ms < needKbps) { fastSince = null; return }
+        if (bytes * 8 / ms < needKbps) { fastSince = null; slowAt = clock(); return }
         val since = fastSince ?: clock().also { fastSince = it }
         if (clock() - since >= STEADY_MS) held = false
     }
@@ -42,6 +47,7 @@ internal class LosslessHold(private val clock: () -> Long) {
         private const val ENOUGH_BYTES = 256 * 1024L
         private const val ENOUGH_MS = 2_000L
         const val STEADY_MS = 3 * 60_000L
+        const val STALE_MS = 30 * 60_000L
         val now = LosslessHold(android.os.SystemClock::elapsedRealtime)
     }
 }
@@ -59,7 +65,10 @@ internal class Draining {
         if (!loading) return false
         ahead.addLast(aheadMs)
         if (ahead.size > LOOKS) ahead.removeFirst()
-        return ahead.size == LOOKS && aheadMs < LOW_MS && ahead.first() - aheadMs >= FALLEN_MS
+        val runningOut = ahead.size == LOOKS && aheadMs < LOW_MS && ahead.first() - aheadMs >= FALLEN_MS
+        // Told once: the same stream tried again later is judged afresh.
+        if (runningOut) ahead.clear()
+        return runningOut
     }
 
     companion object {

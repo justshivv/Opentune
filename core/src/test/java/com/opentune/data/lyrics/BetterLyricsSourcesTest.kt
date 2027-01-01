@@ -3,6 +3,7 @@ package com.opentune.data.lyrics
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
+import com.opentune.data.settings.LyricsSource
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -77,6 +78,48 @@ class BetterLyricsSourcesTest {
         assertEquals(listOf("One", "Two"), voted.lines.map { it.text })
         assertEquals("Unison", voted.source)
         assertNull(Unison.parse(answer(""","voteCount":3,"effectiveScore":2.5,"hidden":true"""), 200_000))
+    }
+
+    @Test fun unisonCreditsTheSongAndWhoSubmittedIt() {
+        fun answer(format: String, submitter: String) =
+            """{"success":true,"data":{"videoId":"Ugr4KKK_SqY","lyrics":"[00:01.00] One","format":"$format","confidence":"high"$submitter}}"""
+        val who = ""","submitter":{"keyId":"a80e8e35","displayName":"boidu","reputation":2}"""
+        val credit = LyricsCredit(
+            "https://unison.betterlyrics.org/song/Ugr4KKK_SqY", "boidu", "https://unison.betterlyrics.org/curator/a80e8e35",
+        )
+        assertEquals(credit, Unison.parse(answer("lrc", who), 200_000)!!.credit)
+        assertEquals(credit, Unison.parse(answer("plain", who), 200_000)!!.credit)
+        // Nobody named: the song is still linked.
+        assertEquals(
+            LyricsCredit("https://unison.betterlyrics.org/song/Ugr4KKK_SqY"),
+            Unison.parse(answer("lrc", ""), 200_000)!!.credit,
+        )
+    }
+
+    @Test fun aKeptUnisonAnswerWithoutItsSubmitterIsStillLinkedAndAskedAgain() {
+        val old: Lyrics = Lyrics.Plain("One", "Unison")
+        assertEquals(LyricsCredit("https://unison.betterlyrics.org/song/abcdefghijk"), old.credited("abcdefghijk").credit)
+        assertTrue(old.lacksSubmitter())
+        assertNull(Lyrics.Plain("One", "LRCLIB").credited("abcdefghijk").credit)
+        assertTrue(!Lyrics.Plain("One", "LRCLIB").lacksSubmitter())
+        // Kept files from before the field, and ones written with it, both read back.
+        val named = Lyrics.Plain("One", "Unison", LyricsCredit("s", "n", "u"))
+        assertEquals(named, Json.decodeFromString(Lyrics.serializer(), Json.encodeToString(Lyrics.serializer(), named)))
+        assertTrue(!named.lacksSubmitter())
+    }
+
+    @Test fun anUncreditedCopyGivesWayToOneThatOwesNobodyAName() {
+        val kept = Lyrics.Plain("One", "Unison")
+        val named = Lyrics.Plain("One", "Unison", LyricsCredit("s", "n", "u"))
+        val other = Lyrics.Plain("One", "LRCLIB")
+        val replaces = LyricsRepository::replacesUncredited
+        assertTrue(replaces(kept, named, null))
+        assertTrue(replaces(kept, other, null))
+        assertTrue(!replaces(kept, other, LyricsSource.UNISON))
+        assertTrue(replaces(kept, named, LyricsSource.UNISON))
+        assertTrue(!replaces(kept, Lyrics.Plain("One", "Unison"), null))
+        assertTrue(!replaces(named, other, null))
+        assertTrue(!replaces(kept, null, null))
     }
 
     @Test fun readsWordTimedTtml() {

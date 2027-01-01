@@ -120,6 +120,7 @@ class DiscordRpcTest {
 
     private fun connectedTo(gateway: HangingUp, check: () -> Unit) {
         val before = DiscordRpc.gatewayUrl
+        val probeBefore = DiscordRpc.probeMe
         val field = DiscordRpc::class.java.getDeclaredField("_account").apply { isAccessible = true }
         @Suppress("UNCHECKED_CAST")
         val account = field.get(DiscordRpc) as kotlinx.coroutines.flow.MutableStateFlow<DiscordRpc.Account?>
@@ -131,6 +132,8 @@ class DiscordRpcTest {
         } finally {
             DiscordRpc.closeSession()
             account.value = null
+            DiscordRpc.forgetRefused()
+            DiscordRpc.probeMe = probeBefore
             DiscordRpc.gatewayUrl = before
         }
     }
@@ -142,12 +145,55 @@ class DiscordRpcTest {
     }
 
     @Test fun aRefusedSignInIsSaidAtOnce() = HangingUp(listOf(4004)).use { gateway ->
+        DiscordRpc.probeMe = { 200 }
         connectedTo(gateway) {
             assertTrue("still ${DiscordRpc.status.value}", within(5_000) { DiscordRpc.status.value == DiscordRpc.Status.Error })
             assertTrue(DiscordRpc.problem.value.orEmpty().startsWith("Discord turned this sign-in away"))
             // Asking again with the same sign-in never helps.
             Thread.sleep(1_500)
             assertEquals(1, gateway.connections.get())
+        }
+    }
+
+    @Test fun aDeadSignInIsForgottenAfterOneCheck() = HangingUp(listOf(4004)).use { gateway ->
+        val probes = java.util.concurrent.atomic.AtomicInteger()
+        DiscordRpc.probeMe = { probes.incrementAndGet(); 401 }
+        connectedTo(gateway) {
+            assertTrue(within(5_000) { DiscordRpc.account.value == null })
+            assertTrue(DiscordRpc.problem.value.orEmpty().contains("no longer valid"))
+            // The dead sign-in is never asked again, however often songs change.
+            DiscordRpc.update(now(title = "Another"))
+            Thread.sleep(1_000)
+            assertEquals(1, gateway.connections.get())
+            assertEquals(1, probes.get())
+        }
+    }
+
+    @Test fun aLiveAccountRefusedHereKeepsItsNameButNeverReconnects() = HangingUp(listOf(4004)).use { gateway ->
+        val probes = java.util.concurrent.atomic.AtomicInteger()
+        DiscordRpc.probeMe = { probes.incrementAndGet(); 200 }
+        connectedTo(gateway) {
+            assertTrue(within(5_000) { probes.get() == 1 })
+            assertEquals("Name", DiscordRpc.account.value?.name)
+            assertTrue(DiscordRpc.problem.value.orEmpty().startsWith("Discord turned this sign-in away"))
+            DiscordRpc.update(now(title = "Another"))
+            DiscordRpc.update(now(title = "Third"))
+            Thread.sleep(1_500)
+            assertEquals(1, gateway.connections.get())
+            assertEquals(1, probes.get())
+        }
+    }
+
+    @Test fun noAnswerFromTheCheckKeepsTheAccountAndStillNeverReconnects() = HangingUp(listOf(4004)).use { gateway ->
+        val probes = java.util.concurrent.atomic.AtomicInteger()
+        DiscordRpc.probeMe = { probes.incrementAndGet(); null }
+        connectedTo(gateway) {
+            assertTrue(within(5_000) { probes.get() == 1 })
+            assertEquals("Name", DiscordRpc.account.value?.name)
+            DiscordRpc.update(now(title = "Another"))
+            Thread.sleep(1_500)
+            assertEquals(1, gateway.connections.get())
+            assertEquals(1, probes.get())
         }
     }
 

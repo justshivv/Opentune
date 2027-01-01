@@ -174,7 +174,9 @@ object InnerTubeXResolver {
     // The app's own OkHttp client underneath, so the stream URL is minted on
     // the same connection setup that will fetch it.
     private val http = HttpClient(OkHttp) {
-        engine { preconfigured = Http.client }
+        // Under the 8 seconds InnerTubeX gives a player request, so OkHttp sees the silence and lets
+        // go of the connection (see Innertube's PLAYER_SILENCE_MS). Player scripts keep their time.
+        engine { preconfigured = Http.impatient(Http.client, 7_000) { it.encodedPath.endsWith("/player") } }
         install(ContentNegotiation) {
             json(Json { ignoreUnknownKeys = true; explicitNulls = false; encodeDefaults = true })
         }
@@ -277,8 +279,15 @@ object InnerTubeXResolver {
             .onFailure { TrackLog.w(TAG, "cipher work stays on Dispatchers.Default: $it") }
     }
 
-    /** What each minted URL was, so its fetch can be dressed and its refusal attributed. */
-    private val minted = ConcurrentHashMap<String, Extracted>()
+    /**
+     * What each minted URL was, so its fetch can be dressed and its refusal attributed. The
+     * longest unused goes first, so a queue of downloads doesn't push out the song playing.
+     */
+    private val minted = java.util.Collections.synchronizedMap(
+        object : LinkedHashMap<String, Extracted>(16, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Extracted>) = size > MAX_REMEMBERED
+        },
+    )
 
     /** Client variants refused a track, by videoId, and until when. */
     private val excluded = ConcurrentHashMap<String, ConcurrentHashMap<String, Long>>()
@@ -321,7 +330,6 @@ object InnerTubeXResolver {
             profileId = stream.profileId,
             headers = stream.headers,
         )
-        if (minted.size >= MAX_REMEMBERED) minted.clear()
         minted[extracted.url] = extracted
         return extracted
     }
@@ -366,7 +374,6 @@ object InnerTubeXResolver {
             height = stream.videoHeight ?: 0,
             availableHeights = stream.availableVideoHeights.orEmpty(),
         )
-        if (minted.size >= MAX_REMEMBERED) minted.clear()
         minted[extracted.url] = extracted
         return extracted
     }

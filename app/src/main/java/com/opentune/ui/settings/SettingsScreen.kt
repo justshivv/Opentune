@@ -12,6 +12,8 @@ import android.provider.Settings
 import android.text.format.Formatter
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -232,10 +234,28 @@ fun SettingsScreen(
     val sections = settingsSections({ openKey = "audio-equalizer" }, onOpenReplay, onOpenWrapped, onSignIn, onOpenDownloads, onOpenSpotify, onOpenDevices, onOpenDiscord, onOpenConnect, onOpenTelegram, onOpenAmazonImport = { amazonImportHelp = true }, onOpenDiscordCard = { openKey = "discordcard" }, onOpenAudioSources = { openKey = "audio-sources" })
     val placed = remember(sections) { place(sections) }
     val open = SETTINGS_CATEGORIES.firstOrNull { it.key == openKey }
-    androidx.activity.compose.BackHandler(enabled = open != null || amazonImportHelp) {
-        if (amazonImportHelp) amazonImportHelp = false else openKey = NESTED_PAGES[openKey]
+    // The page a search opened, whose back is the search again, and the setting to show on it.
+    var searchedPage by rememberSaveable { mutableStateOf<String?>(null) }
+    var showing by remember { mutableStateOf<String?>(null) }
+    val goBack = {
+        openKey = if (openKey == searchedPage) null else NESTED_PAGES[openKey]
+        if (openKey == null) searchedPage = null
+        showing = null
     }
     val q = query.trim()
+    androidx.activity.compose.BackHandler(enabled = open != null || amazonImportHelp || q.isNotEmpty()) {
+        when {
+            amazonImportHelp -> amazonImportHelp = false
+            open != null -> goBack()
+            else -> query = ""
+        }
+    }
+    // In English and in the app's language, so a search in either finds it.
+    // Made at the first search, and again only when a row came or went.
+    val searchable by remember(placed.map { it.entry.title }, com.opentune.i18n.Tr.language) {
+        fun both(text: String) = listOf(text, com.opentune.i18n.Tr.t(text)).distinct()
+        lazy { placed.map { SettingsSearch.Words(both(it.entry.title), both(it.entry.summary), both(it.group), both(it.category.title)) } }
+    }
     val languageContext = LocalContext.current
     // One list state per page, kept out here above the page switch: a page
     // left and returned to — a category, an Audio Lab section, a nested
@@ -329,7 +349,7 @@ fun SettingsScreen(
             CompositionLocalProvider(LocalPreviewLive provides previewsLive.value) {
                 Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
                     if (key == "amazonmatches") {
-                        AmazonMusicMatchesScreen(contentPadding, onBack = { openKey = NESTED_PAGES[openKey] })
+                        AmazonMusicMatchesScreen(contentPadding, onBack = goBack)
                     } else if (key == "amazonimport") {
                         AmazonMusicImportScreen(
                             contentPadding,
@@ -362,13 +382,24 @@ fun SettingsScreen(
                                 motion.reduceAnimation || motion.liteMode,
                             )
                         }
+                        val pageRows = if (page == null) emptyList() else placed.filter { it.category == page && it.entry.title !in MAIN_PAGE_ONLY && it.entry.title !in (PAGE_OWNED[page.key] ?: emptySet()) }.groupBy { it.group }.toList()
+                        // A setting opened from the search: its subsection unfolds and comes to the
+                        // top, and the row itself says which one it is (see [FoundRow]).
+                        LaunchedEffect(showing, page?.key == openKey) {
+                            val title = showing ?: return@LaunchedEffect
+                            if (page == null || page.key != openKey) return@LaunchedEffect
+                            val at = pageRows.indexOfFirst { (_, rows) -> rows.any { it.entry.title == title } }
+                            if (at < 0) return@LaunchedEffect
+                            unfolded = unfolded + pageRows[at].first
+                            listState.scrollToItem(itemOfGroup(page, pageRows.map { it.first }, at))
+                        }
                         LazyColumn(
                             state = listState,
                             contentPadding = contentPadding,
                             modifier = Modifier.fillMaxSize(),
                         ) {
                             if (page != null) {
-                                item { PageHeader(com.opentune.ui.theme.tr(page.title), onBack = { openKey = NESTED_PAGES[openKey] }) }
+                                item { PageHeader(com.opentune.ui.theme.tr(page.title), onBack = goBack) }
                                 if (page.key == "audio-room") {
                                     // The stage card itself sticks and
                                     // melts over its controls — no dress
@@ -414,7 +445,7 @@ fun SettingsScreen(
                                         }
                                     }
                                 }
-                                placed.filter { it.category == page && it.entry.title !in MAIN_PAGE_ONLY && it.entry.title !in (PAGE_OWNED[page.key] ?: emptySet()) }.groupBy { it.group }.forEach { (group, rows) ->
+                                pageRows.forEach { (group, rows) ->
                                     item(key = "label:$group") {
                                         when {
                                             group in UNLABELLED_GROUPS -> androidx.compose.foundation.layout.Spacer(Modifier.height(12.dp))
@@ -472,7 +503,7 @@ fun SettingsScreen(
                                                     val body = if (shown == null && tailCount > 0 && FOLDED_GROUPS[group] != null) rows.dropLast(tailCount) else rows.take(shown ?: rows.size)
                                                     body.forEachIndexed { i, row ->
                                                         if (i > 0) RowDivider()
-                                                        row.entry.content()
+                                                        FoundRow(row.entry.title == showing, onShown = { showing = null }) { row.entry.content() }
                                                     }
                                                     // No fold row when nothing is actually hidden: a disconnected
                                                     // Spotify leaves only its account row and the Discord tail.
@@ -485,7 +516,7 @@ fun SettingsScreen(
                                                     }
                                                     if (tail > 0 || (shown == null && tailCount > 0 && FOLDED_GROUPS[group] != null)) rows.takeLast(maxOf(tail, tailCount)).forEach { row ->
                                                         RowDivider()
-                                                        row.entry.content()
+                                                        FoundRow(row.entry.title == showing, onShown = { showing = null }) { row.entry.content() }
                                                     }
                                                 }
                                             }
@@ -521,23 +552,37 @@ fun SettingsScreen(
                                     )
                                 }
                                 if (q.isNotEmpty()) {
-                                    val hits = placed.filter {
-                                        // In English and in the app's language, so a search in either finds it.
-                                        listOf(it.entry.title, it.entry.summary, it.group, it.category.title)
-                                            .any { text -> text.contains(q, true) || com.opentune.i18n.Tr.t(text).contains(q, true) }
+                                    val hits = SettingsSearch.find(q, searchable).map { placed[it] }
+                                    val pages = SETTINGS_CATEGORIES.filter { c ->
+                                        placed.none { it.entry.title == c.title } && SettingsSearch.names(q, listOf(c.title, com.opentune.i18n.Tr.t(c.title)))
                                     }
-                                    if (hits.isEmpty()) {
+                                    if (hits.isEmpty() && pages.isEmpty()) {
                                         item { Text(com.opentune.i18n.Tr.f("No settings match \"{0}\".", q), color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(24.dp)) }
                                     }
-                                    hits.groupBy {
+                                    if (pages.isNotEmpty()) {
+                                        item(key = "hitpages") {
+                                            GroupCard(Modifier.padding(top = 12.dp)) {
+                                                pages.forEachIndexed { i, c ->
+                                                    if (i > 0) RowDivider()
+                                                    NavRow(c.title, { searchedPage = c.key; openKey = c.key }, summary = c.summary, icon = ImageVector.vectorResource(c.iconRes), titleMaxLines = 2, summaryMaxLines = 2)
+                                                }
+                                            }
+                                        }
+                                    }
+                                    // The place with the best match first, and its rows the same way.
+                                    hits.groupBy { it.category to it.group }.forEach { (where, rows) ->
+                                        val (category, group) = where
                                         // A nested page's settings are named by the page that
                                         // opens it: "Audio Lab · Transition", not the section twice.
-                                        val parent = NESTED_PAGES[it.category.key]
-                                            ?.let { k -> SETTINGS_CATEGORIES.firstOrNull { c -> c.key == k } }
-                                        "${parent?.title ?: it.category.title} · ${it.group}"
-                                    }.forEach { (where, rows) ->
-                                        item(key = "hit:$where") { GroupLabel(where) }
-                                        item(key = "hitcard:$where") {
+                                        val parent = NESTED_PAGES[category.key]?.let { k -> SETTINGS_CATEGORIES.firstOrNull { c -> c.key == k } }
+                                        item(key = "hit:${category.key}:$group") {
+                                            HitLabel(parent?.title ?: category.title, group) {
+                                                searchedPage = category.key
+                                                showing = rows.first().entry.title
+                                                openKey = category.key
+                                            }
+                                        }
+                                        item(key = "hitcard:${category.key}:$group") {
                                             GroupCard {
                                                 rows.forEachIndexed { i, row ->
                                                     if (i > 0) RowDivider()
@@ -782,6 +827,60 @@ private fun ContributorsSheet(onDismiss: () -> Unit) {
     }
 }
 
+/** Where a page's [at]th subsection starts in its list, counting what the page puts above and between them. */
+private fun itemOfGroup(page: SettingsCategory, groups: List<String>, at: Int): Int {
+    var index = 1
+    if (page.key in PAGE_CONTENT) index++
+    if (PAGE_CHILDREN[page.key].orEmpty().isNotEmpty()) index++
+    groups.take(at).forEach { group ->
+        index += 2
+        if (group == "Discord card") index += 2
+        if (group in GROUP_NOTES) index++
+    }
+    return index
+}
+
+/** Where a search result lives, "Player · Seek bar": tapping it opens that place. */
+@Composable
+private fun HitLabel(page: String, group: String, onOpen: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(top = 16.dp).clickable(onClickLabel = com.opentune.ui.theme.tr("Open"), role = androidx.compose.ui.semantics.Role.Button, onClick = onOpen)
+            .padding(start = 28.dp, end = 24.dp, top = 12.dp, bottom = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            listOf(page, group).map { com.opentune.ui.theme.tr(it) }.distinct().joinToString(" · ").uppercase(),
+            style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.primary, modifier = Modifier.weight(1f),
+        )
+        Icon(ImageVector.vectorResource(AppIcons.ChevronRight), null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+    }
+}
+
+/** A row on its page. The one a search led to scrolls into sight and is tinted for a moment. */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun FoundRow(found: Boolean, onShown: () -> Unit, content: @Composable () -> Unit) {
+    val sight = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
+    var tinted by remember { mutableStateOf(false) }
+    val tint by animateFloatAsState(if (tinted) 0.16f else 0f, spring(stiffness = Spring.StiffnessLow), label = "found")
+    val color = MaterialTheme.colorScheme.primary
+    LaunchedEffect(found) {
+        if (!found) return@LaunchedEffect
+        try {
+            tinted = true
+            // Once the page has slid in and its subsection has unfolded.
+            kotlinx.coroutines.delay(400)
+            sight.bringIntoView()
+            kotlinx.coroutines.delay(1_400)
+        } finally { tinted = false }
+        onShown()
+    }
+    androidx.compose.foundation.layout.Column(
+        Modifier.bringIntoViewRequester(sight).drawBehind { if (tint > 0f) drawRect(color, alpha = tint) },
+    ) { content() }
+}
+
 /** The last row of a folded subsection: "See more" with how many are tucked away, or "See less". */
 @Composable
 internal fun SeeMoreRow(open: Boolean, hidden: Int, onClick: () -> Unit) {
@@ -851,7 +950,7 @@ private fun settingsSections(
     val signedIn by AccountStore.signedIn.collectAsState()
     val account by AccountStore.account.collectAsState()
     val accounts by AccountStore.accounts.collectAsState()
-    val done by Downloads.done.collectAsState(Downloads.doneNow())
+    val done by Downloads.done.collectAsState(remember { Downloads.doneNow() })
     var downloadQualityDialog by remember { mutableStateOf(false) }
     var downloadedPlaybackDialog by remember { mutableStateOf(false) }
     var lyricsSourcesDialog by remember { mutableStateOf(false) }
@@ -902,6 +1001,7 @@ private fun settingsSections(
     var listBackgroundDialog by remember { mutableStateOf(false) }
     var pageButtonsDialog by remember { mutableStateOf(false) }
     var pageTransitionDialog by remember { mutableStateOf(false) }
+    var openingSeasonDialog by remember { mutableStateOf(false) }
     var coverChangeDialog by remember { mutableStateOf(false) }
     var controlStyleDialog by remember { mutableStateOf(false) }
     val lastFm by LastFm.account.collectAsState()
@@ -932,6 +1032,8 @@ private fun settingsSections(
     // with what turns them on, and keep what they're set to for when it does.
     val poster = ui.pageLayout == com.opentune.data.settings.PageLayout.POSTER
     val reduced = ui.reduceAnimation
+    // Whether the phone and its settings leave room for extra motion.
+    val lively = com.opentune.ui.theme.schemeFades()
     val appleStyle = ui.playerStyle == PlayerStyle.APPLE_MUSIC
     val amoledPlayer = theme.playerBackground == PlayerBackground.AMOLED
     // The tabs are in a rail down the side in this window (AppRoot picks it the same way), not the dock.
@@ -1236,6 +1338,16 @@ private fun settingsSections(
             label = { "${it.label} · ${it.summary}" },
             onSelect = { t -> AppSettings.updateUi { it.copy(pageTransition = t) } },
             onDismiss = { pageTransitionDialog = false },
+        )
+    }
+    if (openingSeasonDialog) {
+        ChoiceSheet(
+            title = "Opening season",
+            options = com.opentune.data.settings.OpeningSeason.entries,
+            selected = ui.openingSeason,
+            label = { "${it.label} · ${it.summary}" },
+            onSelect = { o -> AppSettings.updateUi { it.copy(openingSeason = o) } },
+            onDismiss = { openingSeasonDialog = false },
         )
     }
     if (coverChangeDialog) {
@@ -1955,7 +2067,7 @@ private fun settingsSections(
         Section(
             "Appearance",
             listOfNotNull(
-                Entry("Theme", "dark light system") {
+                Entry("Theme", "dark mode light mode night system") {
                     SettingRow("Theme", icon = ImageVector.vectorResource(AppIcons.Palette), below = {
                         PillSegmented(ThemeMode.entries, theme.mode, { it.label }, { m -> AppSettings.updateTheme { it.copy(mode = m) } })
                     })
@@ -2028,8 +2140,21 @@ private fun settingsSections(
                     NavRow("App language", { languageDialog = true }, icon = ImageVector.vectorResource(AppIcons.Language),
                         value = com.opentune.ui.theme.AppLanguages.selected(context).label)
                 },
-                Entry("App icon", "launcher icon design glass pearl midnight rose sunset ocean aurora gold neon") {
+                Entry("App icon", "launcher icon design glass pearl midnight rose sunset ocean aurora gold neon snow fire") {
                     NavRow("App icon", { appIconDialog = true }, summary = "Choose the NepTune icon on your home screen", icon = ImageVector.vectorResource(AppIcons.Palette))
+                },
+                Entry("Icon follows the season", "launcher icon season snow snowflakes winter fire flames summer automatic") {
+                    val context = androidx.compose.ui.platform.LocalContext.current
+                    // The launcher's own state, read again when the picker closes or the switch is used.
+                    var changes by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+                    val follows = remember(ui.seasonalIcon, appIconDialog, changes) { SeasonalIcon.follows(ui.seasonalIcon, AppIcon.selected(context)) }
+                    ToggleRow("Icon follows the season", follows, { v ->
+                        runCatching {
+                            selectAppIcon(context, if (v) com.opentune.ui.components.SeasonNow.today()?.let(SeasonalIcon::of) ?: AppIcon.Classic else AppIcon.Classic)
+                            AppSettings.updateUi { it.copy(seasonalIcon = v) }
+                        }
+                        changes++
+                    }, summary = "Snow in winter and fire the rest of the year. Some launchers take the app off the home screen when its icon changes.", icon = ImageVector.vectorResource(AppIcons.Palette))
                 },
                 Entry("Fonts & readability", "font typeface text weight bold thin ttf otf import custom") {
                     NavRow("Fonts & readability", { fontDialog = true }, summary = "Built-in fonts, text weight and your own font file", icon = ImageVector.vectorResource(AppIcons.TextFields), value = theme.font.label)
@@ -2106,6 +2231,18 @@ private fun settingsSections(
                         enabled = !reduced,
                         disabledReason = "Off while Reduce animation is on",
                     )
+                },
+                Entry("Opening season", "opening season winter spring summer rain autumn snow sun flowers leaves") {
+                    NavRow("Opening season", { openingSeasonDialog = true }, summary = ui.openingSeason.summary, icon = ImageVector.vectorResource(AppIcons.LightMode), value = ui.openingSeason.label,
+                        enabled = !reduced && ui.openingAnimation, disabledReason = if (reduced) "Off while Reduce animation is on" else "Off while Opening animation is off")
+                },
+                Entry("Snow in winter", "snowflakes snowfall falling flakes winter snow home") {
+                    ToggleRow("Snow in winter", ui.snowInApp, { v -> AppSettings.updateUi { it.copy(snowInApp = v) } }, summary = "Small snowflakes fall over the main pages for half a minute at a time", icon = ImageVector.vectorResource(AppIcons.Snowflake),
+                        enabled = !reduced && lively, disabledReason = if (reduced) "Off while Reduce animation is on" else "Off in Lite mode, on Battery saver and with lighter glass")
+                },
+                Entry("Santa at Christmas", "santa claus christmas hat december account button wave") {
+                    // With motion reduced he's still there, sitting still.
+                    ToggleRow("Santa at Christmas", ui.santa, { v -> AppSettings.updateUi { it.copy(santa = v) } }, summary = "Waves from the account button in December and early January", icon = ImageVector.vectorResource(AppIcons.Celebration))
                 },
                 Entry("Liquid song start", "liquid glass song start play tap cover flip disc drop droplet bubble mini player animation") {
                     ToggleRow(
@@ -2860,13 +2997,15 @@ private fun settingsSections(
                     val who = discord
                     ServiceRow(
                         ServiceKind.Discord, "Discord",
-                        connectedAs = who?.let { com.opentune.i18n.Tr.f("Connected as {0}", it.name) },
+                        // While a problem stands the card isn't showing, so
+                        // never claim a connection; tapping starts a fresh sign-in.
+                        connectedAs = who?.takeIf { discordProblem == null }?.let { com.opentune.i18n.Tr.f("Connected as {0}", it.name) },
                         detail = when {
-                            who == null -> "Show the song you play on your Discord profile"
                             discordProblem != null -> discordProblem!!
+                            who == null -> "Show the song you play on your Discord profile"
                             else -> null
                         },
-                        onClick = { if (who == null) onOpenDiscord() }, chevron = false,
+                        onClick = { if (who == null || discordProblem != null) onOpenDiscord() }, chevron = false,
                         actions = listOf(ServiceAction("Disconnect", danger = true) { com.opentune.data.discord.DiscordRpc.signOut() }),
                         trailing = null,
                     )

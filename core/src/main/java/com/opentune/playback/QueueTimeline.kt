@@ -85,21 +85,52 @@ object QueueTimeline {
     }
 
     /**
-     * The moves that turn a list of [size] entries, with [order]'s entries
-     * kept and the rest removed, into [order]. Removals come first, from the
-     * end; each move is (from, to) on the list as it is at that step.
+     * The stretch of [items] to replace so they come in [order] (by [id]): where it starts, and
+     * its items as they should be; empty when they already do. Null when [order] isn't the same songs.
      */
-    fun edits(size: Int, order: List<Int>): Pair<List<Int>, List<Pair<Int, Int>>> {
+    fun <T> reordered(items: List<T>, order: List<String>, id: (T) -> String): Pair<Int, List<T>>? {
+        if (items.size != order.size) return null
+        val waiting = HashMap<String, ArrayDeque<T>>()
+        items.forEach { waiting.getOrPut(id(it)) { ArrayDeque() } += it }
+        val wanted = order.map { waiting[it]?.removeFirstOrNull() ?: return null }
+        val first = items.indices.firstOrNull { id(items[it]) != order[it] } ?: return 0 to emptyList()
+        val last = items.indices.last { id(items[it]) != order[it] }
+        return first to wanted.subList(first, last + 1)
+    }
+
+    /** A run of [count] entries from [from] on, to be put at [to] (always further up). */
+    data class Move(val from: Int, val count: Int, val to: Int)
+
+    /** [indices] as runs of neighbours, the last run first, so taking one out leaves the places of the rest. */
+    fun runs(indices: Collection<Int>): List<IntRange> {
+        val out = mutableListOf<IntRange>()
+        for (i in indices.sortedDescending()) {
+            val last = out.lastOrNull()
+            if (last != null && last.first == i + 1) out[out.lastIndex] = i..last.last else out += i..i
+        }
+        return out
+    }
+
+    /**
+     * The steps that turn a list of [size] entries, with [order]'s entries kept and the rest
+     * removed, into [order]. Removals come first, from the end; each move is on the list as it is
+     * at that step. Whole runs at a time: each step copies the player's queue, and a song tapped
+     * far down a long list took thousands of them one by one.
+     */
+    fun edits(size: Int, order: List<Int>): Pair<List<IntRange>, List<Move>> {
         val kept = order.toHashSet()
-        val removals = (size - 1 downTo 0).filter { it !in kept }
-        val now = (0 until size).filter { it in kept }.toMutableList()
-        val moves = mutableListOf<Pair<Int, Int>>()
-        order.forEachIndexed { to, entry ->
-            val from = now.indexOf(entry)
-            if (from != to) {
-                now.add(to, now.removeAt(from))
-                moves += from to to
-            }
+        val removals = runs((0 until size).filter { it !in kept })
+        var now = (0 until size).filter { it in kept }
+        val moves = mutableListOf<Move>()
+        var to = 0
+        while (to < order.size) {
+            if (now[to] == order[to]) { to++; continue }
+            val from = now.indexOf(order[to])
+            var count = 1
+            while (from + count < now.size && now[from + count] == order[to + count]) count++
+            moves += Move(from, count, to)
+            now = now.subList(0, to) + now.subList(from, from + count) + now.subList(to, from) + now.subList(from + count, now.size)
+            to += count
         }
         return removals to moves
     }

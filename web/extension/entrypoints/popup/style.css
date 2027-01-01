@@ -1,21 +1,23 @@
-/* The web player's dark palette (web/app/src/styles/opentune.css, dark appearance, default seed #e53935). */
+/* The web player's dark palette (web/app/src/styles/opentune.css, dark appearance, default seed #ff6b57). */
+@font-face { font-family: 'Outfit'; src: url('./outfit.woff2') format('woff2'); font-weight: 100 900; font-display: swap; }
+
 :root {
   color-scheme: dark;
-  --bg: #191210;
+  --bg: #111116;
   --surface: #ffffff0d;
   --surface-hover: #ffffff17;
   --divider: #ffffff1c;
-  --primary: #f6ede9;
-  --secondary: #c9bdb7;
-  --tertiary: #a99891;
+  --primary: #f6f6f8;
+  --secondary: #c6c6d0;
+  --tertiary: #9c9caa;
   /* Key color on dark: the seed mixed into a pale rose, as the player's dark mode does. */
-  --key: #f7aba2;
+  --key: #ff9d8d;
   /* Fills under white text: the deeper seed. */
-  --key-bg: #bc2f2c;
-  --key-bg-hover: #a72926;
+  --key-bg: #c33122;
+  --key-bg-hover: #ab2a1d;
   --ok: #32d74b;
   --warn: #ffd60a;
-  --font: 'DM Sans', system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --font: 'Outfit', system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
 }
 
 * {

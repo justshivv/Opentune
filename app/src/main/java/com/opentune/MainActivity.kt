@@ -146,6 +146,7 @@ class MainActivity : ComponentActivity(), PipHost {
         com.opentune.playback.AppOnScreen.shown.value = false
         com.opentune.ui.components.GlassPerformance.unwatch(this)
         com.opentune.ui.FrameWatch.unwatch(this)
+        if (!isChangingConfigurations) com.opentune.ui.settings.SeasonalIcon.leftScreen(this)
         // Off the screen, the app can be closed at any moment: a like or a playlist change made
         // just before was still waiting for its save, and was lost.
         Thread { com.opentune.data.Core.flush() }.start()
@@ -177,7 +178,14 @@ class MainActivity : ComponentActivity(), PipHost {
         // Beside the first frame, not before it: these ask the phone's own service, which on a busy
         // phone answers late. The language's region is read here, before the next line changes it.
         val languageRegion = java.util.Locale.getDefault().country
-        Thread({ com.opentune.data.innertube.Innertube.regionOverride = com.opentune.data.UserCountry.quick(applicationContext, languageRegion) }, "startup-country")
+        Thread({
+            val country = com.opentune.data.UserCountry.quick(applicationContext, languageRegion)
+            com.opentune.data.innertube.Innertube.regionOverride = country
+            val season = com.opentune.data.Seasons.at(java.time.LocalDate.now().monthValue, country)
+            com.opentune.ui.components.SeasonNow.country = country
+            com.opentune.ui.components.SeasonNow.known = true
+            runOnUiThread { com.opentune.ui.components.SeasonNow.auto = season }
+        }, "startup-country")
             .apply { isDaemon = true }.start()
         java.util.Locale.setDefault(resources.configuration.locales[0])
         enableEdgeToEdge()
@@ -199,6 +207,9 @@ class MainActivity : ComponentActivity(), PipHost {
                 AppSettings.ui.value.openingAnimation && !AppSettings.ui.value.reduceAnimation
         // A new install's welcome plays the mark itself, over its own page, and opens the gate as
         // it lands: the start-up work waits for it there too.
+        val chosenSeason = AppSettings.ui.value.openingSeason
+        val openingSeason: (() -> com.opentune.data.Season?)? =
+            if (chosenSeason == com.opentune.data.settings.OpeningSeason.LOGO) null else ({ com.opentune.ui.components.SeasonNow.opening(chosenSeason) })
         val openingPlays = opens && AppSettings.ui.value.welcome != WelcomeState.DUE
         if (opens) com.opentune.data.OpeningGate.begin() else com.opentune.data.OpeningGate.skip()
         // Watching the small window reads the player view model; when the opening
@@ -406,6 +417,7 @@ class MainActivity : ComponentActivity(), PipHost {
                                 },
                                 settleAtElapsedMs = com.opentune.data.OpeningTrace.processStartElapsedMs + SETTLE_HOLD_MS,
                                 gateOwnedByCaller = true,
+                                season = openingSeason,
                             )
                         }
                     }

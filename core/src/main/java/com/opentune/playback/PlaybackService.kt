@@ -221,6 +221,7 @@ class PlaybackService : MediaLibraryService() {
     private val tailDsp = DspAudioProcessor()
     private var audioManager: AudioManager? = null
     private val startupSelections = ConcurrentHashMap<String, StartupSelection>()
+    private val startupTokens = java.util.concurrent.atomic.AtomicLong(System.currentTimeMillis())
 
     private var discordJob: Job? = null
 
@@ -530,7 +531,9 @@ class PlaybackService : MediaLibraryService() {
             override fun createMediaSource(mediaItem: MediaItem): MediaSource {
                 val input = mediaItem.localConfiguration?.uri ?: return sources.createMediaSource(mediaItem)
                 if (videoIdOf(input) == null) return sources.createMediaSource(mediaItem)
-                val addonKey = externalStreamKeyOf(input)
+                // Most of a queue: a song's bare address, with nothing in it to read.
+                val bare = input.encodedQuery == null
+                val addonKey = if (bare) null else externalStreamKeyOf(input)
                 val addon = addonKey?.let { ExternalStreams.get(mediaItem.mediaId, it) }?.takeIf { it.addonId != null }
                 if (addon != null) {
                     val http = androidx.media3.datasource.okhttp.OkHttpDataSource.Factory(com.opentune.data.addons.AddonHttp.mediaClient)
@@ -557,9 +560,9 @@ class PlaybackService : MediaLibraryService() {
                         .setFlags(androidx.media3.datasource.cache.CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
                     return FineLoadingSources(data).createMediaSource(mediaItem.buildUpon().setMimeType(addon.mimeType).build())
                 }
-                val uri = withoutStartup(input)
+                val uri = if (bare) input else withoutStartup(input)
                 val id = videoIdOf(uri) ?: return sources.createMediaSource(mediaItem)
-                if (isVideoUri(uri)) {
+                if (!bare && isVideoUri(uri)) {
                     // Video mode: the song's own audio on the rendition it is on
                     // (see audioUriFor — an upgraded song keeps its upgrade under
                     // the picture), chosen by this same factory so its usual
@@ -583,10 +586,10 @@ class PlaybackService : MediaLibraryService() {
                         videoSide, audioSide,
                     )
                 }
-                if (!isYouTubeId(id) || Podcasts.isEpisode(id) || externalStreamKeyOf(uri) != null ||
-                    uri.getQueryParameter("fallback") == "youtube") return sources.createMediaSource(mediaItem)
-                if (!isVideoOnlyUri(uri)) mediaItem.offlineCopy()?.let { return sources.createMediaSource(it) }
-                val token = java.util.UUID.randomUUID().toString()
+                if (!isYouTubeId(id) || Podcasts.isEpisode(id) || !bare && (externalStreamKeyOf(uri) != null ||
+                    uri.getQueryParameter("fallback") == "youtube")) return sources.createMediaSource(mediaItem)
+                if (bare || !isVideoOnlyUri(uri)) mediaItem.offlineCopy()?.let { return sources.createMediaSource(it) }
+                val token = "s${startupTokens.incrementAndGet()}"
                 val tagged = uri.buildUpon().appendQueryParameter("startup", token).build()
                 // Lossless for the song playing now, and for the next two readied ahead with Preload
                 // upcoming songs on (see prefetchAhead): any other song ExoPlayer opens early starts on
@@ -1356,9 +1359,8 @@ class PlaybackService : MediaLibraryService() {
         val player = mediaSession?.player ?: return
         if (player.repeatMode != Player.REPEAT_MODE_ALL || player.shuffleModeEnabled) return
         val tiers = (0 until player.mediaItemCount).map { player.getMediaItemAt(it).queueTier }
-        QueueTimeline.playedUser(tiers, player.currentMediaItemIndex).asReversed().forEach { index ->
-            if (player.getMediaItemAt(index) !in skippedOnSpeaker) player.removeMediaItem(index)
-        }
+        val played = QueueTimeline.playedUser(tiers, player.currentMediaItemIndex).filter { player.getMediaItemAt(it) !in skippedOnSpeaker }
+        QueueTimeline.runs(played).forEach { player.removeMediaItems(it.first, it.last + 1) }
     }
 
     /**
@@ -1409,15 +1411,18 @@ class PlaybackService : MediaLibraryService() {
 
     /** The queue as [QueueStore] keeps it: the songs, each one's part of the queue, the place, shuffle and repeat. */
     private fun savedQueue(player: Player): QueueStore.Saved {
-        val items = (0 until player.mediaItemCount).map { player.getMediaItemAt(it) }
+        // Only the songs that will be kept are read: this runs on the main thread after every song.
+        val kept = QueueStore.window(player.mediaItemCount, player.currentMediaItemIndex)
+        val items = kept.map { player.getMediaItemAt(it) }
+        val index = player.currentMediaItemIndex - kept.first
         val tiers = items.map { it.queueTier }
         return QueueStore.Saved(
-            items.map { SongRef.of(it.toSong()) }, player.currentMediaItemIndex, player.currentPosition,
-            source = items.getOrNull(player.currentMediaItemIndex)?.queueSource ?: items.firstNotNullOfOrNull { it.queueSource },
+            items.map { SongRef.of(it.toSong()) }, index, player.currentPosition,
+            source = items.getOrNull(index)?.queueSource ?: items.firstNotNullOfOrNull { it.queueSource },
             tiers = tiers.takeIf { t -> t.any { it != QueueTier.CONTEXT } },
             shuffle = player.shuffleModeEnabled || CarQueue.shuffling(player),
             mixed = !player.shuffleModeEnabled && CarQueue.shuffling(player),
-            order = CarQueue.order(),
+            order = CarQueue.order()?.let { ids -> if (items.size == player.mediaItemCount) ids else items.mapTo(HashSet()) { it.mediaId }.let { here -> ids.filter { it in here } } },
             places = items.map { it.albumSpot.run { trackNumber?.takeIf { n -> n > 0 } ?: listPosition } }.takeIf { p -> p.any { it != null } },
             repeat = player.repeatMode,
         )
@@ -2680,9 +2685,9 @@ class PlaybackService : MediaLibraryService() {
         if (player.shuffleModeEnabled || player.repeatMode == Player.REPEAT_MODE_ONE) return
         val from = player.currentMediaItemIndex + 2
         if (from >= player.mediaItemCount - 1) return
-        val head = (0 until from).map { player.getMediaItemAt(it).toSong() }
+        if ((from until player.mediaItemCount).count { player.getMediaItemAt(it).queueTier == QueueTier.AUTOPLAY } < 2) return
+        val head = (maxOf(0, from - QueueEngine.ARTIST_GAP) until from).map { player.getMediaItemAt(it).toSong() }
         val tail = (from until player.mediaItemCount).map { player.getMediaItemAt(it).toSong() }
-        if (tail.count { it.queueTier == QueueTier.AUTOPLAY } < 2) return
         val records = History.records.value
         val liked = LibraryStore.liked.value
         steerJob?.cancel()
@@ -2704,10 +2709,10 @@ class PlaybackService : MediaLibraryService() {
                 restyleLead = session.playedThrough.firstOrNull()
                 Log.i(TAG, "The music moved on; replacing ${ahead.size} AutoPlay songs")
                 // Last first, so the places of the ones still to go don't move.
-                for (i in player.mediaItemCount - 1 downTo from) {
-                    val item = player.getMediaItemAt(i)
-                    if (item.queueTier == QueueTier.AUTOPLAY && item.mediaId in droppedAutoplay) player.removeMediaItem(i)
+                val gone = (from until player.mediaItemCount).filter { i ->
+                    player.getMediaItemAt(i).let { it.queueTier == QueueTier.AUTOPLAY && it.mediaId in droppedAutoplay }
                 }
+                QueueTimeline.runs(gone).forEach { player.removeMediaItems(it.first, it.last + 1) }
                 radioJob?.cancel()
                 radioSeed = null
                 extendQueueIfNeeded()
@@ -2716,9 +2721,19 @@ class PlaybackService : MediaLibraryService() {
             if (!skipped) return@launch
             val target = styleTarget(player)
             val order = withContext(Dispatchers.Default) {
-                QueueEngine.steer(tail, com.opentune.data.reco.TasteModel.Taste.now(records, liked), head.takeLast(QueueEngine.ARTIST_GAP), target)
+                QueueEngine.steer(tail, com.opentune.data.reco.TasteModel.Taste.now(records, liked), head, target)
             } ?: return@launch
             if (!unchanged()) return@launch
+            // On the phone the stretch that changed goes back in one change: moved one song at a
+            // time, each move walked through the whole queue, and a skip in a long one froze for
+            // near half a second. None of it is loaded yet: the next song isn't among them.
+            val items = (from until player.mediaItemCount).map(player::getMediaItemAt)
+            val swap = if (player is FadingSessionPlayer) QueueTimeline.reordered(items, order.map { it.videoId }) { it.mediaId } else null
+            if (swap != null) {
+                val (at, moved) = swap
+                if (moved.isNotEmpty()) player.replaceMediaItems(from + at, from + at + moved.size, moved)
+                return@launch
+            }
             // Moved into place one at a time, so each song keeps its item (and what's loaded of it).
             order.forEachIndexed { k, song ->
                 val at = (from + k until player.mediaItemCount).firstOrNull { player.getMediaItemAt(it).mediaId == song.videoId } ?: return@forEachIndexed
@@ -5308,17 +5323,17 @@ class PlaybackService : MediaLibraryService() {
         }
         // On mobile data once is enough: what stopped this song would stop the next. On Wi-Fi it's more likely this file's server.
         if (rendition?.lossless == true && ExternalStreams.onMobileData()) {
-            holdLossless(rendition)
+            holdLossless(rendition, onMobile = true)
             // One still looking for a better file would put the song back up.
             if (!PlaybackRequests.switchingStream) { upgradeJob?.cancel(); NerdStats.onUpgrade(null) }
         }
     }
 
     /** Songs play in normal quality until the connection has been fast for a while (see [LosslessHold]), the next ones too if they were readied on a FLAC. */
-    private fun holdLossless(rendition: ExternalStreams.Rendition?) {
+    private fun holdLossless(rendition: ExternalStreams.Rendition?, onMobile: Boolean) {
         // Where its bitrate isn't known, about what a stereo FLAC of its kind takes.
         val kbps = rendition?.kbps ?: rendition?.sampleRate?.let { rate -> (rate / 1000.0 * (rendition.bits ?: 16) * 2 * 0.65).roundToInt() }
-        LosslessHold.now.begin(kbps)
+        LosslessHold.now.begin(onMobile, kbps)
         Log.i(TAG, "The connection is too slow for lossless; songs play in normal quality until it's steady")
         scope.launch {
             // A blend under way keeps the queue as it is until it's over.
@@ -5374,13 +5389,15 @@ class PlaybackService : MediaLibraryService() {
             if (player.duration > 0 && player.bufferedPosition >= player.duration - 1_000) continue
             // Asked at each look while a lossless song is still coming in, so it's known which it was on when
             // the signal goes; not for any other song, as it takes several calls into Android each time.
-            // On Wi-Fi it's more likely that file's server: another's is tried once it stops (see [watchStall]).
-            if (!ExternalStreams.onMobileData() || rendition.picked) continue
-            if (!draining.look(uri.toString(), player.bufferedPosition - player.currentPosition, player.isLoading)) continue
+            // On Wi-Fi too, at the edge of its reach: there it may also be that file's server, and the hold is soon over.
+            val mobile = ExternalStreams.onMobileData()
+            if (rendition.picked) continue
+            // How it came in on one connection says nothing about the other.
+            if (!draining.look("$mobile $uri", player.bufferedPosition - player.currentPosition, player.isLoading)) continue
             Log.w(TAG, "Lossless stream for $id is running out at ${player.currentPosition}ms; moving to normal quality")
             tooSlowFor = id
             stalls = id to 0
-            holdLossless(rendition)
+            holdLossless(rendition, mobile)
             upgradeJob?.cancel()
             upgradeAsked = false
             NerdStats.onUpgrade(null)

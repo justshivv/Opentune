@@ -63,6 +63,7 @@ import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.ui.draw.drawWithContent
 import com.opentune.data.lyrics.LyricLine
 import com.opentune.data.lyrics.Lyrics
+import com.opentune.data.lyrics.LyricsCredit
 import com.opentune.data.lyrics.LyricsRepository
 import com.opentune.data.lyrics.SongParts
 import com.opentune.data.lyrics.VOICE_SECOND
@@ -147,7 +148,7 @@ internal fun LyricsPane(song: Song, modifier: Modifier = Modifier) {
                 when {
                     loading -> CircularProgressIndicator(Modifier.align(Alignment.Center).size(22.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     lyrics is Lyrics.Synced -> SyncedLyrics(song, lyrics, offset, translated)
-                    lyrics is Lyrics.Plain -> PlainLyrics(lyrics.text, translated)
+                    lyrics is Lyrics.Plain -> PlainLyrics(lyrics.text, translated, lyrics.credit)
                     else -> Column(
                         Modifier.align(Alignment.Center).padding(horizontal = 24.dp).padding(bottom = 60.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -283,6 +284,7 @@ private fun SyncedLyrics(song: Song, lyrics: Lyrics.Synced, offset: Long, transl
             // 25-a-second position updates redraw one row rather than the whole list.
             LyricRow(line, i == active, if (i == active) at else 0L, translated.getOrNull(i), distance = if (active < 0) i + 1 else i - active, blur = blur) { Player.seekTo((line.startMs - offset).coerceAtLeast(0)) }
         }
+        lyrics.credit?.let { c -> item(key = "credit") { UnisonCreditLine(c, MaterialTheme.colorScheme.onSurfaceVariant, Modifier.padding(start = 12.dp, top = 16.dp)) } }
     }
 }
 
@@ -371,7 +373,7 @@ private fun TranslateButton(current: String, last: String) {
 }
 
 @Composable
-private fun PlainLyrics(text: String, translated: List<String?>) {
+private fun PlainLyrics(text: String, translated: List<String?>, credit: LyricsCredit?) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 16.dp)) {
         if (translated.isEmpty()) Text(
             text, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
@@ -384,14 +386,31 @@ private fun PlainLyrics(text: String, translated: List<String?>) {
         }
         Text(
             "These lyrics aren't timed to the song.", style = MaterialTheme.typography.bodySmall, color = Color.Gray,
-            modifier = Modifier.padding(top = 24.dp, bottom = 120.dp),
+            modifier = Modifier.padding(top = 24.dp, bottom = if (credit == null) 120.dp else 4.dp),
         )
+        credit?.let { UnisonCreditLine(it, Color.Gray, Modifier.padding(bottom = 120.dp)) }
     }
 }
 
 private val LYRIC_FADE = androidx.compose.ui.graphics.Brush.verticalGradient(
     0f to Color.Transparent, 0.06f to Color.Black, 0.86f to Color.Black, 1f to Color.Transparent,
 )
+
+/** Unison asks for a link to the song there and one to who submitted its lyrics. */
+@Composable
+private fun UnisonCreditLine(credit: LyricsCredit, color: Color, modifier: Modifier = Modifier) {
+    val uris = androidx.compose.ui.platform.LocalUriHandler.current
+    @Composable fun link(text: String, url: String) = Text(
+        text, color = color, style = MaterialTheme.typography.bodySmall.copy(textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline),
+        modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable { runCatching { uris.openUri(url) } }.padding(vertical = 4.dp),
+    )
+    androidx.compose.foundation.layout.FlowRow(modifier, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        link("Lyrics from Unison", credit.songUrl)
+        val name = credit.submitter
+        val page = credit.submitterUrl
+        if (name != null && page != null) link("submitted by $name", page)
+    }
+}
 
 /** Timed syllables already contain their intended spacing; never insert extra spaces. */
 internal fun lyricDisplayText(line: LyricLine): String =
@@ -448,7 +467,7 @@ internal fun PlayerLyricsPanel(song: Song, modifier: Modifier = Modifier, overri
                 when {
                     shown == 0 -> PlayerLyricsLoading(big)
                     lyrics is Lyrics.Synced -> PlayerSyncedLyrics(song, lyrics, offset, translated, big, maxHeight, blur = !ui.reduceBlur)
-                    lyrics is Lyrics.Plain -> PlayerPlainLyrics(lyrics.text, translated, big)
+                    lyrics is Lyrics.Plain -> PlayerPlainLyrics(lyrics.text, translated, big, lyrics.credit)
                     else -> Column(Modifier.align(Alignment.Center).padding(horizontal = 24.dp).padding(bottom = 40.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         Text("No lyrics for this song", color = Color.White.copy(alpha = 0.85f), style = playerLyricType(22, 28, FontWeight.Bold), textAlign = TextAlign.Center)
                         Text(
@@ -537,6 +556,7 @@ private fun PlayerSyncedLyrics(
                 translation = translated.getOrNull(i), size = size, blur = blur,
             ) { Player.seekTo((line.startMs - offset).coerceAtLeast(0)) }
         }
+        lyrics.credit?.let { c -> item(key = "credit") { UnisonCreditLine(c, Color.White.copy(alpha = 0.55f), Modifier.padding(start = 12.dp, top = 20.dp)) } }
     }
 }
 
@@ -626,7 +646,7 @@ private fun PlayerLyricRow(
 }
 
 @Composable
-private fun PlayerPlainLyrics(text: String, translated: List<String?>, size: androidx.compose.ui.unit.TextUnit) {
+private fun PlayerPlainLyrics(text: String, translated: List<String?>, size: androidx.compose.ui.unit.TextUnit, credit: LyricsCredit?) {
     val style = playerBigLyric(size * 0.75f)
     Column(
         Modifier.fillMaxSize()
@@ -642,8 +662,9 @@ private fun PlayerPlainLyrics(text: String, translated: List<String?>, size: and
         }
         Text(
             "These lyrics aren't timed to the song.", style = playerLyricType(13, 18), color = Color.White.copy(alpha = 0.45f),
-            modifier = Modifier.padding(top = 24.dp, bottom = 120.dp),
+            modifier = Modifier.padding(top = 24.dp, bottom = if (credit == null) 120.dp else 4.dp),
         )
+        credit?.let { UnisonCreditLine(it, Color.White.copy(alpha = 0.55f), Modifier.padding(bottom = 120.dp)) }
     }
 }
 

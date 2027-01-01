@@ -127,6 +127,9 @@ class ReplayScreenshotTest {
         load(records)
     }
 
+    /** Where the story's year starts. Not 1 January: early in January it would hold next to nothing. */
+    private fun aYearAgo() = System.currentTimeMillis() - 365L * 24 * 3_600_000L
+
     private fun record(pick: Int, at: Long): PlayRecord {
         val (title, artist, album) = songs[pick]
         return PlayRecord("v$pick", title, artist, "https://img.test/c$pick", "3:30", album, at, 150_000L + (pick % 3) * 40_000L)
@@ -204,7 +207,7 @@ class ReplayScreenshotTest {
     private fun story(folder: String) {
         listens()
         compose.mainClock.autoAdvance = false
-        val summary = History.replay(History.records.value, ReplayRange.YEAR.since())
+        val summary = History.replay(History.records.value, aYearAgo())
         val count = replayPageCount(summary, ReplayRange.YEAR)
         assertEquals(listOf("intro", "minutes", "top-artist", "top-song", "top-album", "explored", "summary"), replayPageIds(summary, ReplayRange.YEAR))
         compose.setContent {
@@ -249,7 +252,7 @@ class ReplayScreenshotTest {
         listens()
         AppSettings.updateUi { it.copy(reduceAnimation = true) }
         compose.mainClock.autoAdvance = false
-        val summary = History.replay(History.records.value, ReplayRange.YEAR.since())
+        val summary = History.replay(History.records.value, aYearAgo())
         compose.setContent {
             OpenTuneTheme(ThemeSettings(mode = ThemeMode.DARK, dynamicColor = false)) {
                 ReplayStory(summary, ReplayRange.YEAR, onDismiss = {}, onCue = { felt += compose.mainClock.currentTime to it })
@@ -283,7 +286,7 @@ class ReplayScreenshotTest {
         listens()
         AppSettings.updateUi { it.copy(reduceAnimation = true) }
         compose.mainClock.autoAdvance = false
-        val summary = History.replay(History.records.value, ReplayRange.YEAR.since())
+        val summary = History.replay(History.records.value, aYearAgo())
         compose.setContent {
             OpenTuneTheme(ThemeSettings(mode = ThemeMode.DARK, dynamicColor = false)) {
                 ReplayStory(summary, ReplayRange.YEAR, onDismiss = {}, startPage = 1)

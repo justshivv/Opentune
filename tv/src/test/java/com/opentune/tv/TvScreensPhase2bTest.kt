@@ -206,6 +206,31 @@ class TvScreensPhase2bTest {
         compose.onNodeWithContentDescription("Play").assertIsFocused()
     }
 
+    /** The website's picture of Now Playing: a made-up song with a drawn cover, when OPENTUNE_SHOT_ART has one. */
+    @Test fun theWebsitesPicture() {
+        org.junit.Assume.assumeTrue(shotArt?.isDirectory == true)
+        val text = listOf(
+            "One more light on the water", "One more rope to untie", "The last ferry out is leaving", "And it isn't saying goodbye",
+            "Hold the rail, hold the evening", "Let the harbour go small", "We were never good at staying", "We were good at it all",
+        )
+        usePlayer(flowOf(Lyrics.Synced(text.mapIndexed { i, t -> LyricLine(i * 5_000L, i * 5_000L + 4_500, t, emptyList(), false) }, "LRCLIB")))
+        val cover = "https://covers.invalid/ferry.jpg"
+        val song = Song("ferry", "Last Ferry Out", "Halcyon Wick", cover, "4:08", albumName = "Night Crossing")
+        set("_durationMs", 248_000L)
+        set("_queue", listOf(song, albumSong(0), albumSong(1)))
+        set("_currentIndex", 0)
+        set("_isPlaying", true)
+        set("_currentSong", song)
+        setPosition(12_000)
+        knowCoverColors(cover, android.graphics.Color.rgb(22, 52, 92), android.graphics.Color.rgb(92, 132, 176))
+        nav.open(Dest.NowPlaying)
+        show { TvShell(nav) }
+        setPosition(12_000)
+        save("tv-website")
+    }
+
+    private val shotArt = System.getenv("OPENTUNE_SHOT_ART")?.let(::File)
+
     @Test fun theQueueButtonShowsTheQueueOnThePlayingSong() {
         usePlayer(flowOf(words))
         playing(2, at = 70_000)
@@ -343,6 +368,7 @@ class TvScreensPhase2bTest {
 
     /** A plain two-tone square standing in for a cover, its colours from the URL. */
     private fun fakeArt(url: String): coil3.Image {
+        shotArt?.resolve(url.substringAfterLast('/'))?.takeIf { it.isFile }?.let { return android.graphics.BitmapFactory.decodeFile(it.path).asImage() }
         val (back, dot) = artColors(url)
         val bitmap = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888)
         val canvas = android.graphics.Canvas(bitmap)

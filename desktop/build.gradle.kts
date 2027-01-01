@@ -36,6 +36,7 @@ val sharedFromCore = listOf(
     "com/opentune/data/AppLog.kt",
     "com/opentune/data/TrackIds.kt",
     "com/opentune/data/UnmeteredNetwork.kt",
+    "com/opentune/data/Seasons.kt",
     "com/opentune/data/settings/AppSettings.kt",
     // Output kinds, for the setting that keeps FLAC off a phone's speaker (never true on a desktop).
     "com/opentune/playback/AudioOutputs.kt",
@@ -58,6 +59,7 @@ val sharedFromCore = listOf(
     "com/opentune/data/covers/ArtistSignatures.kt",
     // Lyrics from every source the phone asks, without the romanizer (Android's ICU).
     "com/opentune/data/lyrics/LyricsRepository.kt",
+    "com/opentune/data/lyrics/LyricsFile.kt",
     "com/opentune/data/lyrics/LyricsMemoryCache.kt",
     // Lyrics kept between launches, and the one-time tips (the dock's Search orb points one out).
     "com/opentune/data/lyrics/LyricsDisk.kt",

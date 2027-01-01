@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
@@ -72,7 +73,8 @@ class PlaylistToolsScreenshotTest {
         } } }
         compose.mainClock.advanceTimeBy(2_000)
         compose.onNodeWithText("Husn").performTouchInput { longClick() }
-        compose.mainClock.advanceTimeBy(1_000)
+        // On a busy machine the menu can take longer to come than the clock is moved on.
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("Select").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Select").performClick()
         compose.mainClock.advanceTimeBy(1_000)
         compose.onNodeWithText("Blinding Lights").performClick()

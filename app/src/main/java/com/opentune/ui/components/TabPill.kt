@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.size
@@ -30,6 +31,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.semantics
@@ -119,6 +121,9 @@ fun TabPillBar(
     onOpenSettings: () -> Unit,
     reduceMotion: Boolean,
     modifier: Modifier = Modifier,
+    /** Santa looks over the account button; [santaStill] keeps him from waving. */
+    santa: Boolean = false,
+    santaStill: Boolean = reduceMotion,
 ) {
     // Until the page now showing has said what it wants (a frame after it arrives), the
     // buttons stay as they were, rather than shrinking to nothing and back.
@@ -161,8 +166,21 @@ fun TabPillBar(
                 }
             }
         }
+        // Beside the pill, not in it: its rounded glass would cut him off, and so would its fade.
+        if (santa && visible && spec != null) {
+            Santa(
+                still = santaStill,
+                Modifier.align(Alignment.TopEnd).windowInsetsPadding(WindowInsets.statusBars).padding(end = 19.dp)
+                    .offset(y = SANTA_LIFT)
+                    // He ducks out of the way as the pill grows into the account card.
+                    .graphicsLayer { alpha = 1f - (morph.progress.value * 5f).coerceIn(0f, 1f) },
+            )
+        }
     }
 }
+
+/** How far into the status bar's own room Santa's hat reaches. */
+private val SANTA_LIFT = (-3).dp
 
 const val TAB_PILL_TAG = "tab-pill"
 private val PILL_INSET = 2.dp

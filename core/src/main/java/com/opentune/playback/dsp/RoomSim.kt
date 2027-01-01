@@ -131,7 +131,7 @@ internal class RoomSim(
     private val pinnaNotch = Array(2) { PinnaFilter() }
     private val echoTone = FloatArray(2)
     private val tailEngine: TailEngine? = if (placementOnly) null else TailEngine(sampleRate)
-    private var sinceTailShape = TAIL_SHAPE_EVERY
+    private var sinceTailShape = TAIL_SHAPE_EVERY - 1
 
     // Where the sound is heard from now, gliding toward the placed spot.
     private var azimuth = 0f
@@ -154,7 +154,7 @@ internal class RoomSim(
     // instead of on every frame; between refreshes the coefficients
     // stand, and a refresh steps them by less than the glide moved
     // in that span, far under a click.
-    private var sinceCoeff = COEFF_EVERY
+    private var sinceCoeff = COEFF_EVERY - 1
     private var coeffPlaced: Boolean? = null
     private var coeffSide = 0f
     private var coeffLag = 0f
@@ -168,8 +168,23 @@ internal class RoomSim(
     private var coeffAirMix = 0f
     private var coeffEchoLevel = 0f
     private var coeffTone = 0f
-    private var coeffPreDelay = 1f
-    private val tapDelays = FloatArray(TAP_MS.size)
+
+    // The echoes' and pre-delay's read points: whole samples back, and the rest.
+    private val tapWhole = IntArray(TAP_MS.size)
+    private val tapFrac = FloatArray(TAP_MS.size)
+    private var preDelayWhole = 1
+    private var preDelayFrac = 0f
+
+    /**
+     * True once the glide to [settledFor] has run out and everything
+     * drawn from it stands. Until the room is asked to move again,
+     * working it out would give the same figures frame after frame.
+     */
+    private var settled = false
+    private var settledFor: RoomParams? = null
+
+    /** Frames gone by settled (whole rounds left out), so the refreshes below keep their pace once the room moves again. */
+    private var stood = 0
 
     /**
      * Moves [frame] (stereo, in place) into the room at [params].
@@ -186,8 +201,8 @@ internal class RoomSim(
         // A non-finite sample is silence for that frame, never state:
         // the rings, tone poles and tail below would otherwise carry
         // it forever, and the room would stay silent for the song.
-        if (!frame[0].isFinite()) frame[0] = 0f
-        if (!frame[1].isFinite()) frame[1] = 0f
+        if (!frame[0].isSound()) frame[0] = 0f
+        if (!frame[1].isSound()) frame[1] = 0f
         if (!started) {
             // First sample after switching on: start at the placed spot,
             // not glide in from wherever the last song left it.
@@ -200,37 +215,7 @@ internal class RoomSim(
             if (!placementOnly) shapeTail()
             started = true
         }
-        azimuth += (params.azimuth - azimuth) * glide
-        front += (params.front - front) * glide
-        distance += (params.distance - distance) * glide
-        elevation += (params.elevation - elevation) * glide
-        wet += (params.wet - wet) * glide
-        size += (params.size - size) * glide
-        damping += (params.damping - damping) * glide
-        decay += (params.decay - decay) * glide
-        tail += (params.tail - tail) * glide
-        preDelayMs += (params.preDelayMs.coerceIn(0f, 100f) - preDelayMs) * glide
-        val placedTarget = if (params.placed) 1f else 0f
-        placedMix += (placedTarget - placedMix) * glide
-        if (kotlin.math.abs(placedTarget - placedMix) < 0.0001f) placedMix = placedTarget
-        // The tail's shape follows the gliding room, reshaped at block
-        // pace and only while it is actually moving, never per sample.
-        if (!placementOnly && ++sinceTailShape >= TAIL_SHAPE_EVERY) {
-            sinceTailShape = 0
-            shapeTail()
-        }
-        if (++sinceCoeff >= COEFF_EVERY || coeffPlaced != params.placed) {
-            sinceCoeff = 0
-            coeffPlaced = params.placed
-            refreshCoefficients()
-        }
-        // Taps and pre-delay are linear in the gliding size and
-        // pre-delay, so they follow every frame and are read
-        // fractionally instead of stepping at the coefficient refresh.
-        for (i in TAP_MS.indices) {
-            tapDelays[i] = TAP_MS[i] * size * sampleRate / 1000f
-        }
-        coeffPreDelay = (preDelayMs + 10f * size) * sampleRate / 1000f
+        if (!settled || params !== settledFor) move(params) else stood = (stood + 1) % TAIL_SHAPE_EVERY
 
         // The direct sound. Placed, it is mostly one voice standing in
         // the room, a little stereo kept, and the ear cues below move
@@ -304,13 +289,13 @@ internal class RoomSim(
             outL = frame[0] + (placedL - frame[0]) * placedMix
             outR = frame[1] + (placedR - frame[1]) * placedMix
         }
-        earAt = (earAt + 1) % earSlots
+        if (++earAt == earSlots) earAt = 0
         if (placementOnly) {
             // A placement engine stands beside a wet-only send: it
             // carries the direct term alone, the dry lane of a mixer.
             frame[0] = outL
             frame[1] = outR
-            if (!frame[0].isFinite() || !frame[1].isFinite()) {
+            if (!frame[0].isSound() || !frame[1].isSound()) {
                 reset()
                 frame[0] = 0f
                 frame[1] = 0f
@@ -327,11 +312,15 @@ internal class RoomSim(
         room[1][roomAt] = frame[1] + (mono - frame[1]) * placedMix
         var echoL = 0f
         var echoR = 0f
-        for (i in TAP_MS.indices) {
-            val v = readRoom(i % 2, tapDelays[i]) * TAP_GAINS[i] * coeffEchoLevel
-            if (i % 2 == 0) echoL += v else echoR += v
+        val roomL = room[0]
+        val roomR = room[1]
+        val gains = TAP_GAINS
+        val echoLevel = coeffEchoLevel
+        for (i in 0 until gains.size step 2) {
+            echoL += roomL.between(0, roomSlots, roomAt - tapWhole[i], tapFrac[i]) * gains[i] * echoLevel
+            echoR += roomR.between(0, roomSlots, roomAt - tapWhole[i + 1], tapFrac[i + 1]) * gains[i + 1] * echoLevel
         }
-        roomAt = (roomAt + 1) % roomSlots
+        if (++roomAt == roomSlots) roomAt = 0
         val tone = coeffTone
         echoTone[0] += tone * (echoL - echoTone[0])
         echoTone[1] += tone * (echoR - echoTone[1])
@@ -342,7 +331,11 @@ internal class RoomSim(
         // placed is the one voice again, exactly as before. The early
         // echoes pass through the engine's allpass diffusers on their
         // way out, so the taps arrive smeared instead of discrete.
-        val feed = (readRoom(0, coeffPreDelay) + readRoom(1, coeffPreDelay)) * 0.5f
+        val feed =
+            (
+                roomL.between(0, roomSlots, roomAt - preDelayWhole, preDelayFrac) +
+                    roomR.between(0, roomSlots, roomAt - preDelayWhole, preDelayFrac)
+            ) * 0.5f
         val tail = tailEngine ?: return
         tail.process(feed)
 
@@ -350,7 +343,7 @@ internal class RoomSim(
         val wetR = tail.diffuse(1, echoTone[1]) + tail.wetRight
         frame[0] = if (wetOnly) wetL else outL + wetL
         frame[1] = if (wetOnly) wetR else outR + wetR
-        if (!frame[0].isFinite() || !frame[1].isFinite()) {
+        if (!frame[0].isSound() || !frame[1].isSound()) {
             // Something inside went non-finite anyway — a gliding
             // parameter, a tone pole: this frame is silence and the
             // engine starts clean on the next, rather than ringing
@@ -360,6 +353,63 @@ internal class RoomSim(
             frame[1] = 0f
         }
     }
+
+    /** Glides every parameter one frame toward [params] and refreshes what is drawn from them. */
+    private fun move(params: RoomParams) {
+        val preDelay = params.preDelayMs.coerceIn(0f, 100f)
+        val placedTarget = if (params.placed) 1f else 0f
+        var moved = params.placed != coeffPlaced
+        fun glided(
+            from: Float,
+            to: Float,
+        ): Float {
+            val now = from + (to - from) * glide
+            if (now != from) moved = true
+            return now
+        }
+        azimuth = glided(azimuth, params.azimuth)
+        front = glided(front, params.front)
+        distance = glided(distance, params.distance)
+        elevation = glided(elevation, params.elevation)
+        wet = glided(wet, params.wet)
+        size = glided(size, params.size)
+        damping = glided(damping, params.damping)
+        decay = glided(decay, params.decay)
+        tail = glided(tail, params.tail)
+        preDelayMs = glided(preDelayMs, preDelay)
+        placedMix = glided(placedMix, placedTarget)
+        if (abs(placedTarget - placedMix) < 0.0001f) placedMix = placedTarget
+        settled = !moved
+        settledFor = params
+        // The tail's shape follows the gliding room, reshaped at block
+        // pace and only while it is actually moving, never per sample.
+        // A glide's last frame refreshes both, so what stands is its end.
+        sinceTailShape = (sinceTailShape + stood) % TAIL_SHAPE_EVERY + 1
+        sinceCoeff = (sinceCoeff + stood) % COEFF_EVERY + 1
+        stood = 0
+        if (!placementOnly && (sinceTailShape == TAIL_SHAPE_EVERY || settled)) shapeTail()
+        if (coeffPlaced != params.placed) {
+            coeffPlaced = params.placed
+            sinceCoeff = 0
+            refreshCoefficients()
+        } else if (sinceCoeff == COEFF_EVERY || settled) {
+            refreshCoefficients()
+        }
+        // Taps and pre-delay are linear in the gliding size and
+        // pre-delay, so they follow every frame and are read
+        // fractionally instead of stepping at the coefficient refresh.
+        for (i in TAP_MS.indices) {
+            val lag = roomLag(TAP_MS[i] * size * sampleRate / 1000f)
+            tapWhole[i] = lag.toInt()
+            tapFrac[i] = lag - tapWhole[i]
+        }
+        val lag = roomLag((preDelayMs + 10f * size) * sampleRate / 1000f)
+        preDelayWhole = lag.toInt()
+        preDelayFrac = lag - preDelayWhole
+    }
+
+    /** A lag the room's ring can answer; one that is no number at all reads the newest sample. */
+    private fun roomLag(lag: Float): Float = if (lag >= 1f) minOf(lag, (roomSlots - 2).toFloat()) else 1f
 
     /**
      * Works out the placed cues and echo geometry from the gliding
@@ -410,21 +460,7 @@ internal class RoomSim(
     /** The ear's ring [lag] samples back, read between samples so a moving lag never clicks. */
     private fun readEar(channel: Int, lag: Float): Float {
         val whole = lag.toInt().coerceIn(0, earSlots - 2)
-        val frac = lag - whole
-        val a = ear[channel][(earAt - whole + earSlots) % earSlots]
-        val b = ear[channel][(earAt - whole - 1 + earSlots) % earSlots]
-        return a + (b - a) * frac
-    }
-
-    /** The room's ring [lag] samples back, read between samples so moving taps and pre-delay never click. */
-    private fun readRoom(channel: Int, lag: Float): Float {
-        val clamped = lag.coerceIn(1f, (roomSlots - 2).toFloat())
-        val whole = clamped.toInt()
-        val frac = clamped - whole
-        val ring = room[channel]
-        val a = ring[(roomAt - whole + roomSlots) % roomSlots]
-        val b = ring[(roomAt - whole - 1 + roomSlots) % roomSlots]
-        return a + (b - a) * frac
+        return ear[channel].between(0, earSlots, earAt - whole, lag - whole)
     }
 
     fun reset() {
@@ -434,11 +470,14 @@ internal class RoomSim(
         pinnaNotch.forEach { it.reset() }
         tailEngine?.reset()
         started = false
-        sinceCoeff = COEFF_EVERY
+        settled = false
+        settledFor = null
+        stood = 0
+        sinceCoeff = COEFF_EVERY - 1
         coeffPlaced = null
         placedMix = 0f
         preDelayMs = 20f
-        sinceTailShape = TAIL_SHAPE_EVERY
+        sinceTailShape = TAIL_SHAPE_EVERY - 1
     }
 
     /** A swept pinna notch filter for 3D elevation and front/back HRTF spectral cues. */
@@ -451,7 +490,7 @@ internal class RoomSim(
             val y = b0 * xd + z1
             z1 = b1 * xd - a1 * y + z2
             z2 = b2 * xd - a2 * y
-            if (!y.isFinite() || !z1.isFinite() || !z2.isFinite()) {
+            if (!(abs(y) + abs(z1) + abs(z2) <= Double.MAX_VALUE)) {
                 reset()
                 return 0f
             }

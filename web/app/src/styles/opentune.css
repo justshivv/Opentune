@@ -1,9 +1,11 @@
-/* OpenTune's shared visual language: warm tonal surfaces, artwork accents,
+@import './font.css';
+
+/* NepTune's shared visual language: the website's neutral surfaces and coral, artwork accents,
    generous rounded artwork, solid full-player controls and a glass mini-player. */
 @layer base {
   :root {
-    --ot-seed: #e53935;
-    --ot-accent-choice: #e53935;
+    --ot-seed: #ff6b57;
+    --ot-accent-choice: #ff6b57;
     --radius-artwork-small: 12px;
     --radius-artwork-medium: 20px;
     --radius-artwork-large: 28px;
@@ -18,38 +20,38 @@
   }
   :root[data-appearance='light'] {
     color-scheme: light;
-    --pageBG: color-mix(in srgb, var(--ot-seed) 3%, #fffaf6);
-    --pageBG-rgb: 255, 250, 246;
-    --systemPrimary: #201a19;
-    --systemSecondary: #655854;
-    --systemTertiary: #776764;
-    --systemQuaternary: #38241d24;
-    --systemQuinary: #38241d0b;
-    --keyColor: color-mix(in srgb, var(--ot-seed) 65%, #44211b);
-    --keyColor-rgb: 120, 57, 50;
-    --glassMaterialBackground: #fffaf6bf;
-    --glassMaterialShadowColor: #44211b20;
+    --pageBG: color-mix(in srgb, var(--ot-seed) 1.5%, #fafafc);
+    --pageBG-rgb: 250, 250, 252;
+    --systemPrimary: #15151a;
+    --systemSecondary: #585864;
+    --systemTertiary: #6b6b78;
+    --systemQuaternary: #15151f24;
+    --systemQuinary: #15151f0b;
+    --keyColor: color-mix(in srgb, var(--ot-seed) 62%, #3a0d05);
+    --keyColor-rgb: 196, 50, 30;
+    --glassMaterialBackground: #fafafcbf;
+    --glassMaterialShadowColor: #15151f20;
     --glassMaterialInnerStroke: #fff;
     --glassMaterialInnerStrokeAlpha: .5;
-    --systemStandardThinMaterialSover: #fffaf6bc;
-    --systemStandardThickMaterialSover: #fffaf6ed;
-    --systemHeaderMaterialSover: #fffaf6eb;
+    --systemStandardThinMaterialSover: #fafafcbc;
+    --systemStandardThickMaterialSover: #fafafced;
+    --systemHeaderMaterialSover: #fafafceb;
     --navSidebarSelectedState: color-mix(in srgb, var(--ot-seed) 14%, transparent);
-    --tracklistHoverColor: #38241d0c;
-    --shelfBG: #38241d08;
-    --opaqueShelfBG: #f0e8e3;
-    --footerBg: #f0e8e3;
-    --genericJoeColor: #e8ded8;
-    --labelDivider: #38241d1f;
-    --vibrantDivider: #38241d30;
-    --searchBarBorderColor: #38241d28;
-    --segmentedControlBG: #38241d12;
-    --segmentedControlSelectedBG: #fffaf6;
-    --button-pill-color: #fffaf6;
-    --button-pill-background-color: #30201c;
-    --containerInnerStroke: #38241d;
+    --tracklistHoverColor: #15151f0c;
+    --shelfBG: #15151f08;
+    --opaqueShelfBG: #f0f0f4;
+    --footerBg: #f0f0f4;
+    --genericJoeColor: #e4e4ea;
+    --labelDivider: #15151f1f;
+    --vibrantDivider: #15151f30;
+    --searchBarBorderColor: #15151f28;
+    --segmentedControlBG: #15151f12;
+    --segmentedControlSelectedBG: #fafafc;
+    --button-pill-color: #fafafc;
+    --button-pill-background-color: #15151a;
+    --containerInnerStroke: #15151f;
     --containerInnerStrokeAlpha: .12;
-    --skeleton-fill: #38241d10;
+    --skeleton-fill: #15151f10;
     --skeleton-shimmer: #ffffff88;
     --systemRed: #ff3b30;
     --systemGreen: #28cd41;
@@ -65,35 +67,35 @@
   }
   :root[data-appearance='dark'] {
     color-scheme: dark;
-    --pageBG: color-mix(in srgb, var(--ot-seed) 4%, #11100f);
-    --pageBG-rgb: 17, 16, 15;
-    --systemPrimary: #f6ede9;
-    --systemSecondary: #c9bdb7;
-    --systemTertiary: #a99891;
+    --pageBG: color-mix(in srgb, var(--ot-seed) 3%, #0b0b0f);
+    --pageBG-rgb: 11, 11, 15;
+    --systemPrimary: #f6f6f8;
+    --systemSecondary: #c6c6d0;
+    --systemTertiary: #9c9caa;
     --systemQuaternary: #ffffff24;
     --systemQuinary: #ffffff0d;
-    --keyColor: color-mix(in srgb, var(--ot-seed) 32%, #ffe0d5);
-    --keyColor-rgb: 255, 183, 165;
-    --glassMaterialBackground: #272322ae;
+    --keyColor: color-mix(in srgb, var(--ot-seed) 55%, #ffe9e4);
+    --keyColor-rgb: 255, 157, 141;
+    --glassMaterialBackground: #22222aae;
     --glassMaterialShadowColor: #00000060;
     --glassMaterialInnerStroke: #fff;
     --glassMaterialInnerStrokeAlpha: .22;
-    --systemStandardThinMaterialSover: #201c1aaf;
-    --systemStandardThickMaterialSover: #201c1aed;
-    --systemHeaderMaterialSover: #171412eb;
+    --systemStandardThinMaterialSover: #1a1a20af;
+    --systemStandardThickMaterialSover: #1a1a20ed;
+    --systemHeaderMaterialSover: #111116eb;
     --navSidebarSelectedState: color-mix(in srgb, var(--keyColor) 17%, transparent);
     --tracklistHoverColor: #ffffff0f;
     --shelfBG: #ffffff08;
-    --opaqueShelfBG: #211d1b;
-    --footerBg: #211d1b;
-    --genericJoeColor: #302927;
+    --opaqueShelfBG: #19191f;
+    --footerBg: #19191f;
+    --genericJoeColor: #2a2a32;
     --labelDivider: #ffffff1c;
     --vibrantDivider: #ffffff30;
     --searchBarBorderColor: #ffffff28;
     --segmentedControlBG: #ffffff16;
-    --segmentedControlSelectedBG: #51433d;
-    --button-pill-color: #211511;
-    --button-pill-background-color: #f6ede9;
+    --segmentedControlSelectedBG: #45454f;
+    --button-pill-color: #111116;
+    --button-pill-background-color: #f6f6f8;
     --containerInnerStroke: #fff;
     --containerInnerStrokeAlpha: .2;
     --skeleton-fill: #ffffff12;
@@ -111,6 +113,11 @@
     --dialogShadowColor: #0000008c;
   }
   :root[data-appearance='dark'][data-black='true'] { --pageBG: #000; --pageBG-rgb: 0,0,0; }
+  /* The key colour keeps the accent's own hue, at a lightness that reads as text on the page. */
+  @supports (color: oklch(from red l c h)) {
+    :root[data-appearance='light'] { --keyColor: oklch(from var(--ot-seed) min(l, .54) c h); }
+    :root[data-appearance='dark'] { --keyColor: oklch(from var(--ot-seed) max(l, .76) min(c, .15) h); }
+  }
   /* Fills under white text: dark mode's key color is too pale for that, so they use a deeper seed. */
   :root[data-appearance='light'] { --keyColorBG: var(--keyColor); }
   :root[data-appearance='dark'] { --keyColorBG: color-mix(in srgb, var(--ot-seed) 82%, #000); }
@@ -378,7 +385,7 @@
 
 /* Album and playlist headers: the cover blurred into a wash of its own colours behind the header,
    fading into the page below it. Drawn from a 60px copy; at this blur nothing finer would show. */
-.ot-wash { position: absolute; inset: 0 0 -140px; z-index: -1; overflow: hidden; pointer-events: none; opacity: 0; transition: opacity .8s var(--ot-ease-emph); -webkit-mask-image: linear-gradient(180deg, #000 25%, transparent); mask-image: linear-gradient(180deg, #000 25%, transparent); }
+.ot-wash { position: absolute; inset: calc(-1 * var(--title-bar-height)) 0 -140px; z-index: -1; overflow: hidden; pointer-events: none; opacity: 0; transition: opacity .8s var(--ot-ease-emph); -webkit-mask-image: linear-gradient(180deg, #000 25%, transparent); mask-image: linear-gradient(180deg, #000 25%, transparent); }
 .ot-wash[data-loaded] { opacity: .75; }
 :root[data-appearance='light'] .ot-wash[data-loaded] { opacity: .5; }
 .ot-wash img { position: absolute; left: -20%; top: -50%; width: 140%; max-width: none; height: 200%; object-fit: cover; filter: blur(72px) saturate(1.8); }

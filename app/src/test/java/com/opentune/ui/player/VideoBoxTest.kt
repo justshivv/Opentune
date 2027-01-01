@@ -64,9 +64,13 @@ import org.robolectric.annotation.GraphicsMode
 class VideoBoxTest {
     @get:Rule val compose = createAndroidComposeRule<androidx.activity.ComponentActivity>()
 
+    @org.junit.After fun glassBack() = AppSettings.updateUi { it.copy(reduceBlur = false) }
+
     @Before fun setUp() {
         val context = ApplicationProvider.getApplicationContext<Application>()
         AppSettings.init(context)
+        // The pictures here are drawn in software, which can't run the Song | Video switch's glass shaders.
+        AppSettings.updateUi { it.copy(reduceBlur = true) }
         LibraryStore.init(context)
         PlayerMorph.playerCover = null
         PlayerMorph.lastPlayerCover = null

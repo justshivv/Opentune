@@ -100,7 +100,7 @@ function Dialog() {
           {!bridge && 'This window can’t make a code right now. Close it and try again in a moment.'}
           {bridge && (state === null || state.step === 'idle') && 'Making a code…'}
           {state?.step === 'code' &&
-            `On your phone, open NepTune, go to Settings, then Link a device, then Computer, and scan this code. Approve it on the phone, and tick Last.fm there to bring that sign-in too. Both must be on the same network; the code lasts two minutes. This computer is at ${state.host}.`}
+            `On your Android phone, open NepTune, go to Settings, then Link a device, then Computer, and scan this code. Approve it on the phone, and tick Last.fm there to bring that sign-in too. Both must be on the same network; the code lasts two minutes. This computer is at ${state.host}. NepTune on iPhone can’t scan this code yet.`}
           {state?.step === 'done' &&
             (state.lastfm
               ? 'Signed in. Your YouTube Music account and your Last.fm sign-in are on this computer.'

@@ -10,13 +10,14 @@
   (() => {
     const np = $("np"), hero = $("hero");
     if (!np || !hero) return;
+    // Made-up songs, with artwork drawn for this page.
     const SONGS = [
-      { id: "weeknd", t: "Blinding Lights", a: "The Weeknd", alt: "The cover of After Hours by The Weeknd", c: ["#b3122a", "#d08a2e", "#5a1a2a"], at: 64, q: "Hi-Res Lossless · 24-bit/48 kHz", hr: 1 },
-      { id: "aerluc", t: "Tell Me Something I Don't Know", a: "aerluc", alt: "The cover of Tell Me Something I Don't Know by aerluc", c: ["#a9ba3d", "#cfd38b", "#23261c"], at: 58, q: "Lossless · 16-bit/44.1 kHz" },
-      { id: "aujla", t: "Softly", a: "Karan Aujla", alt: "The cover of Making Memories by Karan Aujla", c: ["#7d5bd1", "#c8876a", "#2f2466"], at: 47, q: "Lossless · 16-bit/44.1 kHz" },
-      { id: "rockstar", t: "Kun Faya Kun", a: "A.R. Rahman", alt: "The cover of the Rockstar soundtrack", c: ["#e2532f", "#f0a03a", "#8a1c22"], at: 92, q: "Hi-Res Lossless · 24-bit/48 kHz", hr: 1 },
-      { id: "sza", t: "Kill Bill", a: "SZA", alt: "The cover of SOS by SZA", c: ["#1f6fb5", "#3fb0c8", "#0b3f86"], at: 31, q: "Lossless · 16-bit/44.1 kHz" },
-      { id: "dualipa", t: "Future Nostalgia", a: "Dua Lipa", alt: "The cover of Future Nostalgia by Dua Lipa", c: ["#d99a3a", "#c2453a", "#1f6a5c"], at: 75, q: "Hi-Res Lossless · 24-bit/48 kHz", hr: 1 },
+      { id: "dunes", t: "Low Sun", a: "Ona Verrel", alt: "The cover of Low Sun: a pale sun going down behind red dunes", c: ["#b3402c", "#ff9a52", "#4a1430"], at: 64, q: "Hi-Res Lossless · 24-bit/48 kHz", hr: 1 },
+      { id: "ferry", t: "Last Ferry Out", a: "Halcyon Wick", alt: "The cover of Last Ferry Out: a lit ferry crossing a moonlit sea", c: ["#14507f", "#7fb4dc", "#08223c"], at: 58, q: "Lossless · 16-bit/44.1 kHz" },
+      { id: "marigold", t: "Marigold Road", a: "Tara Ninth", alt: "The cover of Marigold Road: strings of orange and yellow marigolds", c: ["#a3173f", "#ff9a1f", "#4a0a26"], at: 47, q: "Lossless · 16-bit/44.1 kHz" },
+      { id: "glass", t: "Glasshouse", a: "Juno Ashgrove", alt: "The cover of Glasshouse: leaves cut from green and orange paper", c: ["#2f7d58", "#c9d98a", "#0e2a22"], at: 92, q: "Hi-Res Lossless · 24-bit/48 kHz", hr: 1 },
+      { id: "moons", t: "Paper Moons", a: "Low Orbit Choir", alt: "The cover of Paper Moons: the moon's phases around rings of violet paper", c: ["#5b3fc0", "#b79bf5", "#1f1350"], at: 31, q: "Lossless · 16-bit/44.1 kHz" },
+      { id: "kites", t: "Let It Climb", a: "The Kite Hours", alt: "The cover of Let It Climb: bright kites in a blue sky", c: ["#1c86c9", "#ffce3a", "#0c4a78"], at: 75, q: "Hi-Res Lossless · 24-bit/48 kHz", hr: 1 },
     ];
     const LENGTH = 200, EVERY = 4800;
     const art = $("np-art"), title = $("np-title"), artist = $("np-artist"), fill = $("np-fill"), now = $("np-now"), left = $("np-left"), play = $("np-play");
@@ -60,9 +61,8 @@
         if (sh) sh.replaceWith(sh.cloneNode(true));
       }, 160);
       pos = song.at;
-      paint();
-    cover(1);
-      cover(at + 1 < SONGS.length ? at + 1 : 0);
+        paint();
+      cover((at + 1) % SONGS.length);
     }
     const schedule = () => {
       clearInterval(timer);
@@ -89,11 +89,69 @@
     schedule();
   })();
 
-  /* Header: a little more solid once the page has moved. */
-  const nav = $("nav");
-  const onScroll = () => nav.classList.toggle("scrolled", scrollY > 8);
-  addEventListener("scroll", onScroll, { passive: true });
-  onScroll();
+  /* The lyrics can be stopped: they loop for as long as the page is open. */
+  const lyricsBtn = $("lyricsBtn");
+  if (lyricsBtn) lyricsBtn.addEventListener("click", () => {
+    const paused = lyricsBtn.parentElement.classList.toggle("paused");
+    lyricsBtn.setAttribute("aria-pressed", String(paused));
+    lyricsBtn.lastElementChild.textContent = paused ? "Play the lyrics" : "Pause the lyrics";
+  });
+
+  /* The download buttons name the device the page is open on. What the browser can't tell for
+     certain (a Mac's chip, outside Chromium) goes to that device's row, where both builds are. */
+  const DEVICES = {
+    android: { label: "Download for Android", row: "download", file: "arm64" },
+    tv: { label: "Get it for your TV", row: "get-tv" },
+    windows: { label: "Download for Windows", row: "get-computer", file: "windows" },
+    mac: { label: "Get it for Mac", row: "get-computer" },
+    linux: { label: "Get it for Linux", row: "get-computer" },
+    iphone: { label: "Get it for iPhone", row: "get-iphone" },
+    ipad: { label: "Get it for iPad", row: "get-iphone" },
+  };
+  const device = (() => {
+    const ua = navigator.userAgent, platform = navigator.platform || "";
+    if (/Android TV|GoogleTV|Google TV|BRAVIA|\bAFT\w/i.test(ua)) return "tv";
+    if (/Android/i.test(ua)) return "android";
+    if (/iPhone|iPod/.test(ua)) return "iphone";
+    // An iPad says it's a Mac, but a Mac has no touch screen.
+    if (/iPad/.test(ua) || (platform === "MacIntel" && navigator.maxTouchPoints > 1)) return "ipad";
+    if (/CrOS/.test(ua)) return null;
+    if (/Windows/.test(ua)) return "windows";
+    if (/Macintosh/.test(ua)) return "mac";
+    return /Linux|X11/.test(ua) ? "linux" : null;
+  })();
+  const get = device && { ...DEVICES[device] };
+  const files = {};
+  // A 32-bit phone can't install the 64-bit build.
+  if (device === "android" && /armv7|i686/.test(navigator.platform || "")) get.file = "universal";
+  function aimButtons() {
+    if (!get) return;
+    const file = get.file && files[get.file];
+    document.querySelectorAll("[data-get-row]").forEach((a) => { a.href = "#" + get.row; });
+    document.querySelectorAll("[data-get]").forEach((a) => {
+      a.href = file ? file.browser_download_url : "#" + get.row;
+      a.querySelector("[data-get-label]").textContent = get.label;
+      const size = a.querySelector("[data-get-size]");
+      if (size) { size.hidden = !(file && file.size); if (file && file.size) size.textContent = mb(file.size); }
+    });
+  }
+  if (get) {
+    const row = $(get.row);
+    if (row && row.tagName === "LI") row.classList.add("yours");
+    // The extension doesn't exist for phones and TVs, so the browser player can't be offered there.
+    if (["android", "iphone", "ipad", "tv"].includes(device)) document.querySelectorAll("[data-browser]").forEach((a) => {
+      a.href = "#everywhere";
+      a.textContent = "Every device";
+    });
+    // Chromium can say which processor a computer has.
+    const uad = navigator.userAgentData;
+    if ((device === "mac" || device === "windows") && uad && uad.getHighEntropyValues) uad.getHighEntropyValues(["architecture"]).then(({ architecture }) => {
+      if (!architecture) return;
+      if (device === "mac") { get.file = architecture === "arm" ? "mac-arm" : "mac-intel"; get.label = "Download for Mac"; }
+      else if (architecture === "arm") get.file = "windows-arm";
+      aimButtons();
+    }).catch(() => {});
+  }
 
   /* Releases. releases.json is written next to this page each time the site deploys, and
      the site deploys after every release, so it names the newest build without an edit.
@@ -113,16 +171,31 @@
     return (rel.body || "").split("\n").map((l) => l.trim()).filter((l) => /^[-*•] /.test(l))
       .map(cleanNote).filter(Boolean).slice(0, 4);
   };
-  const apkOf = (rel) => {
-    const assets = rel.assets || [];
-    return assets.find((a) => /universal\.apk$/.test(a.name)) || assets.find((a) => /\.apk$/.test(a.name));
+  // A release's files, by what each button offers. NepTune Classic is retired, so its files are passed over.
+  const filesOf = (rel) => {
+    const find = (...tests) => {
+      for (const re of tests) {
+        const a = (rel.assets || []).find((f) => !/^NepTune-Classic-/.test(f.name) && re.test(f.name));
+        if (a) return a;
+      }
+      return null;
+    };
+    const universal = find(/universal\.apk$/);
+    return {
+      arm64: find(/arm64-v8a\.apk$/) || universal, universal, tv: find(/-TV-.*\.apk$/),
+      windows: find(/-win-x64\.exe$/, /-win\.exe$/), "windows-arm": find(/-win-arm64\.exe$/, /-win\.exe$/),
+      "mac-arm": find(/-mac-arm64\.dmg$/), "mac-intel": find(/-mac-x64\.dmg$/),
+      linux: find(/-linux-x86_64\.AppImage$/, /\.AppImage$/), deb: find(/-linux-amd64\.deb$/),
+    };
   };
+  // The pill at the top: a few words for each release. One without a line here says "See what's new".
+  const PILL = { "v1.2.0": "Connect and music videos" };
 
   function renderReleases(list, live) {
     const box = $("rel-list");
     box.textContent = "";
     list.slice(0, 1).forEach((rel, i) => {
-      const apk = apkOf(rel);
+      const apk = filesOf(rel).arm64;
       const url = apk && apk.browser_download_url;
       const notes = notesOf(rel);
       const when = new Date(rel.published_at);
@@ -134,41 +207,34 @@
         '<div class="ver"><b>' + esc(rel.tag_name) + (i === 0 ? '<span class="new">Latest</span>' : "") + "</b>" + (dated ? "<small>" + dated + "</small>" : "") + "</div>" +
         '<div class="notes"><h3>' + esc(rel.name || rel.tag_name) + "</h3>" +
         (notes.length ? "<ul>" + notes.map((n) => "<li>" + esc(n) + "</li>").join("") + "</ul>" : '<p class="muted">The full notes are on GitHub.</p>') + "</div>" +
-        '<div class="side">' + (url ? '<a class="btn" href="' + esc(url) + '">APK' + (apk.size ? ' <span class="sub">' + mb(apk.size) + "</span>" : "") + "</a>" : "") +
+        '<div class="side">' + (url ? '<a class="btn" href="' + esc(url) + '">Android APK' + (apk.size ? ' <span class="sub">' + mb(apk.size) + "</span>" : "") + "</a>" : "") +
         (rel.html_url ? '<a href="' + esc(rel.html_url) + '">Release notes</a>' : "") +
         (live && downloads ? '<span class="muted">' + downloads.toLocaleString("en-US") + " downloads</span>" : "") + "</div>";
       box.appendChild(row);
     });
 
     const rel = list[0];
-    const apk = apkOf(rel);
-    const url = apk && apk.browser_download_url;
-    const notes = notesOf(rel);
+    Object.assign(files, filesOf(rel));
     $("ver-badge").textContent = rel.tag_name;
-    if (notes.length) $("ver-note").textContent = notes[0];
-    // Download buttons point straight at the newest universal APK; without one, GitHub's latest page.
-    document.querySelectorAll("[data-latest-apk]").forEach((link) => { link.href = url || LATEST_PAGE; });
-    const size = $("dl-size");
-    size.hidden = !(url && apk.size);
-    if (url && apk.size) size.textContent = mb(apk.size);
+    $("ver-note").textContent = PILL[rel.tag_name] || "See what's new";
     const when = new Date(rel.published_at);
-    $("android-version").textContent = rel.tag_name + (isNaN(when) ? "" : ", released " + ago(rel.published_at)) +
-      (apk && apk.size ? " · universal APK, " + mb(apk.size) : "") + ".";
-    // Desktop buttons go straight to this release's files once it has them.
-    const file = (test) => (rel.assets || []).find((a) => test(a.name));
-    // The Electron app's installers; NepTune Classic is retired, so its files on older releases are passed over.
-    const current = (re) => file((name) => !/^NepTune-Classic-/.test(name) && re.test(name));
-    const desktop = { windows: current(/-win-x64\.exe$/) || current(/-win\.exe$/), mac: current(/-mac-arm64\.dmg$/) || current(/\.dmg$/), linux: current(/-linux-x86_64\.AppImage$/) || current(/\.AppImage$/) };
-    document.querySelectorAll("[data-desktop]").forEach((link) => {
-      const a = desktop[link.dataset.desktop];
+    $("android-version").textContent = rel.tag_name + (isNaN(when) ? "" : ", released " + ago(rel.published_at)) + ".";
+    // Each button goes straight to its file, and says how big it is; without one, to the release's page.
+    document.querySelectorAll("[data-file]").forEach((link) => {
+      const a = files[link.dataset.file];
       link.href = a ? a.browser_download_url : (rel.html_url || LATEST_PAGE);
-      const sub = link.querySelector(".sub");
-      if (a && a.size && !sub) link.insertAdjacentHTML("beforeend", ' <span class="sub">' + mb(a.size) + "</span>");
+      let sub = link.querySelector(".sub");
+      if (!sub) { sub = document.createElement("span"); sub.className = "sub"; link.append(" ", sub); }
+      sub.textContent = a && a.size ? mb(a.size) : "";
+      sub.hidden = !(a && a.size);
     });
+    aimButtons();
     $("rel-intro").textContent = "The newest of " + list.length + (list.length === 1 ? " published build" : " published builds") + ", straight from GitHub Releases.";
     $("rel-source").innerHTML = (live ? "Read live from GitHub." : "As of this site's last update, which follows every release.") +
       ' <a href="https://github.com/justshivv/Opentune/releases">See every release on GitHub</a>';
   }
+
+  aimButtons();
 
   const published = (list) => (Array.isArray(list) ? list.filter((r) => !r.draft && !r.prerelease) : []);
   const getJson = (url, opts) => fetch(url, opts).then((r) => (r.ok ? r.json() : Promise.reject(r.status)));

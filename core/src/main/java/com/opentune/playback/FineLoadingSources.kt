@@ -35,7 +35,10 @@ internal class FineLoadingSources(
         /** What [DefaultMediaSourceFactory] would make into a bare [ProgressiveMediaSource] too. */
         internal fun plainFile(item: MediaItem): Boolean {
             val c = item.localConfiguration ?: return false
-            if (Util.inferContentTypeForUriAndMimeType(c.uri, c.mimeType) != C.CONTENT_TYPE_OTHER) return false
+            // A song's own address never says HLS or DASH, and working that out for each of
+            // thousands queued together took most of the time of making their sources.
+            val song = c.mimeType == null && videoIdOf(c.uri) != null
+            if (!song && Util.inferContentTypeForUriAndMimeType(c.uri, c.mimeType) != C.CONTENT_TYPE_OTHER) return false
             if (c.mimeType?.let { it.startsWith("image/") || it == MimeTypes.APPLICATION_EXTERNALLY_LOADED_IMAGE } == true) return false
             if (c.imageDurationMs != C.TIME_UNSET || c.subtitleConfigurations.isNotEmpty() || c.adsConfiguration != null) return false
             return item.clippingConfiguration == MediaItem.ClippingConfiguration.UNSET

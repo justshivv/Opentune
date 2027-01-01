@@ -303,8 +303,12 @@ fun WrappedScreen(
             was = busy
         }
     }
+    // Another app took the audio for good, or a call refused it: the story is quiet, so the
+    // button offers the music again rather than showing it as on.
+    val lost = music?.lost?.value == true
+    LaunchedEffect(lost) { if (lost) offer = true }
     // Never two things at once: nothing while the app's player is going.
-    val audible = music != null && ui.wrappedMusic && !offer && !mainBusy && inFront
+    val audible = music != null && ui.wrappedMusic && !offer && !lost && !mainBusy && inFront
     // The song played most isn't heard before its card has turned over.
     var revealed by remember(index) { mutableStateOf(false) }
     // The top artist page plays a moment of each name as it goes by.
@@ -444,6 +448,7 @@ fun WrappedScreen(
                             player?.pause()
                             pausedMain = true
                         }
+                        music.askedFor()
                         offer = false
                         AppSettings.updateUi { it.copy(wrappedMusic = true) }
                     },

@@ -289,7 +289,7 @@ private fun playlistRows(
 @Composable
 fun LibraryScreen(contentPadding: PaddingValues, actions: SongActions, nav: LibraryNav) {
     val liked by LibraryStore.liked.collectAsState()
-    val finished by Downloads.done.collectAsState(Downloads.doneNow())
+    val finished by Downloads.done.collectAsState(remember { Downloads.doneNow() })
     val signedIn by AccountStore.signedIn.collectAsState()
     val account by AccountStore.account.collectAsState()
     val libraryUi by AppSettings.ui.collectAsState()
@@ -1030,11 +1030,11 @@ private fun SwitchPill(label: String, selected: Boolean, glyph: @Composable (Col
     }
 }
 
-/** The orders "Show all" can put playlists in. Pinned ones stay first in each. */
 /** The order one of Library's faces was left in, kept with the lists' own orders. */
 private inline fun <reified T : Enum<T>> savedFaceOrder(key: String, initial: T): T =
     AppSettings.listOrder(key)?.let { name -> enumValues<T>().firstOrNull { it.name == name } } ?: initial
 
+/** The orders "Show all" can put playlists in. Pinned ones stay first in each. */
 private enum class PlaylistOrder(val label: String) {
     LIBRARY("Where they're from"), PLAYED("Most played"), NEWEST("Newest first"), NAME("A to Z"), SONGS("Most songs");
 
@@ -1453,10 +1453,14 @@ fun DownloadsScreen(contentPadding: PaddingValues, actions: SongActions, onBack:
     androidx.activity.compose.BackHandler(enabled = group != null) { opened = null }
     // The songs shown, which Play, Shuffle and a tap play: a group's, or all of them.
     var localOrder by remember { mutableStateOf<List<String>?>(null) }
-    val shownSongs = group?.entries ?: spoken ?: localOrder?.let { ids ->
-        val byId = list.associateBy { it.song.videoId }
-        ids.mapNotNull { byId[it] } + list.filter { it.song.videoId !in ids }
-    } ?: list
+    val reordered = remember(localOrder, list) {
+        localOrder?.let { ids ->
+            val byId = list.associateBy { it.song.videoId }
+            val placed = ids.toHashSet()
+            ids.mapNotNull { byId[it] } + list.filter { it.song.videoId !in placed }
+        }
+    }
+    val shownSongs = group?.entries ?: spoken ?: reordered ?: list
     val shownSorted = remember(shownSongs, order) {
         when (order) {
             com.opentune.ui.browse.ListOrder.A_TO_Z -> shownSongs.sortedBy { it.song.title.lowercase() }
@@ -1580,10 +1584,10 @@ fun DownloadsScreen(contentPadding: PaddingValues, actions: SongActions, onBack:
                 com.opentune.ui.components.SongSelectionBar(
                     selection,
                     rows = selectionRows,
-                    onAddToQueue = { picked -> picked.forEach(actions.addToQueue) },
+                    onAddToQueue = { picked -> actions.addAllToQueue(picked) },
                     modifier = Modifier.align(Alignment.TopCenter),
                     onRemove = { ids ->
-                        ids.forEach { Downloads.remove(context, it) }
+                        Downloads.removeIds(context, ids)
                         com.opentune.data.Pills.done(
                             if (ids.size == 1) com.opentune.i18n.Tr.t("Removed 1 download") else com.opentune.i18n.Tr.f("Removed {0} downloads", ids.size),
                             context,
@@ -1789,8 +1793,8 @@ private fun DownloadsMoreSheet(songs: List<Song>, cover: String?, actions: SongA
         val card = com.opentune.ui.components.LocalFloatingCard.current
         val close: () -> Unit = { card?.close() ?: onDismiss() }
         Column {
-            com.opentune.ui.components.MenuRow(ImageVector.vectorResource(AppIcons.PlaylistPlay), "Play next") { close(); songs.asReversed().forEach(actions.playNext) }
-            com.opentune.ui.components.MenuRow(ImageVector.vectorResource(AppIcons.QueueMusic), "Add to queue") { close(); songs.forEach(actions.addToQueue) }
+            com.opentune.ui.components.MenuRow(ImageVector.vectorResource(AppIcons.PlaylistPlay), "Play next") { close(); actions.playNextAll(songs) }
+            com.opentune.ui.components.MenuRow(ImageVector.vectorResource(AppIcons.QueueMusic), "Add to queue") { close(); actions.addAllToQueue(songs) }
             // Books and episodes keep their own order.
             if (onReordering != null) com.opentune.ui.components.MenuRow(
                 ImageVector.vectorResource(AppIcons.DragHandle),
@@ -2121,11 +2125,11 @@ fun LikedScreen(contentPadding: PaddingValues, actions: SongActions, onBack: () 
                     com.opentune.ui.components.SongSelectionBar(
                         selection,
                         rows = selectionRows,
-                        onAddToQueue = { picked -> picked.forEach(actions.addToQueue) },
+                        onAddToQueue = { picked -> actions.addAllToQueue(picked) },
                         modifier = Modifier.align(Alignment.TopCenter),
                         onRemove = { keys ->
                             val gone = songs.filter { it.videoId in keys }
-                            gone.forEach { LibraryStore.setLiked(it, false) }
+                            LibraryStore.setLiked(gone, false)
                             com.opentune.data.Pills.done(com.opentune.i18n.Tr.f("Removed {0} from Liked", gone.size), context)
                         },
                         removeLabel = "Unlike",
@@ -2235,11 +2239,11 @@ private fun LikedMoreSheet(
         Column {
             com.opentune.ui.components.MenuRow(ImageVector.vectorResource(AppIcons.PlaylistPlay), "Play next") {
                 close()
-                songs.asReversed().forEach(actions.playNext)
+                actions.playNextAll(songs)
             }
             com.opentune.ui.components.MenuRow(ImageVector.vectorResource(AppIcons.QueueMusic), "Add to queue") {
                 close()
-                songs.forEach(actions.addToQueue)
+                actions.addAllToQueue(songs)
             }
             com.opentune.ui.components.MenuRow(ImageVector.vectorResource(AppIcons.Download), "Download all") {
                 close()
@@ -2618,12 +2622,12 @@ fun LocalPlaylistScreen(id: String, contentPadding: PaddingValues, actions: Song
                     com.opentune.ui.components.SongSelectionBar(
                         selection,
                         rows = shown.indices.map { i -> selectKeys[matching[i]] to shown[i] },
-                        onAddToQueue = { picked -> picked.forEach(actions.addToQueue) },
+                        onAddToQueue = { picked -> actions.addAllToQueue(picked) },
                         modifier = Modifier.align(Alignment.TopCenter),
                         // Out of this playlist, from the bottom up so each place still points at its song.
                         onRemove = if (playlist.spotifyId == null) ({ keys ->
                             val at = everySong.indices.filter { selectKeys[it] in keys }.sortedDescending()
-                            at.forEach { LibraryStore.removeFromPlaylist(id, it) }
+                            LibraryStore.removeFromPlaylist(id, at)
                             com.opentune.data.Pills.done(com.opentune.i18n.Tr.f("Removed {0} from {1}", at.size, playlist.name), context)
                         }) else null,
                         removeLabel = "Remove",
@@ -2762,8 +2766,8 @@ private fun LocalListMoreSheet(
         val close: () -> Unit = { card?.close() ?: onDismiss() }
         Column {
             com.opentune.ui.components.MenuRow(ImageVector.vectorResource(AppIcons.Refresh), "Refresh") { close(); onRefresh() }
-            com.opentune.ui.components.MenuRow(ImageVector.vectorResource(AppIcons.PlaylistPlay), "Play next") { close(); songs.asReversed().forEach(actions.playNext) }
-            com.opentune.ui.components.MenuRow(ImageVector.vectorResource(AppIcons.QueueMusic), "Add to queue") { close(); songs.forEach(actions.addToQueue) }
+            com.opentune.ui.components.MenuRow(ImageVector.vectorResource(AppIcons.PlaylistPlay), "Play next") { close(); actions.playNextAll(songs) }
+            com.opentune.ui.components.MenuRow(ImageVector.vectorResource(AppIcons.QueueMusic), "Add to queue") { close(); actions.addAllToQueue(songs) }
             com.opentune.ui.components.MenuRow(ImageVector.vectorResource(AppIcons.Download), "Download all") {
                 close()
                 com.opentune.data.tips.Tips.done(com.opentune.data.tips.Tip.DOWNLOAD)

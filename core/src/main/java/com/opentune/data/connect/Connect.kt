@@ -768,14 +768,16 @@ object Connect {
     fun playNextOnRemote(songs: List<com.opentune.data.model.Song>): Boolean {
         val target = target() ?: return false
         val tracks = songs.mapNotNull(CTrack::of).ifEmpty { return false }
-        session?.playNextOn(target.id, tracks) ?: return false
+        val live = session ?: return false
+        queueBatches(tracks, ConnectMsg.MAX_QUEUE, next = true).forEach { live.playNextOn(target.id, it) }
         return true
     }
     /** "Add to queue" while another device plays: there. */
     fun addToQueueOnRemote(songs: List<com.opentune.data.model.Song>): Boolean {
         val target = target() ?: return false
         val tracks = songs.mapNotNull(CTrack::of).ifEmpty { return false }
-        session?.addToQueueOn(target.id, tracks) ?: return false
+        val live = session ?: return false
+        queueBatches(tracks, ConnectMsg.MAX_QUEUE, next = false).forEach { live.addToQueueOn(target.id, it) }
         return true
     }
     /** Plays entry [at] ([track]) of the Up Next on the device playing elsewhere. */
@@ -1323,9 +1325,9 @@ internal class ConnectionConnectPlayer(private val source: () -> PlayerConnectio
     override fun playTrack(t: CTrack) {
         if (c.playNext(t.toSong())) c.skipNext()
     }
-    override fun addToQueue(ts: List<CTrack>) = ts.forEach { c.addToQueue(it.toSong()) }
+    override fun addToQueue(ts: List<CTrack>) = c.addToQueue(ts.map { it.toSong() })
     // Each goes right after the song playing, so the last one first keeps their order.
-    override fun playNext(ts: List<CTrack>) = ts.asReversed().forEach { c.playNext(it.toSong()) }
+    override fun playNext(ts: List<CTrack>) = c.playNext(ts.map { it.toSong() })
 
     /** The queue row of entry [at] in [Snapshot.queue] (the shareable songs after this one), checked against [id]. */
     private fun row(at: Int, id: String): Int? {
@@ -1363,6 +1365,13 @@ internal class ConnectionConnectPlayer(private val source: () -> PlayerConnectio
         return true
     }
 }
+
+/**
+ * [items] as the commands that carry them, one holding at most [size] (the rest was dropped).
+ * For Play next the last goes first: each lands right after the song playing, ahead of the one before.
+ */
+internal fun <T> queueBatches(items: List<T>, size: Int, next: Boolean): List<List<T>> =
+    items.chunked(size).let { if (next) it.asReversed() else it }
 
 /** [AddonSyncStore] in Connect's preferences. */
 internal class PrefsAddonSyncStore(private val prefs: android.content.SharedPreferences) : AddonSyncStore {

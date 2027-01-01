@@ -67,6 +67,8 @@ object DataPolicy {
             cm.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
                 private var last: Network? = null
                 override fun onAvailable(network: Network) {
+                    // Another network, or the same one back: what was open before may never answer again.
+                    Http.client.connectionPool.evictAll()
                     if (network != last) com.opentune.data.innertube.StreamResolver.onNetworkChanged()
                     last = network
                 }

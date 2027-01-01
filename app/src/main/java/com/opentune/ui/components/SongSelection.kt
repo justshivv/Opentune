@@ -135,7 +135,8 @@ fun SongSelectionBar(
         val liked by LibraryStore.liked.collectAsState()
         val inOrder = rows.filter { selection.picked.containsKey(it.first) }.map { it.second }
         val count = selection.picked.size
-        val allLiked = inOrder.isNotEmpty() && inOrder.all { s -> liked.any { it.videoId == s.videoId } }
+        val likedIds = remember(liked) { liked.mapTo(HashSet()) { it.videoId } }
+        val allLiked = inOrder.isNotEmpty() && inOrder.all { it.videoId in likedIds }
         Column(
             Modifier.fillMaxWidth()
                 .shadow(16.dp, RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp))
@@ -157,7 +158,7 @@ fun SongSelectionBar(
             Row(Modifier.fillMaxWidth().height(androidx.compose.foundation.layout.IntrinsicSize.Min).padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 val enabled = count > 0
                 BarAction(if (allLiked) ImageVector.vectorResource(AppIcons.Favorite) else ImageVector.vectorResource(AppIcons.FavoriteBorder), if (allLiked) "Unlike" else "Like", enabled) {
-                    inOrder.forEach { LibraryStore.setLiked(it, !allLiked) }
+                    LibraryStore.setLiked(inOrder, !allLiked)
                     com.opentune.data.Pills.done(if (allLiked) com.opentune.i18n.Tr.f("Removed {0} from Liked", inOrder.size) else com.opentune.i18n.Tr.f("Liked {0} {1}", inOrder.size, if (inOrder.size == 1) "song" else "songs"), context)
                     selection.clear()
                 }

@@ -43,6 +43,9 @@ import java.io.File
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -72,6 +75,14 @@ abstract class LibraryFacesStage {
     private val savedProxy = proxyKeys.associateWith { System.getProperty(it) }
     private val savedReader = com.opentune.ui.theme.seedReader
 
+    /**
+     * Held for the test, so the page can't start checking YouTube Music. The check reports from its
+     * own thread, and here (not on a phone) that thread then told the page of the change while the
+     * page was reading: now and then Compose itself threw.
+     */
+    private val syncLock = com.opentune.data.library.YtmSync::class.java.getDeclaredField("running")
+        .apply { isAccessible = true }.get(com.opentune.data.library.YtmSync) as Mutex
+
     /** The warm brown the stand-in reads from every cover. */
     protected val coverSeed = Color(0xFF9A5B34)
 
@@ -79,6 +90,7 @@ abstract class LibraryFacesStage {
         val context = ApplicationProvider.getApplicationContext<android.app.Application>()
         System.setProperty("https.proxyHost", "127.0.0.1"); System.setProperty("https.proxyPort", "9")
         System.setProperty("http.proxyHost", "127.0.0.1"); System.setProperty("http.proxyPort", "9")
+        runBlocking { withTimeout(30_000) { syncLock.lock(this@LibraryFacesStage) } }
         AppSettings.init(context)
         LibraryStore.init(context)
         LibraryCache.init(context)
@@ -107,6 +119,7 @@ abstract class LibraryFacesStage {
         savedProxy.forEach { (k, v) -> if (v == null) System.clearProperty(k) else System.setProperty(k, v) }
         while (AccountStore.signedIn.value) AccountStore.signOut()
         LibraryWashMemory.forget()
+        if (syncLock.holdsLock(this)) syncLock.unlock(this)
     }
 
     protected fun showLibrary() {

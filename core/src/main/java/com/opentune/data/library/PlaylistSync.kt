@@ -81,8 +81,12 @@ object PlaylistSync {
     /** Whether playlist [id]'s copy on YouTube Music is still waiting to be made. */
     fun isCreating(id: String): Boolean = _pending.value.any { it.playlist == id && it.kind == PlaylistEdit.Kind.CREATE }
 
-    internal fun enqueue(edit: PlaylistEdit) {
-        change { SyncQueue.add(it, edit, busy) }
+    internal fun enqueue(edit: PlaylistEdit) = enqueue(listOf(edit))
+
+    /** Queues [edits] in order, in one write. */
+    internal fun enqueue(edits: List<PlaylistEdit>) {
+        if (edits.isEmpty()) return
+        change { edits.fold(it) { queue, edit -> SyncQueue.add(queue, edit, busy) } }
         flush()
     }
 

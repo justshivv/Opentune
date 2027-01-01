@@ -5,13 +5,13 @@
  * the report by name. Light first, then dark under prefers-color-scheme.
  *
  * Apple serves higher-contrast text alphas and a deeper key colour to browsers
- * without the system SF font. OpenTune renders DM Sans everywhere, so those
+ * without the system SF font. NepTune renders Outfit everywhere, so those
  * variants are the ones used here (report §9).
  */
 
 :root {
   /* ---- Type ------------------------------------------------------------ */
-  --font-family: 'DM Sans', system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --font-family: 'Outfit', system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
 
   /* font: <weight> <size>/<line-height> (report §10) */
   --header-emphasized: 700 34px / 40px var(--font-family);
