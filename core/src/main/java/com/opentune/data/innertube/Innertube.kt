@@ -24,6 +24,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonArrayBuilder
@@ -646,11 +647,11 @@ object Innertube {
             nextAnswers.entries.removeAll { nowNanos - it.value.atNanos > NEXT_KEPT_NANOS }
             nextAnswers[videoId]?.takeIf { it.account == account } ?: run {
                 val answer = nextScope.async {
-                    postMusic("next") {
+                    packed(postMusic("next") {
                         put("videoId", videoId)
                         put("playlistId", "RDAMVM$videoId")
                         put("isAudioOnly", true)
-                    }
+                    })
                 }
                 NextAnswer(account, nowNanos, answer).also { kept ->
                     nextAnswers[videoId] = kept
@@ -661,12 +662,22 @@ object Innertube {
                 }
             }
         }
-        val answer = asked.answer.await()
-        if (com.opentune.data.library.AiMark.inWatchResponse(answer.toString())) {
-            com.opentune.data.library.AiShieldStore.markSong(videoId)
+        val packed = asked.answer.await()
+        return withContext(kotlinx.coroutines.Dispatchers.Default) {
+            val answer = unpacked(packed)
+            if (com.opentune.data.library.AiMark.inWatchResponse(answer)) {
+                com.opentune.data.library.AiShieldStore.markSong(videoId)
+            }
+            json.parseToJsonElement(answer).jsonObject
         }
-        return answer
     }
+
+    internal fun packed(answer: JsonObject): ByteArray = java.io.ByteArrayOutputStream().also { out ->
+        java.util.zip.GZIPOutputStream(out).bufferedWriter().use { it.write(answer.toString()) }
+    }.toByteArray()
+
+    internal fun unpacked(packed: ByteArray): String =
+        java.util.zip.GZIPInputStream(packed.inputStream()).bufferedReader().use { it.readText() }
 
     /**
      * [next]'s answers, by song, for a few minutes.
@@ -678,8 +689,11 @@ object Innertube {
      * [NEXT_KEPT_NANOS] after. Kept against the account that asked: a different one
      * gets its own. It runs on its own, so lyrics being dropped as the song changes
      * doesn't take the answer away from autoplay, still waiting on it.
+     *
+     * Kept packed: read, one takes some 4 MB, and a few shuffles ask for dozens of songs,
+     * which filled the memory an app is given.
      */
-    private class NextAnswer(val account: String?, val atNanos: Long, val answer: kotlinx.coroutines.Deferred<JsonObject>)
+    private class NextAnswer(val account: String?, val atNanos: Long, val answer: kotlinx.coroutines.Deferred<ByteArray>)
     private val nextAnswers = HashMap<String, NextAnswer>()
     private val nextScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
     private const val NEXT_KEPT_NANOS = 5L * 60 * 1_000_000_000L
