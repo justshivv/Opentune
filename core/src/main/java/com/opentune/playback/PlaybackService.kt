@@ -749,6 +749,7 @@ class PlaybackService : MediaLibraryService() {
         }
         player.addListener(playerListener)
         player.addAnalyticsListener(PipelineTelemetry)
+        player.addAnalyticsListener(periodWatch)
         player.addAnalyticsListener(object : androidx.media3.exoplayer.analytics.AnalyticsListener {
             override fun onBandwidthEstimate(eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, totalLoadTimeMs: Int, totalBytesLoaded: Long, bitrateEstimate: Long) {
                 // A switch's own player and a blend's share the meter, and hold its connection open with nothing left to fetch.
@@ -813,6 +814,20 @@ class PlaybackService : MediaLibraryService() {
         }
         scope.launch {
             AppSettings.playback.map { Triple(it.loudnessNormalization, it.normalizeOnSpeaker, it.volumeLevel) }.distinctUntilChanged().collect { applyLoudness() }
+        }
+        // A stream's audio reaching the meter (after the service last looked, on a skip): Signal
+        // Path says it's being measured.
+        scope.launch {
+            StreamLoudness.heard.drop(1).collect {
+                if (player.currentMediaItem?.let(::playingRendition) is PlayingRendition.External) applyLoudness()
+            }
+        }
+        // A stream's figure kept (a play of it just finished, repeat one starting it again) or read
+        // in at start: the song playing may have one now.
+        scope.launch {
+            StreamLoudness.revision.drop(1).collect {
+                if (player.currentMediaItem?.let(::playingRendition) is PlayingRendition.External) applyLoudness()
+            }
         }
         scope.launch {
             AppSettings.playback.map { listOf(it.preloadUpcoming, it.preloadBoostOnWifi, it.losslessPreload, it.preloadMore, it.preloadMoreCount) }.distinctUntilChanged().collect { (preload) ->
@@ -1758,6 +1773,9 @@ class PlaybackService : MediaLibraryService() {
         PlayingHereNotice.cancel(this)
         releaseConnect()
         ExternalStreams.playing(null, null)
+        // A stream being measured keeps what was heard of it, written now; nothing names a play after.
+        (mediaSession?.player as? ExoPlayer)?.removeAnalyticsListener(periodWatch)
+        StreamLoudness.stop()
         // As the queue is saved while it plays, with shuffle, repeat and the songs queued by hand:
         // saved bare here, the last save before the app closed lost them all.
         (mediaSession?.player as? ExoPlayer)?.takeIf { it.mediaItemCount > 0 }?.let { p -> QueueStore.save(savedQueue(p)) }
@@ -2452,6 +2470,9 @@ class PlaybackService : MediaLibraryService() {
         override fun onPlaybackStateChanged(playbackState: Int) {
             if (playbackState == Player.STATE_ENDED) {
                 mediaSession?.player?.let { saveBookChapter(it.currentMediaItem, it.currentPosition, reachedEnd = true, durationMs = it.duration) }
+                // The queue played out: the last stream's play is finished.
+                // The period last known, whatever the queue position says: the play to finish is that one.
+                StreamLoudness.play(null, playingPeriod, 0L)
             }
             publishSongPlaying()
             watchStall(playbackState)
@@ -2900,6 +2921,49 @@ class PlaybackService : MediaLibraryService() {
     }
 
     private var loudnessRetry: Job? = null
+    /**
+     * The Media3 period playing: one play of one queue item, a new one for a repeat, a reload or a
+     * return to it, the same through an in-place update (its artist credit corrected). The sink
+     * is told each stream's, so [StreamLoudness] knows whose audio it's given.
+     */
+    private var playingPeriod: androidx.media3.exoplayer.source.MediaSource.MediaPeriodId? = null
+    /** The queue position [playingPeriod] is at, and the song there. */
+    private var playingPeriodIndex = C.INDEX_UNSET
+    private var playingPeriodSong: String? = null
+    private val periodWatch = object : androidx.media3.exoplayer.analytics.AnalyticsListener {
+        override fun onEvents(player: Player, events: androidx.media3.exoplayer.analytics.AnalyticsListener.Events) {
+            if (events.size() == 0) return
+            // The latest of the batch: they're listed by kind, not in the order they came (a tie
+            // goes to the one listed later, as likely the later as not).
+            var time = events.getEventTime(events.get(0))
+            for (i in 1 until events.size()) events.getEventTime(events.get(i)).let { if (it.realtimeMs >= time.realtimeMs) time = it }
+            val song = time.currentTimeline.takeUnless { it.isEmpty || time.currentWindowIndex !in 0 until it.windowCount }
+                ?.getWindow(time.currentWindowIndex, androidx.media3.common.Timeline.Window())?.mediaItem?.mediaId
+            if (time.currentMediaPeriodId == playingPeriod && time.currentWindowIndex == playingPeriodIndex && song == playingPeriodSong) return
+            playingPeriod = time.currentMediaPeriodId
+            playingPeriodIndex = time.currentWindowIndex
+            playingPeriodSong = song
+            // Applied again, which names the play: what Signal Path says depends on it too.
+            applyLoudness()
+        }
+    }
+
+    /**
+     * The period playing, once known for the item the player is on: a song's own transition is
+     * heard here before or after the period's (Media3 doesn't say which), and until both agree
+     * the play is named with none, which measures nothing rather than the wrong song.
+     */
+    private fun periodPlaying(player: ExoPlayer) = playingPeriod?.takeIf {
+        // The same place and song: a song removed from under it puts the next at its place.
+        playingPeriodIndex == player.currentMediaItemIndex && playingPeriodSong == player.currentMediaItem?.mediaId
+    }
+    /**
+     * Each stream's lasting identity, as first found: [ExternalStreams] lets its renditions go
+     * (after two hours, or when one fails), and a song still playing keeps its identity.
+     */
+    private val streamIdentities = object : LinkedHashMap<Pair<String, String>, String>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Pair<String, String>, String>?) = size > 64
+    }
     /** Measuring the playing song's file, when it had no figure, and which recording it's for. */
     private var loudnessMeasure: Job? = null
     private var loudnessMeasuring: Pair<String, PlayingRendition>? = null
@@ -2958,12 +3022,47 @@ class PlaybackService : MediaLibraryService() {
         return if (videoIdOf(uri) != null && isYouTubeId(item.mediaId)) PlayingRendition.YouTube else PlayingRendition.Other
     }
 
-    /** The loudness figure that belongs to the recording [item] plays, and whose it is (see [pickLoudness]). */
+    /**
+     * The loudness figure that belongs to the recording [item] plays, and whose it is (see
+     * [pickLoudness]), an add-on's or JioSaavn's stream by what an earlier play of it measured
+     * among them (see [StreamLoudness]).
+     */
     private fun loudnessPickFor(item: MediaItem): LoudnessPick? = when (val playing = playingRendition(item)) {
         PlayingRendition.Other -> null
         is PlayingRendition.Local -> com.opentune.data.local.LocalLoudness.figureFor(playing.uri.toUri())
             ?.let { (db, peak) -> LoudnessPick(db, LoudnessOrigin.FILE, peak) }
+        is PlayingRendition.External -> {
+            val youtube = StreamResolver.loudnessDbFor(item.mediaId)
+            val key = streamKeyFor(item, playing)
+            val own = key?.let(StreamLoudness::figureFor)?.let { (db, peak) -> LoudnessPick(db, LoudnessOrigin.STREAM, peak) }
+                ?.takeIf { youtube == null || StreamLoudness.fromMost(key) }
+            pickLoudness(playing, youtube, Downloads.downloadedLoudness(item.mediaId), own)
+        }
         else -> pickLoudness(playing, StreamResolver.loudnessDbFor(item.mediaId), Downloads.downloadedLoudness(item.mediaId))
+    }
+
+    private fun durationOf(item: MediaItem?): Long {
+        val player = mediaSession?.player
+        return player?.duration?.takeIf { it > 0 && player.currentMediaItem?.mediaId == item?.mediaId } ?: item?.mediaMetadata?.durationMs ?: 0L
+    }
+
+    /**
+     * With crossfade on, the second player plays each song's start, so a play here never hears
+     * all of it: a figure from all but that is as good as it gets, and isn't measured again.
+     */
+    private fun blendMs(): Long? = AppSettings.playback.value.let {
+        when {
+            it.automix -> if (it.automixSeconds > 0) it.automixSeconds * 1000L else AUTOMIX_BLEND_MS
+            it.crossfadeSeconds > 0 -> it.crossfadeSeconds * 1000L
+            else -> null
+        }
+    }
+
+    /** The lasting identity of the stream [item] plays as [playing], for its measured figure. */
+    private fun streamKeyFor(item: MediaItem, playing: PlayingRendition.External): String? {
+        val at = item.mediaId to playing.key
+        val r = com.opentune.data.lossless.ExternalStreams.get(item.mediaId, playing.key) ?: return streamIdentities[at]
+        return StreamLoudness.identity(item.mediaId, r.provider, r.addonId, r.trackId, r.key, r.url)?.also { streamIdentities[at] = it }
     }
 
     /**
@@ -2998,12 +3097,33 @@ class PlaybackService : MediaLibraryService() {
     }
 
     /**
+     * Names the song playing to [StreamLoudness]: its stream, when it has no figure of its own
+     * (YouTube's isn't) or only one from part of a play, is measured as it plays. Returns that stream's key (null when
+     * there's none to measure) and the song's length.
+     */
+    private fun nameStreamPlay(player: ExoPlayer): Pair<String?, Long> {
+        val item = player.currentMediaItem
+        val normalizing = AppSettings.playback.value.loudnessNormalization && !BitPerfectUsb.active
+        val external = item?.let(::playingRendition) as? PlayingRendition.External
+        val durationMs = durationOf(item)
+        val blendMs = blendMs()
+        val key = external?.takeIf { normalizing }?.let { streamKeyFor(item, it) }?.takeIf { key ->
+            measuresStream(loudnessPickFor(item)) { blendMs == null || StreamLoudness.thin(key, durationMs, blendMs) }
+        }
+        StreamLoudness.play(key, periodPlaying(player), durationMs, levelling = normalizing)
+        return key to durationMs
+    }
+
+    /**
      * Sets the loudness gain on the song playing. A change of level within a song already
      * under way (a figure that arrived late, a swap between its stream and its download, a
      * new route) is eased in rather than jumped to.
      */
     private fun applyLoudness() {
         val player = mediaSession?.player as? ExoPlayer ?: return
+        // Named even with no audio session yet: the audio of a song moved to then still comes,
+        // and was measured as the song before.
+        val (streamKey, streamDurationMs) = nameStreamPlay(player)
         val session = player.audioSessionId
         if (session == C.AUDIO_SESSION_ID_UNSET) return
         openEffectSession(session)
@@ -3029,7 +3149,10 @@ class PlaybackService : MediaLibraryService() {
         fun whenStill(): () -> Unit = {
             if (player.currentMediaItem?.let { it.mediaId == id && playingRendition(it) == playing } == true) applyLoudness()
         }
-        if (normalizing && youtubeMaster && !pendingSelection && pick == null && id != null) {
+        if (normalizing && youtubeMaster && !pendingSelection && id != null &&
+            // A figure from part of a play gives way to YouTube's for the whole song.
+            (pick == null || (pick.origin == LoudnessOrigin.STREAM && pick.truePeakDb == null && StreamResolver.loudnessDbFor(id) == null &&
+                    (playing as? PlayingRendition.External)?.let { streamKeyFor(item, it) }?.let(StreamLoudness::fromMost) == false))) {
             loudnessRetry = scope.launch {
                 delay(LOUDNESS_RETRY_MS)
                 withContext(Dispatchers.IO) { runCatching { StreamResolver.resolveAhead(id) } }
@@ -3114,7 +3237,13 @@ class PlaybackService : MediaLibraryService() {
                     when {
                         !pb.loudnessNormalization -> LoudnessState.OFF
                         BitPerfectUsb.active -> LoudnessState.BYPASSED
-                        loudnessRetry?.isActive == true || loudnessMeasure?.isActive == true || pendingSelection -> LoudnessState.WAITING
+                        loudnessMeasure?.isActive == true || pendingSelection -> LoudnessState.WAITING
+                        // Only a song long enough to leave a figure says it'll be levelled next time.
+                        // Only while its audio is reaching the meter: not with its play still unknown.
+                        streamKey != null && StreamLoudness.hearing(periodPlaying(player)) &&
+                            StreamLoudness.mayKeep(streamDurationMs, player.currentPosition) -> LoudnessState.MEASURING_PLAY
+                        // Behind that: YouTube is asked once more for a stream's too, and mostly has nothing.
+                        loudnessRetry?.isActive == true -> LoudnessState.WAITING
                         else -> LoudnessState.UNAVAILABLE
                     },
                     route = route,
@@ -5816,6 +5945,8 @@ class PlaybackService : MediaLibraryService() {
         const val LOUDNESS_RETRY_MS = 6_000L
         /** A change of level this far into a song is eased in; before, it's simply the song's level. */
         const val LOUDNESS_EASE_AFTER_MS = 1_500L
+        /** What AutoMix may take of a song's start and end when it picks the length itself. */
+        const val AUTOMIX_BLEND_MS = 20_000L
         /** When loudness is applied again after an output came or went: half a second on, then two seconds on. */
         val LOUDNESS_ROUTE_CHECKS_MS = listOf(500L, 1_500L)
         /** How long after a crossfade the song it carried in may still take over its level. */

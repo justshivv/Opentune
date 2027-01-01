@@ -150,6 +150,9 @@ enum class LoudnessState {
     /** Nothing measures this recording: it plays at its own level. */
     UNAVAILABLE,
 
+    /** A stream with no figure yet, measured as it plays: levelled from its next play. */
+    MEASURING_PLAY,
+
     /** The phone wouldn't give the player its loudness effect: songs play at their own level. */
     NO_EFFECT,
 }

@@ -172,6 +172,7 @@ fun SignalPathDialog(format: AudioFormatInfo?, onDismiss: () -> Unit, song: com.
                 loudness?.takeIf { !encoded && it.origin != null }?.let { l ->
                     "Measured by" to when (l.origin) {
                         com.opentune.playback.LoudnessOrigin.YOUTUBE -> "YouTube"
+                        com.opentune.playback.LoudnessOrigin.STREAM -> l.truePeakDb?.let { com.opentune.i18n.Tr.f("An earlier play, peak {0} dBTP", "%.1f".format(Locale.ROOT, it)) } ?: "An earlier play (part of it)"
                         // A stream levelled by the downloaded copy of the same recording.
                         com.opentune.playback.LoudnessOrigin.DOWNLOAD -> l.truePeakDb?.let { com.opentune.i18n.Tr.f("Your download, peak {0} dBTP", "%.1f".format(Locale.ROOT, it)) } ?: "Your download"
                         else -> l.truePeakDb?.let { com.opentune.i18n.Tr.f("This file, peak {0} dBTP", "%.1f".format(Locale.ROOT, it)) } ?: "This file"
@@ -602,6 +603,7 @@ private fun loudnessLine(report: com.opentune.data.LoudnessReport?, enabled: Boo
         com.opentune.data.LoudnessState.BYPASSED -> "Bypassed for bit-perfect output"
         com.opentune.data.LoudnessState.WAITING -> "Waiting for a measurement"
         com.opentune.data.LoudnessState.UNAVAILABLE -> "No measurement for this source"
+        com.opentune.data.LoudnessState.MEASURING_PLAY -> "Measuring as it plays, levelled next time"
         com.opentune.data.LoudnessState.NO_EFFECT -> "Not available on this device"
         com.opentune.data.LoudnessState.SPEAKER_HOLD ->
             if ((gain ?: 0f) > 0.05f) "%+.1f dB, phone speaker".format(Locale.ROOT, gain) else "Full level on the phone speaker"

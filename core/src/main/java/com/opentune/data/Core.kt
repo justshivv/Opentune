@@ -45,10 +45,12 @@ object Core {
         // later start would lose for the whole session, and assignments too
         // cheap to move: settings (theme, icon, opening), the update lock
         // MainActivity's first composition collects (a locked build must
-        // never flash Home first), and two directory assignments whose
+        // never flash Home first), and three directory assignments whose
         // absence is not a default but a loss (the saved queue would read
         // as none for a service start; Spotify picks would mint an
-        // unpersisted device id and miss the kept session).
+        // unpersisted device id and miss the kept session; a stream's
+        // loudness kept before its store was read would be saved over
+        // every one kept before).
         // Asked first: reading the settings may write them.
         val savedSettings = app.getSharedPreferences("settings", Context.MODE_PRIVATE).all.isNotEmpty()
         AppSettings.init(app)
@@ -57,6 +59,8 @@ object Core {
         if (phone) com.opentune.data.UpdateLock.init(app)
         QueueStore.init(app)
         com.opentune.data.spotify.SpotifyWebPlayer.init(app)
+        // A file assignment and a read queued on its own thread (see above).
+        com.opentune.playback.StreamLoudness.init(app)
         // Everything that reads a store off disk runs on one background
         // lane, started now so it races the splash and the opening instead
         // of standing in front of the first frame. One lane, in dependency
@@ -284,5 +288,7 @@ object Core {
         Downloads.flush()
         com.opentune.data.telegram.Telegram.flush()
         com.opentune.data.settings.AppSettings.flush()
+        // Last: it may wait a moment for a figure being worked out.
+        com.opentune.playback.StreamLoudness.flush()
     }
 }
