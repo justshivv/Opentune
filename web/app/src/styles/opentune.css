@@ -623,3 +623,37 @@ html[data-title-bar] :is([role='menu'], [role='dialog'], [role='alertdialog'], [
   background: color-mix(in srgb, var(--systemPrimary) 20%, transparent);
   box-shadow: none;
 }
+
+/* Windows' own look, at the right (Settings > Appearance > Window buttons): the strip's height, close in the corner. */
+.ot-captions {
+  --caption-ink: var(--systemPrimary);
+  position: absolute;
+  inset: 0 0 0 auto;
+  display: flex;
+  color: var(--caption-ink);
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+/* They lie over the page's corner, so they take the ink of what's there: a tinted page's
+   (unless the side panel covers it), or the full-screen player's white. */
+html:has(#scrollable-page[data-tint='dark']):not(:has([data-side-panel])) .ot-captions { --caption-ink: #fff; }
+html:has(#scrollable-page[data-tint='light']):not(:has([data-side-panel])) .ot-captions { --caption-ink: #000; }
+html:has([role='dialog'][data-full-screen]) .ot-titlebar .ot-captions { --caption-ink: #fff !important; }
+.ot-caption {
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: default;
+}
+.ot-caption svg { width: 10px; height: 10px; fill: none; stroke: currentColor; stroke-width: 1; }
+.ot-caption:hover { background: color-mix(in srgb, currentColor 10%, transparent); }
+.ot-caption:active { background: color-mix(in srgb, currentColor 6%, transparent); }
+.ot-caption-close:hover { background: #c42b1c; color: #fff; }
+.ot-caption-close:active { background: #b3271a; color: #fff; }
+.ot-caption:focus-visible { outline: 2px solid currentColor; outline-offset: -3px; }
+.ot-titlebar[data-focused='false'] .ot-captions:not(:hover) svg { opacity: .45; }
