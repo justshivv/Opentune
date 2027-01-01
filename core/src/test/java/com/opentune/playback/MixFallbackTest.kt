@@ -83,6 +83,31 @@ class MixFallbackTest {
 
         fun stall(on: Boolean) { sync(); state = if (on) Player.STATE_BUFFERING else Player.STATE_READY }
 
+        /**
+         * The service puts the song playing on another stream, and back to [at]: the swap drops it
+         * to its start, the seek follows, and the listeners are told of both.
+         */
+        fun restream(at: Long) {
+            sync()
+            val old = place()
+            pos = 0L
+            listeners.toList().forEach { it.onMediaItemTransition(items[index], Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED) }
+            val start = place()
+            listeners.toList().forEach { it.onPositionDiscontinuity(old, start, Player.DISCONTINUITY_REASON_REMOVE) }
+            pos = at
+            listeners.toList().forEach { it.onPositionDiscontinuity(start, place(), Player.DISCONTINUITY_REASON_SEEK) }
+        }
+
+        private fun place() = Player.PositionInfo(null, index, items[index], null, index, pos, pos, -1, -1)
+
+        /** The listener moves the song to [at]. */
+        fun seekByHand(at: Long) {
+            sync()
+            val old = place()
+            pos = at
+            listeners.toList().forEach { it.onPositionDiscontinuity(old, place(), Player.DISCONTINUITY_REASON_SEEK) }
+        }
+
         fun removeAt(i: Int) {
             sync()
             items.removeAt(i)
@@ -158,6 +183,7 @@ class MixFallbackTest {
     private var tail: Fake? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private lateinit var crossfade: Crossfade
+    private var restreaming = false
     private val handler = Handler(Looper.getMainLooper())
     private val ticking = object : Runnable {
         override fun run() { main.tick(); tail?.tick(); handler.postDelayed(this, 5) }
@@ -173,7 +199,7 @@ class MixFallbackTest {
             },
             sameStream = { null }, analysisUri = { null },
             analyzer = MixAnalyzer { _, _ -> emptyList() },
-            mainBass = { _, _ -> }, busy = { false },
+            mainBass = { _, _ -> }, busy = { false }, restreaming = { restreaming },
         )
         // The outgoing song well into its last minute.
         main.player.seekTo(0, 170_000)
@@ -229,6 +255,68 @@ class MixFallbackTest {
         after(400)
         assertEquals(1, main.index)
         assertTrue("main player at ${main.position()} ms, the next song stalled at $stalledAt ms", main.position() >= stalledAt - 50)
+        assertEquals(1f, main.volume, 0f)
+    }
+
+    /** Plays on to where the main player takes the next song over, with nothing of it loaded there. */
+    private fun untilTakenOverUnloaded(): Fake {
+        val t = untilHeard(0.3f)
+        until { main.seeks.any { it.first == 1 } }
+        main.stall(true)
+        return t
+    }
+
+    @Test fun aStreamThatStallsAtTheHandOverIsReplacedWhileTheSongPlaysOn() {
+        val t = untilTakenOverUnloaded()
+        val stalledAt = main.position()
+        after(6_000)
+        assertTrue("the second player carries the song", t.playing && t.volume == 1f)
+        assertTrue(crossfade.carriedTo()!! >= t.position())
+        // The service gives the stalled stream up for another, from where the main player stands.
+        restreaming = true
+        main.restream(stalledAt)
+        restreaming = false
+        after(400)
+        // Not taken for the listener's seek: the song plays on where it's heard, 6 s further.
+        assertTrue("still carried", t.playing && t.volume == 1f && main.volume == 0f)
+        main.stall(false)
+        var lowest = Long.MAX_VALUE
+        repeat(400) { after(10); if (main.volume > 0.05f) lowest = minOf(lowest, main.position()) }
+        assertTrue("heard from $lowest ms, stalled at $stalledAt ms", lowest >= stalledAt + 6_000)
+        assertEquals(1, main.index)
+        assertEquals(1f, main.volume, 0f)
+        assertTrue(t.state == Player.STATE_IDLE)
+    }
+
+    @Test fun aBrokenLinkOpenedAgainAtTheHandOverLeavesTheSongWhereItIs() {
+        val t = untilTakenOverUnloaded()
+        after(3_000)
+        main.seekByHand(main.position())
+        after(300)
+        assertTrue("still carried", t.playing && t.volume == 1f && main.volume == 0f)
+    }
+
+    @Test fun theListenersOwnSeekStillEndsTheMix() {
+        val t = untilTakenOverUnloaded()
+        after(1_000)
+        main.stall(false)
+        main.seekByHand(90_000)
+        after(500)
+        assertEquals(1f, main.volume, 0f)
+        assertTrue(main.position() in 90_000L..91_000L)
+        assertTrue(t.state == Player.STATE_IDLE)
+    }
+
+    @Test fun theOutgoingSongPutOnAnotherStreamDoesntBringItBack() {
+        val t = untilHeard(0.6f)
+        val at = main.position()
+        val heardAt = t.position()
+        restreaming = true
+        main.restream(at)
+        restreaming = false
+        after(1_500)
+        assertEquals(1, main.index)
+        assertTrue("main player at ${main.position()} ms, the next song was heard to $heardAt ms", main.position() >= heardAt)
         assertEquals(1f, main.volume, 0f)
     }
 

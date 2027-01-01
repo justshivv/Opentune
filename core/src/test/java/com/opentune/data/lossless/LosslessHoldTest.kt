@@ -14,6 +14,8 @@ class LosslessHoldTest {
     @Test fun itEndsOnceTheConnectionHasBeenFastForAWhile() {
         assertFalse(hold.holds { true })
         hold.begin(onMobile = true)
+        // The next one too: it's the connection.
+        hold.begin(onMobile = true)
         repeat(3) { minute(5_000) }
         assertTrue(hold.holds { true })
         // One slow stretch starts the wait again.
@@ -24,6 +26,32 @@ class LosslessHoldTest {
         hold.fetched(4_000, 40)
         minute(5_000)
         assertFalse(hold.holds { true })
+    }
+
+    @Test fun oneSlowFileDoesntKeepLosslessFromTheSongsAfterIt() {
+        hold.begin(onMobile = true)
+        minute(5_000)
+        assertTrue(hold.holds { true })
+        // Not on a connection that is slow for everything.
+        minute(300)
+        minute(5_000)
+        assertTrue(hold.holds { true })
+        minute(5_000)
+        assertFalse("the songs after it came in fast", hold.holds { true })
+        // Another minutes later: it waits until the connection has been steady.
+        hold.begin(onMobile = true)
+        repeat(3) { minute(5_000) }
+        assertTrue(hold.holds { true })
+        minute(5_000)
+        assertFalse(hold.holds { true })
+        // A slow one much later is judged by itself again, and so is one on the other connection.
+        now += LosslessHold.AGAIN_MS
+        hold.begin(onMobile = true)
+        repeat(2) { minute(5_000) }
+        assertFalse(hold.holds { true })
+        hold.begin(onMobile = false)
+        repeat(2) { minute(5_000) }
+        assertFalse(hold.holds { false })
     }
 
     @Test fun leavingMobileDataEndsIt() {
@@ -58,7 +86,7 @@ class LosslessHoldTest {
     }
 
     @Test fun aHiResFileNeedsAFasterConnection() {
-        hold.begin(onMobile = true, kbps = 3_000)
+        repeat(2) { hold.begin(onMobile = true, kbps = 3_000) }
         repeat(5) { minute(3_000) }
         assertTrue(hold.holds { true })
         repeat(4) { minute(5_000) }

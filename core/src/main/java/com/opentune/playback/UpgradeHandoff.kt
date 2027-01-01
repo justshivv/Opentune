@@ -29,6 +29,9 @@ internal fun upgradeAlignment(driftMs: Long): UpgradeAlignment = when (driftMs) 
  * the leader's place plus a lead. The lead covers the time a seek takes to sound, so what's measured
  * after a seek corrects it. What's measured before the first one ([sought] false) is only how far the
  * song went on while the follower loaded: taken for the seek's time, it put the follower seconds ahead.
+ *
+ * A little out of step is put right too while there are tries left, since nothing is heard of it: taken
+ * as good enough at once, nearly every switch dipped the sound for a moment instead of blending.
  */
 internal suspend fun alignFollower(
     tries: Int,
@@ -42,7 +45,7 @@ internal suspend fun alignFollower(
     repeat(tries) {
         val off = drift() ?: return UpgradeAlignment.SEEK
         val alignment = upgradeAlignment(off)
-        if (alignment != UpgradeAlignment.SEEK) return alignment
+        if (alignment == UpgradeAlignment.BLEND) return alignment
         if (landed) lead = (lead - off).coerceIn(0L, 2_000L)
         seek(lead)
         landed = true

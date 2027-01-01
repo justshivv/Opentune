@@ -16,11 +16,11 @@ class UpgradeHandoffTest {
     private suspend fun Follower.align(tries: Int = 4, sought: Boolean = false) =
         alignFollower(tries, firstLeadMs = 120, sought = sought, drift = { off }, seek = ::seek)
 
-    @Test fun aStreamThatTookLongToLoadIsLinedUpInOneSeek() = runBlocking {
+    @Test fun aStreamThatTookLongToLoadIsLinedUp() = runBlocking {
         // Loaded for five seconds: that is where it stands, not how long a seek takes.
         val late = Follower(off = -5_000, startupMs = 200)
-        assertEquals(UpgradeAlignment.SHORT_FADE, late.align())
-        assertEquals(listOf(120L), late.seeks)
+        assertEquals(UpgradeAlignment.BLEND, late.align())
+        assertEquals(listOf(120L, 200L), late.seeks)
         // One already ahead of the song comes back to it the same way.
         val early = Follower(off = 1_300, startupMs = 100)
         assertEquals(UpgradeAlignment.BLEND, early.align())
@@ -35,6 +35,17 @@ class UpgradeHandoffTest {
         val back = Follower(off = 120 - 900, startupMs = 900)
         assertEquals(UpgradeAlignment.BLEND, back.align(sought = true))
         assertEquals(listOf(900L), back.seeks)
+    }
+
+    @Test fun aLittleOutOfStepIsPutRightBeforeTheSoundComesBack() = runBlocking {
+        // The main player, whose first seek took 200 ms where 120 were allowed for.
+        val back = Follower(off = 120 - 200, startupMs = 200)
+        assertEquals(UpgradeAlignment.BLEND, back.align(sought = true))
+        assertEquals(listOf(200L), back.seeks)
+        // Seeks that never take the same time twice: what's left is stepped over, after the tries there are.
+        var seeks = 0
+        assertEquals(UpgradeAlignment.SHORT_FADE, alignFollower(4, 120, true, drift = { if (seeks % 2 == 0) 90 else -90 }, seek = { seeks++ }))
+        assertEquals(4, seeks)
     }
 
     @Test fun onePausedMeanwhileIsLeft() = runBlocking {

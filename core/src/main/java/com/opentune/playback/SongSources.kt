@@ -12,6 +12,7 @@ import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.datasource.TransferListener
+import androidx.media3.datasource.cache.Cache
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import com.opentune.data.Http
@@ -52,11 +53,7 @@ class SongSources(context: Context) {
         ChunkedDataSource(resolving.createDataSource()) { spec -> externalStreamKeyOf(spec.uri) != null }
     }
 
-    val cached: CacheDataSource.Factory = CacheDataSource.Factory()
-        .setCache(AudioCache.get(context))
-        .setUpstreamDataSourceFactory(pieces)
-        .setCacheKeyFactory { spec -> cacheKeyOf(spec.uri) ?: spec.key ?: spec.uri.toString() }
-        .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+    val cached: CacheDataSource.Factory = throughSongCache(AudioCache.get(context), pieces)
 
     // Files, content:// and direct http (a song on your own server, a station, an audiobook,
     // a podcast episode from its feed) go straight to the platform source, its http side on the
@@ -74,6 +71,19 @@ class SongSources(context: Context) {
 
     val routing: DataSource.Factory = SchemeRoutingDataSource.Factory(streams = cached, local = direct)
 }
+
+/**
+ * [upstream] read through the song cache, each stream under [cacheKeyOf]'s name for it. Every
+ * player reads songs this way: an add-on's FLAC was kept under one name when a song started on it
+ * and looked for under another when a player was put on it outright, so the main player, taking a
+ * song over from a mix, fetched again what the second player already had on the phone.
+ */
+@OptIn(UnstableApi::class)
+internal fun throughSongCache(cache: Cache, upstream: DataSource.Factory): CacheDataSource.Factory = CacheDataSource.Factory()
+    .setCache(cache)
+    .setUpstreamDataSourceFactory(upstream)
+    .setCacheKeyFactory { spec -> cacheKeyOf(spec.uri) ?: spec.key ?: spec.uri.toString() }
+    .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
 
 /**
  * [base] with less patience for YouTube's media servers: they answer at once or not at all, and
