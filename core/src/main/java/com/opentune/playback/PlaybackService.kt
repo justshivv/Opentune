@@ -5308,17 +5308,17 @@ class PlaybackService : MediaLibraryService() {
         }
         // On mobile data once is enough: what stopped this song would stop the next. On Wi-Fi it's more likely this file's server.
         if (rendition?.lossless == true && ExternalStreams.onMobileData()) {
-            holdLossless(rendition)
+            holdLossless(rendition, onMobile = true)
             // One still looking for a better file would put the song back up.
             if (!PlaybackRequests.switchingStream) { upgradeJob?.cancel(); NerdStats.onUpgrade(null) }
         }
     }
 
     /** Songs play in normal quality until the connection has been fast for a while (see [LosslessHold]), the next ones too if they were readied on a FLAC. */
-    private fun holdLossless(rendition: ExternalStreams.Rendition?) {
+    private fun holdLossless(rendition: ExternalStreams.Rendition?, onMobile: Boolean) {
         // Where its bitrate isn't known, about what a stereo FLAC of its kind takes.
         val kbps = rendition?.kbps ?: rendition?.sampleRate?.let { rate -> (rate / 1000.0 * (rendition.bits ?: 16) * 2 * 0.65).roundToInt() }
-        LosslessHold.now.begin(kbps)
+        LosslessHold.now.begin(onMobile, kbps)
         Log.i(TAG, "The connection is too slow for lossless; songs play in normal quality until it's steady")
         scope.launch {
             // A blend under way keeps the queue as it is until it's over.
@@ -5374,13 +5374,15 @@ class PlaybackService : MediaLibraryService() {
             if (player.duration > 0 && player.bufferedPosition >= player.duration - 1_000) continue
             // Asked at each look while a lossless song is still coming in, so it's known which it was on when
             // the signal goes; not for any other song, as it takes several calls into Android each time.
-            // On Wi-Fi it's more likely that file's server: another's is tried once it stops (see [watchStall]).
-            if (!ExternalStreams.onMobileData() || rendition.picked) continue
-            if (!draining.look(uri.toString(), player.bufferedPosition - player.currentPosition, player.isLoading)) continue
+            // On Wi-Fi too, at the edge of its reach: there it may also be that file's server, and the hold is soon over.
+            val mobile = ExternalStreams.onMobileData()
+            if (rendition.picked) continue
+            // How it came in on one connection says nothing about the other.
+            if (!draining.look("$mobile $uri", player.bufferedPosition - player.currentPosition, player.isLoading)) continue
             Log.w(TAG, "Lossless stream for $id is running out at ${player.currentPosition}ms; moving to normal quality")
             tooSlowFor = id
             stalls = id to 0
-            holdLossless(rendition)
+            holdLossless(rendition, mobile)
             upgradeJob?.cancel()
             upgradeAsked = false
             NerdStats.onUpgrade(null)
