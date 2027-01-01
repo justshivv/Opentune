@@ -2524,12 +2524,13 @@ fun PlayerLayout(
                             // its buttons changed colour as they flew.
                             // The same glass as the buttons at rest, bending the player's own backdrop: given
                             // the page's instead, the star and more buttons showed the app's accent as they flew.
-                            bigTitle?.let { title -> CompositionLocalProvider(
+                            // So does the Song | Video switch, a flat pill for the length of the flight without it.
+                            CompositionLocalProvider(
                                 LocalContentColor provides MaterialTheme.colorScheme.onSurface,
                                 LocalBackdrop provides backdrop,
                                 LocalHazeState provides null,
                             ) {
-                                TitleFlight(
+                                bigTitle?.let { title -> TitleFlight(
                                     current, isLiked, title,
                                     big = if (flight.toSmall || !flying) from else to,
                                     small = if (flight.toSmall || !flying) to else from,
@@ -2537,30 +2538,30 @@ fun PlayerLayout(
                                     origin = origin,
                                     onLike = { LibraryStore.setLiked(current, !isLiked) },
                                     onMore = { showMenu = true },
-                                )
-                            } }
-                            // The Song | Video switch belongs to the cover page and fades out
-                            // with it, but the flying cover's dissolve must not cross it on the
-                            // way: like the title, it is drawn again here, over the flight, at
-                            // the place it holds at rest, on the cover page's own fade. (The
-                            // grab pill below is drawn over everything still.)
-                            if (flying && !landscape && state.videoAvailable) toggleHome?.let { home ->
-                                Box(
-                                    Modifier
-                                        .layout { measurable, _ ->
-                                            val placeable = measurable.measure(androidx.compose.ui.unit.Constraints())
-                                            layout(placeable.width, placeable.height) {
-                                                placeable.place(
-                                                    (home.left - origin.x).toInt(),
-                                                    (home.top - origin.y).toInt(),
-                                                )
+                                ) }
+                                // The Song | Video switch belongs to the cover page and fades out
+                                // with it, but the flying cover's dissolve must not cross it on the
+                                // way: like the title, it is drawn again here, over the flight, at
+                                // the place it holds at rest, on the cover page's own fade. (The
+                                // grab pill below is drawn over everything still.)
+                                if (flying && !landscape && state.videoAvailable) toggleHome?.let { home ->
+                                    Box(
+                                        Modifier
+                                            .layout { measurable, _ ->
+                                                val placeable = measurable.measure(androidx.compose.ui.unit.Constraints())
+                                                layout(placeable.width, placeable.height) {
+                                                    placeable.place(
+                                                        (home.left - origin.x).toInt(),
+                                                        (home.top - origin.y).toInt(),
+                                                    )
+                                                }
                                             }
-                                        }
-                                        .graphicsLayer {
-                                            alpha = (1f - paneProgress() * 1.6f).coerceIn(0f, 1f)
-                                        },
-                                ) {
-                                    SongVideoToggle(state.videoMode, actions.setVideoMode, isEpisode = isEpisode)
+                                            .graphicsLayer {
+                                                alpha = (1f - paneProgress() * 1.6f).coerceIn(0f, 1f)
+                                            },
+                                    ) {
+                                        SongVideoToggle(state.videoMode, actions.setVideoMode, isEpisode = isEpisode)
+                                    }
                                 }
                             }
                         }
