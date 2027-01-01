@@ -19,6 +19,7 @@ import com.opentune.data.innertube.StreamResolver
 import com.opentune.data.lossless.ExternalStreams
 import java.io.IOException
 import kotlinx.coroutines.runBlocking
+import okhttp3.OkHttpClient
 
 /**
  * Where songs are read from: an `opentune://track/<id>` item through the
@@ -36,7 +37,7 @@ class SongSources(context: Context) {
     // stream URL is bound to the connection context of the request that
     // minted it, so a separate HTTP stack here risks a 403 on playback.
     // No fixed User-Agent: [resolveTrack] sends the minting client's own.
-    private val refusing = RefusalReportingDataSource.Factory(OkHttpDataSource.Factory(Http.client))
+    private val refusing = RefusalReportingDataSource.Factory(OkHttpDataSource.Factory(songClient(Http.client)))
     // An add-on's file that answers HTTP 429 is waited on and asked again, and one that
     // refuses its link gets a new link from the add-on, rather than the song falling back.
     // A request the player has stopped reading is ended, and the rest asked for when it reads
@@ -73,6 +74,14 @@ class SongSources(context: Context) {
 
     val routing: DataSource.Factory = SchemeRoutingDataSource.Factory(streams = cached, local = direct)
 }
+
+/**
+ * [base] with less patience for YouTube's media servers: they answer at once or not at all, and
+ * thirty seconds on a connection that went silent is longer than the song has buffered. An
+ * add-on's server may need its time, so it keeps [base]'s. Same connections, see [Http].
+ */
+internal fun songClient(base: OkHttpClient, silenceMs: Int = 8_000): OkHttpClient =
+    Http.impatient(base, silenceMs) { it.host.endsWith(".googlevideo.com") }
 
 /** Swaps an `opentune://track/<id>` spec for the stream URL it stands for, with the headers that URL needs. */
 @OptIn(UnstableApi::class)

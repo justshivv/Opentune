@@ -1,8 +1,12 @@
 package com.opentune.data
 
 import android.util.Log
+import okhttp3.Call
+import okhttp3.Connection
 import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
+import okhttp3.EventListener
+import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.ResponseBody
 import okio.Buffer
@@ -10,6 +14,8 @@ import okio.BufferedSource
 import okio.ForwardingSource
 import okio.Source
 import okio.buffer
+import java.io.IOException
+import java.net.SocketTimeoutException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
@@ -126,6 +132,32 @@ object Http {
         }
     }
 
+    /**
+     * A connection can go silent without closing: the network under it changed, or a router forgot
+     * it. OkHttp goes on using one for a second after a request on it timed out, and what comes
+     * next (the player's retry, the next client asked for a stream) comes at once and waits in
+     * vain too. So a request to YouTube that timed out on an open connection closes all that are
+     * idle, its own among them by then. Not one to another server: those are often just slow.
+     * One the app cancelled says nothing here: a ceiling of the app's own needs a read timeout
+     * under it (see [impatient]).
+     */
+    private class DropSilent : EventListener() {
+        @Volatile private var connected = false
+        override fun connectionAcquired(call: Call, connection: Connection) { connected = true }
+        override fun callFailed(call: Call, ioe: IOException) {
+            if (connected && ioe is SocketTimeoutException && YOUTUBE.containsMatchIn(call.request().url.host)) client.connectionPool.evictAll()
+        }
+    }
+
+    private val YOUTUBE = Regex("""(^|\.)(youtube|googlevideo|youtubei\.googleapis)\.com$""")
+
+    /** [client] that takes [silenceMs] without a byte for a timeout on the addresses that are [short]. Same connections. */
+    internal fun impatient(client: OkHttpClient, silenceMs: Int, short: (HttpUrl) -> Boolean): OkHttpClient = client.newBuilder()
+        .addInterceptor { chain ->
+            (if (short(chain.request().url)) chain.withReadTimeout(silenceMs, TimeUnit.MILLISECONDS) else chain).proceed(chain.request())
+        }
+        .build()
+
     val client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
@@ -133,6 +165,7 @@ object Http {
         .dispatcher(Dispatcher().apply { maxRequestsPerHost = 16 })
         .connectionPool(ConnectionPool(16, 5, TimeUnit.MINUTES))
         .addInterceptor(namedForWikimedia)
+        .eventListenerFactory { DropSilent() }
         .apply { if (USAGE_LOGGING_ENABLED) addNetworkInterceptor(usageInterceptor) }
         .build()
 }
