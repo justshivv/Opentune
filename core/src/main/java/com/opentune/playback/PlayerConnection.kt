@@ -706,7 +706,7 @@ class PlayerConnection(private val context: Context) {
 
     /** The car's and the notification's shuffle button, on the service's own [player]: no connection needed, and done when it returns. */
     internal fun toggleShuffle(player: Player) = when {
-        CarQueue.smart(player) -> { smartShuffleOff(player); restoreAfterSmart(player) }
+        CarQueue.smart(player) -> smartShuffleOff(player)
         beforeShuffle != null || player.shuffleModeEnabled -> unshuffleUpcoming(player)
         else -> {
             // Still on for its list while a song from outside it plays: one shuffle or the other.
@@ -821,7 +821,7 @@ class PlayerConnection(private val context: Context) {
             // Smart shuffle makes its own order from the songs to come, whatever order they're in.
             // The order from before shuffle is kept through it, for off to put back.
             ShuffleMode.SMART -> { keepOrderForSmart(controller); smartShuffleOn(controller) }
-            ShuffleMode.OFF -> if (from == ShuffleMode.SMART) { smartShuffleOff(controller); restoreAfterSmart(controller) } else unshuffleUpcoming(controller)
+            ShuffleMode.OFF -> if (from == ShuffleMode.SMART) smartShuffleOff(controller) else unshuffleUpcoming(controller)
         }
         publishShuffle(controller)
         return _shuffleMode.value
@@ -893,23 +893,26 @@ class PlayerConnection(private val context: Context) {
         }
     }
 
-    /** Shuffle, then smart shuffle, then off: the songs to come go back to the order they had before shuffle. */
-    private fun restoreAfterSmart(controller: Player) {
-        val order = beforeSmart ?: return
+    /**
+     * Takes out the added songs not played yet; the list's own songs keep their order, or, where
+     * shuffle was on before smart shuffle, go back to the order they had before that. What changes
+     * goes to the player as one tail: a call per song froze the app on a long list.
+     */
+    private fun smartShuffleOff(controller: Player) {
+        endSmartShuffle()
+        val order = beforeSmart
         beforeSmart = null
         val from = shownIndex(controller) + 1
         val items = (from until controller.mediaItemCount).map(controller::getMediaItemAt)
-        val restored = QueueShuffle.putBack(items, order, { it.toSong().smartShuffle }) { it.mediaId }
-        if (restored != items) replaceAfter(controller, from, restored)
-    }
-
-    /** Takes out the added songs not played yet; the list's own songs keep their order. */
-    private fun smartShuffleOff(controller: Player) {
-        endSmartShuffle()
-        val from = shownIndex(controller) + 1
-        val upcoming = (from until controller.mediaItemCount).map { controller.getMediaItemAt(it).toSong() }
-        SmartShuffle.toRemove(upcoming, SmartShuffle.kept()).forEach { controller.removeMediaItem(from + it) }
+        val added = SmartShuffle.toRemove(items.map { it.toSong() }, SmartShuffle.kept())
         controller.shuffleModeEnabled = false
+        // A speaker keeps the songs it has: sent again, they'd be lost to a connection that drops in between.
+        if (order == null && onSpeaker(controller)) return added.forEach { controller.removeMediaItem(from + it) }
+        val gone = added.toSet()
+        val left = items.filterIndexed { i, _ -> i !in gone }
+        val restored = if (order == null) left else QueueShuffle.putBack(left, order, { it.toSong().smartShuffle }) { it.mediaId }
+        val same = items.zip(restored).takeWhile { (now, then) -> now === then }.size
+        if (same < items.size) replaceAfter(controller, from + same, restored.drop(same))
     }
 
     private fun endSmartShuffle() {
@@ -1327,7 +1330,7 @@ fun dolbyName(info: AudioFormatInfo?): String? {
 }
 
 /** What shuffle took from the queue's order, for whichever connection turns it off. */
-private object ShuffleMemory {
+internal object ShuffleMemory {
     val on = MutableStateFlow(false)
     @Volatile var before: List<MediaItem>? = null
         set(value) { field = value; on.value = value != null }
