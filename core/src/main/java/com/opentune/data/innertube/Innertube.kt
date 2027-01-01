@@ -746,6 +746,16 @@ object Innertube {
         }
 
     /**
+     * [search] as someone signed out gets it, which now and then has a song the account's own
+     * results don't. No session cookie, so it isn't logged to the account's history either.
+     */
+    suspend fun searchSignedOut(query: String, params: String): JsonObject =
+        postMusicAnonymous("search", currentLanguage) {
+            put("query", query)
+            put("params", params)
+        }
+
+    /**
      * The `player` response for [videoId] as seen by [client] — the audio
      * formats and whatever it takes to unlock them.
      *
@@ -1496,6 +1506,7 @@ object Innertube {
      */
     private suspend fun postMusicAnonymous(
         endpoint: String,
+        language: String = "en",
         bodyExtras: JsonObjectBuilder.() -> Unit,
     ): JsonObject {
         val clientVersion = webRemixVersion
@@ -1516,7 +1527,7 @@ object Innertube {
                             putJsonObject("client") {
                                 put("clientName", "WEB_REMIX")
                                 put("clientVersion", clientVersion)
-                                put("hl", "en")
+                                put("hl", language)
                                 put("gl", currentRegion)
                                 visitorData?.let { put("visitorData", it) }
                             }
