@@ -12,6 +12,7 @@ import com.opentune.data.library.SongRef
 import com.opentune.data.lyrics.Lyrics
 import com.opentune.data.lyrics.LyricsRepository
 import com.opentune.data.settings.AppSettings
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.ByteBuffer
 import kotlinx.coroutines.runBlocking
@@ -38,6 +39,11 @@ class EmbeddedLyricsTest {
         return EmbeddedLyrics.read(ApplicationProvider.getApplicationContext(), Uri.fromFile(file))
     }
 
+    private fun tagged(type: String, audio: ByteArray, lyrics: String?): ByteArray {
+        val file = File(folder.root, "plain.$type").apply { writeBytes(audio) }
+        return ByteArrayOutputStream().also { TagEmbed.copy(file, it, song, lyrics = lyrics) }.toByteArray()
+    }
+
     /** A second or so of silent MPEG-1 Layer III frames: 128 kbps, 44.1 kHz. */
     private val mp3 = ByteArray(417 * 40).also { for (i in 0 until 40) { it[i * 417] = -1; it[i * 417 + 1] = 0xFB.toByte(); it[i * 417 + 2] = 0x90.toByte() } }
 
@@ -47,9 +53,9 @@ class EmbeddedLyricsTest {
 
     @Test
     fun `reads the lyrics an mp3 or a flac carries`() {
-        assertEquals(words, read("a.mp3", TagEmbed.mp3(mp3, song, null, words)!!))
-        assertEquals(words, read("a.flac", TagEmbed.flac(flac, song, null, words)!!))
-        assertNull(read("b.mp3", TagEmbed.mp3(mp3, song, null)!!))
+        assertEquals(words, read("a.mp3", tagged("mp3", mp3, words)))
+        assertEquals(words, read("a.flac", tagged("flac", flac, words)))
+        assertNull(read("b.mp3", tagged("mp3", mp3, null)))
     }
 
     @Test
@@ -77,7 +83,7 @@ class EmbeddedLyricsTest {
     /** What's shown for a file with [lyrics] in it, with no network to ask the sources over. */
     private fun shownOffline(id: Int, lyrics: String): Lyrics? {
         val context = ApplicationProvider.getApplicationContext<Application>()
-        val file = File(folder.root, "$id.flac").apply { writeBytes(TagEmbed.flac(flac, song, null, lyrics)!!) }
+        val file = File(folder.root, "$id.flac").apply { writeBytes(tagged("flac", flac, lyrics)) }
         Robolectric.setupContentProvider(OneFile::class.java, "media").file = file
         AppSettings.init(context)
         shadowOf(context.getSystemService(ConnectivityManager::class.java)).setActiveNetworkInfo(null)
