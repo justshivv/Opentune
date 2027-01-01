@@ -28,7 +28,6 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.longOrNull
@@ -36,8 +35,7 @@ import okhttp3.Request
 
 /**
  * Whether a newer OpenTune is published on GitHub Releases, and which of its
- * APKs fits this phone. Betas are prereleases there (docs/beta.md), offered
- * only while "Get beta versions" is on.
+ * APKs fits this phone.
  *
  * GitHub's API allows 60 requests an hour from one address, and on mobile
  * data many phones share one, so it often says no. Then the latest release
@@ -48,13 +46,6 @@ object UpdateCheck {
     private const val LATEST = "https://api.github.com/repos/justshivv/Opentune/releases/latest"
     private const val LATEST_PAGE = "https://github.com/justshivv/Opentune/releases/latest"
     private const val DOWNLOADS = "https://github.com/justshivv/Opentune/releases/download"
-    /** Every release, newest first: the only place the betas are listed. */
-    private const val LIST = "https://api.github.com/repos/justshivv/Opentune/releases?per_page=30"
-    private val FULL_TAG = Regex("""^v?\d+(\.\d+)+$""")
-    /** The same releases as a feed, which has no hourly limit. */
-    private const val FEED = "https://github.com/justshivv/Opentune/releases.atom"
-    private val TAG_IN_FEED = Regex("""/releases/tag/([^"<?#]+)""")
-    private val BETA_TAG = Regex("""^v\d+\.\d+\.\d+-beta\.\d+$""")
     const val RELEASES_PAGE = "https://github.com/justshivv/Opentune/releases"
     /** How often the automatic check goes online, at most. */
     private const val AUTO_EVERY_MS = 6L * 60 * 60 * 1000
@@ -92,58 +83,6 @@ object UpdateCheck {
     }
 
     suspend fun check(): Result = withContext(Dispatchers.IO) {
-        if (!com.opentune.data.settings.AppSettings.ui.value.betaUpdates) return@withContext checkFull()
-        val withBetas = runCatching {
-            Http.client.newCall(
-                Request.Builder().url(LIST).header("Accept", "application/vnd.github+json").build(),
-            ).execute().use { r ->
-                if (!r.isSuccessful) return@use Result.Failed("GitHub answered ${r.code}")
-                val list = Json.parseToJsonElement(r.body?.string().orEmpty()) as? JsonArray
-                val release = list?.let { newestOffered(it, Build.SUPPORTED_ABIS.toList()) } ?: return@use Result.NoReleases
-                compare(release)
-            }
-        }.getOrElse { Result.Failed(it.message ?: "No connection") }
-        if (withBetas !is Result.Failed) return@withContext withBetas
-        Log.w(TAG, "Release list failed (${withBetas.reason}); reading the releases feed")
-        runCatching {
-            Http.client.newCall(Request.Builder().url(FEED).build()).execute().use { r ->
-                if (!r.isSuccessful) return@use withBetas
-                val release = fromFeed(r.body?.string().orEmpty(), Build.SUPPORTED_ABIS.toList()) ?: return@use withBetas
-                compare(release)
-            }
-        }.getOrElse { withBetas }
-    }
-
-    /** The highest full or beta version the releases [feed] names; its files are built as [fromPage] does. */
-    internal fun fromFeed(feed: String, abis: List<String>): Release? =
-        TAG_IN_FEED.findAll(feed).map { it.groupValues[1] }
-            .filter { BETA_TAG.matches(it) || FULL_TAG.matches(it) }
-            .mapNotNull { fromPage("$RELEASES_PAGE/tag/$it", abis) }
-            .maxWithOrNull { a, b -> if (isNewer(a.version, b.version)) 1 else if (isNewer(b.version, a.version)) -1 else 0 }
-
-    /** The highest version among the full releases and betas in [releases] that this phone can install. */
-    internal fun newestOffered(releases: JsonArray, abis: List<String>): Release? =
-        releases.mapNotNull { it as? JsonObject }
-            .filter { r ->
-                val tag = r.str("tag_name").orEmpty()
-                !r.flag("draft") && (BETA_TAG.matches(tag) || (FULL_TAG.matches(tag) && !r.flag("prerelease")))
-            }
-            .mapNotNull { parse(it, abis) }
-            .filter { it.apk != null }
-            .maxWithOrNull { a, b -> if (isNewer(a.version, b.version)) 1 else if (isNewer(b.version, a.version)) -1 else 0 }
-
-    /**
-     * Turns betas on or off. What the last check found is forgotten either
-     * way, so the next one answers for the channel now chosen.
-     */
-    fun setBeta(context: Context, on: Boolean) {
-        com.opentune.data.settings.AppSettings.updateUi { it.copy(betaUpdates = on) }
-        val prefs = context.getSharedPreferences("updates", Context.MODE_PRIVATE)
-        forget(prefs)
-        prefs.edit { remove("checkedAt") }
-    }
-
-    private suspend fun checkFull(): Result = withContext(Dispatchers.IO) {
         val abis = Build.SUPPORTED_ABIS.toList()
         val viaApi = runCatching {
             Http.client.newCall(
@@ -409,5 +348,4 @@ object UpdateCheck {
     }
 
     private fun JsonObject.str(key: String) = (this[key] as? JsonPrimitive)?.contentOrNull
-    private fun JsonObject.flag(key: String) = (this[key] as? JsonPrimitive)?.booleanOrNull == true
 }

@@ -38,7 +38,7 @@ class SharedSettingsTest {
                 floatOutput = false, preferUsbDac = false, bitPerfectUsb = true, bitPerfectOutput = BitPerfectOutput.USB_DIRECT,
                 systemEffects = false, dolbyAtmos = true, crossfadeSeconds = 0, autoplay = false, wifiQuality = AudioQuality.MAX,
             ),
-            ui = s.ui.copy(liteMode = true, highRefreshRate = false, refreshRateHz = 144, wideLayout = false, sidePlayer = false, welcome = WelcomeState.SEEN, checkForUpdates = false, betaUpdates = true, playerStyle = PlayerStyle.CLASSIC),
+            ui = s.ui.copy(liteMode = true, highRefreshRate = false, refreshRateHz = 144, wideLayout = false, sidePlayer = false, welcome = WelcomeState.SEEN, checkForUpdates = false, playerStyle = PlayerStyle.CLASSIC),
             library = s.library.copy(localFolder = "Music/", songCacheMb = 4096, smartDownloads = true, exportDownloads = true),
             lyrics = s.lyrics.copy(floating = true, offsets = mapOf("aaaaaaaaaaa" to 100L, "bbbbbbbbbbb" to 200L)),
             recentSearches = listOf("daft punk"),
@@ -57,7 +57,7 @@ class SharedSettingsTest {
                 floatOutput = true, preferUsbDac = true, bitPerfectUsb = false, bitPerfectOutput = BitPerfectOutput.OFF,
                 systemEffects = true, dolbyAtmos = false, crossfadeSeconds = 6, autoplay = true, wifiQuality = AudioQuality.HIGH,
             ),
-            ui = s.ui.copy(liteMode = false, highRefreshRate = true, refreshRateHz = 120, wideLayout = true, sidePlayer = true, welcome = WelcomeState.DUE, checkForUpdates = true, betaUpdates = false, playerStyle = PlayerStyle.VINYL, reduceAnimation = true),
+            ui = s.ui.copy(liteMode = false, highRefreshRate = true, refreshRateHz = 120, wideLayout = true, sidePlayer = true, welcome = WelcomeState.DUE, checkForUpdates = true, playerStyle = PlayerStyle.VINYL, reduceAnimation = true),
             library = s.library.copy(localFolder = null, songCacheMb = 512, smartDownloads = false, exportDownloads = false, hideExplicit = true),
             lyrics = s.lyrics.copy(floating = false, preferWordSynced = false, offsets = mapOf("bbbbbbbbbbb" to -50L, "ccccccccccc" to 300L), chosen = mapOf("ccccccccccc" to LyricsSource.LRCLIB)),
             recentSearches = listOf("the phone's"),
@@ -105,7 +105,6 @@ class SharedSettingsTest {
             assertEquals(false, sidePlayer)
             assertEquals(WelcomeState.SEEN, welcome)
             assertEquals(false, checkForUpdates)
-            assertEquals(true, betaUpdates)
         }
         assertEquals("Music/", m.library.localFolder)
         assertEquals(4096, m.library.songCacheMb)

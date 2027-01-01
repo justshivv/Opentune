@@ -4926,9 +4926,5 @@
   "Remove 1 copy": "Xóa 1 bản sao",
   "Remove {0} copies": "Xóa {0} bản sao",
   "Tap a copy to keep or remove it": "Nhấn vào một bản sao để giữ lại hoặc xóa",
-  "{0} songs appear more than once": "{0} bài hát xuất hiện nhiều lần",
-  "Get beta versions": "Nhận bản beta",
-  "New features early, with more bugs": "Có tính năng mới sớm hơn, nhưng nhiều lỗi hơn",
-  "Turn on beta versions?": "Bật bản beta?",
-  "Betas bring new features early and may have bugs. Turning this off keeps the beta you have until a newer full version is out.": "Bản beta đưa tính năng mới đến sớm hơn và có thể có lỗi. Khi tắt, bạn vẫn giữ bản beta hiện tại cho đến khi có bản đầy đủ mới hơn."
+  "{0} songs appear more than once": "{0} bài hát xuất hiện nhiều lần"
 }

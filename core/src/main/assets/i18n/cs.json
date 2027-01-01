@@ -4926,9 +4926,5 @@
   "Remove 1 copy": "Odebrat 1 kopii",
   "Remove {0} copies": "Odebrat kopie ({0})",
   "Tap a copy to keep or remove it": "Klepnutím na kopii ji ponecháte nebo odeberete",
-  "{0} songs appear more than once": "Počet skladeb, které se opakují: {0}",
-  "Get beta versions": "Stahovat beta verze",
-  "New features early, with more bugs": "Nové funkce dřív, ale s více chybami",
-  "Turn on beta versions?": "Zapnout beta verze?",
-  "Betas bring new features early and may have bugs. Turning this off keeps the beta you have until a newer full version is out.": "Beta verze přinášejí nové funkce dřív a mohou mít chyby. Když je vypnete, nainstalovaná beta zůstane, dokud nevyjde novější plná verze."
+  "{0} songs appear more than once": "Počet skladeb, které se opakují: {0}"
 }

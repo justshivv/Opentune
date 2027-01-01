@@ -4926,9 +4926,5 @@
   "Remove 1 copy": "사본 1개 삭제",
   "Remove {0} copies": "사본 {0}개 삭제",
   "Tap a copy to keep or remove it": "사본을 탭하여 유지하거나 삭제하세요",
-  "{0} songs appear more than once": "{0}곡이 두 번 이상 있습니다",
-  "Get beta versions": "베타 버전 받기",
-  "New features early, with more bugs": "새 기능을 먼저 만나지만 버그가 더 많을 수 있음",
-  "Turn on beta versions?": "베타 버전을 켤까요?",
-  "Betas bring new features early and may have bugs. Turning this off keeps the beta you have until a newer full version is out.": "베타는 새 기능을 먼저 제공하며 버그가 있을 수 있습니다. 꺼도 더 새로운 정식 버전이 나올 때까지 지금의 베타가 유지됩니다."
+  "{0} songs appear more than once": "{0}곡이 두 번 이상 있습니다"
 }

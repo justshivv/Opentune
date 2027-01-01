@@ -1,42 +1,50 @@
 # NepTune beta
 
-Betas are GitHub prereleases. The app offers them only to whoever turned on
-Settings > "Get beta versions" (phones; the watch and TV apps stay on full
-releases). The app's usual update check, the website and the desktop app skip
-prereleases, so nobody else sees them.
+Beta builds go only to testers in a private Discord channel. They are never
+put on GitHub Releases, so the app's update check doesn't offer them to anyone
+else.
 
-## When a beta goes out
+## How a beta goes out
 
-The **Beta** workflow (`.github/workflows/beta.yml`) publishes one:
+1. Actions › **Beta** › Run workflow. Pick the branch (the development branch
+   by default), and add a line about what testers should try.
+2. The workflow builds signed phone APKs named `<next version>-beta.<n>`,
+   for example `1.3.0-beta.1`, then `1.3.0-beta.2`. With the version left
+   empty it's the version after the latest release. It tags the commit
+   `beta/1.3.0-beta.1`.
+3. The APKs go to the `neptune-beta` R2 bucket under a new random link. The
+   `neptune-beta` Worker (in `beta-downloads/`) serves only exact file links,
+   lists nothing, and refuses files older than 30 days. The bucket deletes
+   them after 30 days as well.
+4. The links are posted to the beta channel through its webhook, mentioning
+   the beta role if one is set. The link is masked in the Actions log.
 
-1. **By hand:** Actions > Beta > Run workflow, at any time.
-2. **On a mark:** a commit on the development branch has `[beta]` in its
-   subject (or a merged pull request has it in its title or in one of its
-   commits' subjects). When a beta went out less
-   than a day before, it waits for the day to pass and takes everything that
-   arrived meanwhile.
-3. **Weekly:** a week after the last release, once ten changes have gathered.
+Betas are signed with the release key and keep the release's versionCode, so a
+beta installs over the released app and the next release installs over the
+beta. A tester on a beta is offered that release in the app once it's out.
 
-A change is a merged pull request, or a commit pushed directly. Any beta,
-also one made by hand, starts the day's pause and the week anew and uses up
-the mark. A full release starts the count again. A commit whose beta failed to
-build or to pass the tests is left until something new arrives. Runs started
-by hand skip the tests; one still waiting for another to finish is cancelled by
-the next push, so start it again.
-`scripts/beta/due.mjs` decides; `node --test scripts/beta/due.test.mjs`.
+## Setting it up, once
 
-## What it publishes
+1. **Cloudflare:** turn on R2 in the dashboard (R2 Object Storage). The free
+   tier covers this; Cloudflare asks for a card to turn it on.
+2. **API token:** the `CLOUDFLARE_API_TOKEN` secret needs *Workers R2
+   Storage: Edit* and *Workers Scripts: Edit*. Add the R2 permission to the
+   token the usage API already uses, or make a new token and save it under
+   the same name.
+3. **Discord:** make a private channel that only the beta role can see. In
+   the channel's settings › Integrations › Webhooks, make a webhook and copy
+   its URL.
+4. **GitHub:** Settings › Secrets and variables › Actions:
+   - secret `DISCORD_BETA_WEBHOOK`: the webhook URL
+   - variable `DISCORD_BETA_ROLE_ID` (optional): the beta role's ID, so each
+     post pings testers. In Discord, turn on Developer Mode, then right-click
+     the role › Copy Role ID.
+   - variable `BETA_DOWNLOAD_URL` (optional): a custom domain for the
+     downloads, if the Worker is given one.
+5. The **Beta** workflow shows in the Actions tab once `beta.yml` is on the
+   default branch (`main`). GitHub only offers "Run workflow" for workflows
+   on the default branch, though the run can build any branch.
 
-`<next version>-beta.<n>`, for example `v1.3.0-beta.2`: signed phone APKs,
-`SHA256SUMS.txt`, and a list of the changes since the last release. The five
-newest betas stay on the releases page. Betas are signed with the release key
-and keep the release's versionCode, so a beta installs over the released app
-and the next release over the beta. Turning the switch off keeps the installed
-beta until a newer full release is out.
-
-## Setting it up
-
-The release signing secrets are all it needs. The hourly schedule and "Run
-workflow" work once `beta.yml` is on the default branch (`main`). Optional: a
-`DISCORD_BETA_WEBHOOK` secret to announce each beta in a channel, and a
-`DISCORD_BETA_ROLE_ID` variable for a role to mention.
+Adding or removing testers is just giving or taking away the role. Links
+already posted keep working for their 30 days, so post a new beta to cut
+someone off sooner.

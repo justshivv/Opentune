@@ -4926,9 +4926,5 @@
   "Remove 1 copy": "Ta bort 1 kopia",
   "Remove {0} copies": "Ta bort {0} kopior",
   "Tap a copy to keep or remove it": "Tryck på en kopia för att behålla eller ta bort den",
-  "{0} songs appear more than once": "{0} låtar finns mer än en gång",
-  "Get beta versions": "Få betaversioner",
-  "New features early, with more bugs": "Nya funktioner tidigare, med fler buggar",
-  "Turn on beta versions?": "Slå på betaversioner?",
-  "Betas bring new features early and may have bugs. Turning this off keeps the beta you have until a newer full version is out.": "Betaversioner ger nya funktioner tidigare och kan ha buggar. Om du stänger av det behåller du din beta tills en nyare fullständig version kommer."
+  "{0} songs appear more than once": "{0} låtar finns mer än en gång"
 }

@@ -126,12 +126,6 @@ fun UpdateDialog(found: UpdateCheck.Release, onDismiss: () -> Unit, onNotNow: (U
         dismissible = progress == null,
         actions = {
             Column(Modifier.fillMaxWidth().padding(horizontal = 6.dp)) {
-                // Next to the button that failed: under long release notes it went unseen.
-                error?.let {
-                    Text(it, color = MaterialTheme.colorScheme.onErrorContainer, style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp).clip(AppShapes.medium)
-                            .background(MaterialTheme.colorScheme.errorContainer).padding(16.dp))
-                }
                 Button(enabled = progress == null, onClick = {
                     if (apk == null) {
                         runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, release.page.toUri())) }
@@ -171,6 +165,11 @@ fun UpdateDialog(found: UpdateCheck.Release, onDismiss: () -> Unit, onNotNow: (U
                         Text(com.opentune.i18n.Tr.f("Remove saved update ({0})", Formatter.formatShortFileSize(context, kept)))
                     }
                 }
+            }
+            error?.let {
+                Text(it, color = MaterialTheme.colorScheme.onErrorContainer, style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.fillMaxWidth().clip(AppShapes.medium)
+                        .background(MaterialTheme.colorScheme.errorContainer).padding(16.dp))
             }
             Spacer(Modifier.height(4.dp))
         }

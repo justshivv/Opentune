@@ -4926,9 +4926,5 @@
   "Remove 1 copy": "إزالة نسخة واحدة",
   "Remove {0} copies": "إزالة {0} نسخ",
   "Tap a copy to keep or remove it": "اضغط على نسخة للاحتفاظ بها أو إزالتها",
-  "{0} songs appear more than once": "{0} أغانٍ تظهر أكثر من مرة",
-  "Get beta versions": "الحصول على النسخ التجريبية",
-  "New features early, with more bugs": "ميزات جديدة مبكرًا، مع أخطاء أكثر",
-  "Turn on beta versions?": "تشغيل النسخ التجريبية؟",
-  "Betas bring new features early and may have bugs. Turning this off keeps the beta you have until a newer full version is out.": "تجلب النسخ التجريبية ميزات جديدة مبكرًا وقد تحتوي على أخطاء. عند إيقافها تبقى النسخة التجريبية لديك حتى تصدر نسخة كاملة أحدث."
+  "{0} songs appear more than once": "{0} أغانٍ تظهر أكثر من مرة"
 }

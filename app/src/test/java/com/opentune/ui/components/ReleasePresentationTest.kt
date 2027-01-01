@@ -57,14 +57,6 @@ class ReleasePresentationTest {
         capture("update-large-text")
     }
 
-    /** Seen without scrolling, however long the notes are: a beta's are. Robolectric lets no app install, so Update fails at once. */
-    @Test fun anUpdatesErrorShowsUnderLongNotes() {
-        val release = UpdateCheck.Release("1.3.0-beta.1", "https://github.com/justshivv/Opentune/releases", (1..30).joinToString("\n") { "- Change $it" }, UpdateCheck.Asset("app.apk", "https://example.com/app.apk", 30_000_000), null)
-        compose.setContent { MaterialTheme { UpdateDialog(release, onDismiss = {}) } }
-        compose.onNodeWithText("Update NepTune").performClick()
-        compose.onNodeWithText("Allow NepTune to install apps, then tap Update again.").assertIsDisplayed()
-    }
-
     @Test fun emptyNotesStillOfferAWorkingDismissAction() {
         compose.setContent { MaterialTheme { WhatsNewSheet(emptyList(), "0.4.15", {}) } }
         compose.onNodeWithText("Start listening").assertIsDisplayed()

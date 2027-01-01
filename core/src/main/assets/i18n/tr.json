@@ -4926,9 +4926,5 @@
   "Remove 1 copy": "1 kopyayı kaldır",
   "Remove {0} copies": "{0} kopyayı kaldır",
   "Tap a copy to keep or remove it": "Tutmak veya kaldırmak için bir kopyaya dokunun",
-  "{0} songs appear more than once": "{0} şarkı birden fazla kez var",
-  "Get beta versions": "Beta sürümleri alın",
-  "New features early, with more bugs": "Yeni özellikler erken, ama daha fazla hatayla",
-  "Turn on beta versions?": "Beta sürümler açılsın mı?",
-  "Betas bring new features early and may have bugs. Turning this off keeps the beta you have until a newer full version is out.": "Beta sürümler yeni özellikleri erken getirir ve hata içerebilir. Kapatırsanız, daha yeni bir tam sürüm çıkana kadar betanız kalır."
+  "{0} songs appear more than once": "{0} şarkı birden fazla kez var"
 }
