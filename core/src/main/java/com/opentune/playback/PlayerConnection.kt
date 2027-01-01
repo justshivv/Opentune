@@ -785,7 +785,7 @@ class PlayerConnection(private val context: Context) {
             staysAhead = { if (mixesWithAll) !shuffled(it) else it.queueTier != QueueTier.AUTOPLAY })
         val firstMoved = placed.indices.firstOrNull { placed[it] !== upcoming[it] } ?: return
         controller.removeMediaItems(from + firstMoved, count)
-        placed.drop(firstMoved).chunked(QUEUE_CHUNK).forEach { controller.addMediaItems(it) }
+        addAll(controller, controller.mediaItemCount, placed.drop(firstMoved))
     }
 
     /** Puts the list's songs still to come back in their order; songs added since keep their places. */
@@ -801,12 +801,12 @@ class PlayerConnection(private val context: Context) {
     }
 
     /**
-     * Hands the player [items] as everything after the current song, in chunks for a long queue.
+     * Hands the player [items] as everything after the current song.
      * The song playing stays where it is and keeps playing.
      */
     private fun replaceAfter(controller: Player, from: Int, items: List<MediaItem>) {
         controller.removeMediaItems(from, controller.mediaItemCount)
-        items.chunked(QUEUE_CHUNK).forEach { controller.addMediaItems(it) }
+        addAll(controller, controller.mediaItemCount, items)
     }
 
     /**
@@ -976,6 +976,49 @@ class PlayerConnection(private val context: Context) {
 
     /** Queues [song] after the other songs queued by hand, ahead of the rest of the list and autoplay. */
     fun addToQueue(song: Song) { queueByHand(song, next = false) }
+
+    /** [playNext] for a whole list, which plays next in its own order. */
+    fun playNext(songs: List<Song>) = queueByHand(songs, next = true)
+
+    /** [addToQueue] for a whole list. */
+    fun addToQueue(songs: List<Song>) = queueByHand(songs, next = false)
+
+    /**
+     * A list goes in at once. One song at a time, each of hundreds copied the whole
+     * queue on the main thread, and with Play next each changed which song comes next, so the
+     * player started preparing every one of them: the app lagged for a minute.
+     */
+    private fun queueByHand(songs: List<Song>, next: Boolean) {
+        if (controller == null) return
+        val wanted = songs.filterNot(::hidden)
+        if (wanted.size < 2) {
+            wanted.firstOrNull()?.let { queueByHand(it, next) }
+            return
+        }
+        scope.launch {
+            // Built off the main thread: a downloaded song's item looks at its file.
+            val items = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                wanted.map { it.copy(queueTier = QueueTier.USER).toMediaItem() }
+            }
+            val controller = controller ?: return@launch
+            if (controller.mediaItemCount == 0) {
+                playAll(wanted)
+                return@launch
+            }
+            addAll(controller, QueueTimeline.userInsertIndex(tiers(controller), shownIndex(controller), next), items)
+        }
+    }
+
+    /**
+     * Puts [items] in the queue at [at] in one change: each costs a walk through the whole queue,
+     * so in pieces a long list held the app up many times over. A speaker still gets them in
+     * pieces, as each is sent to it.
+     */
+    private fun addAll(controller: Player, at: Int, items: List<MediaItem>) {
+        if (items.isEmpty()) return
+        if (!onSpeaker(controller)) return controller.addMediaItems(at, items)
+        items.chunked(QUEUE_CHUNK).forEachIndexed { i, part -> controller.addMediaItems(at + i * QUEUE_CHUNK, part) }
+    }
 
     private fun queueByHand(song: Song, next: Boolean): Boolean {
         val controller = controller ?: return true
@@ -1163,8 +1206,14 @@ class PlayerConnection(private val context: Context) {
             return
         }
         val (removals, moves) = QueueTimeline.edits(controller.mediaItemCount, jump.order)
-        removals.forEach { controller.removeMediaItem(it) }
-        moves.forEach { (from, to) -> controller.moveMediaItem(from, to) }
+        if (onSpeaker(controller)) {
+            // Each its own call: a speaker is asked for them all at once then, and one after another as a run.
+            removals.forEach { run -> run.reversed().forEach(controller::removeMediaItem) }
+            moves.forEach { m -> repeat(m.count) { controller.moveMediaItem(m.from + it, m.to + it) } }
+        } else {
+            removals.forEach { controller.removeMediaItems(it.first, it.last + 1) }
+            moves.forEach { controller.moveMediaItems(it.from, it.from + it.count, it.to) }
+        }
         if (jump.promote) {
             controller.replaceMediaItem(jump.target, controller.getMediaItemAt(jump.target).toSong().copy(queueTier = QueueTier.CONTEXT).toMediaItem())
         }

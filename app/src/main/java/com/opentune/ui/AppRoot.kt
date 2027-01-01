@@ -333,6 +333,8 @@ fun AppRoot(vm: PlayerViewModel, mountStage: Int = Int.MAX_VALUE) {
             playAll = { songs, index, shuffle, source -> vm.playAll(songs, index, shuffle, source) },
             playNext = vm::playNext,
             addToQueue = vm::addToQueue,
+            playNextAll = vm::playNextAll,
+            addAllToQueue = vm::addAllToQueue,
             smartShuffle = { songs, source -> vm.smartShuffle(songs, source) },
             playSong = { song, source -> vm.play(song, source) },
         )
@@ -364,9 +366,8 @@ fun AppRoot(vm: PlayerViewModel, mountStage: Int = Int.MAX_VALUE) {
         fun withSongs(id: String, use: (List<com.opentune.data.model.Song>) -> Unit) = withCollection(id) { use(it.songs) }
         com.opentune.ui.components.CollectionMenuActions(
             play = { id, title, shuffle -> withSongs(id) { vm.playAll(it, 0, shuffle, title) } },
-            // Last first, so the list plays next in its own order.
-            playNext = { id -> withSongs(id) { songs -> songs.asReversed().forEach(vm::playNext); com.opentune.data.Pills.done(com.opentune.i18n.Tr.f("{0} songs play next", songs.size)) } },
-            addToQueue = { id -> withSongs(id) { songs -> songs.forEach(vm::addToQueue); com.opentune.data.Pills.done(com.opentune.i18n.Tr.f("{0} songs added to the queue", songs.size)) } },
+            playNext = { id -> withSongs(id) { songs -> vm.playNextAll(songs); com.opentune.data.Pills.done(com.opentune.i18n.Tr.f("{0} songs play next", songs.size)) } },
+            addToQueue = { id -> withSongs(id) { songs -> vm.addAllToQueue(songs); com.opentune.data.Pills.done(com.opentune.i18n.Tr.f("{0} songs added to the queue", songs.size)) } },
             downloadAll = { id -> withCollection(id) { c ->
                 com.opentune.data.download.Downloads.enqueueAll(appContext.applicationContext, c.songs)
                 // Kept as a list, so Downloads shows it under Playlists with its name and cover.

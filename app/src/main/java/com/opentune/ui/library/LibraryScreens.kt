@@ -216,7 +216,7 @@ fun LocalMusicScreen(contentPadding: PaddingValues, actions: SongActions, onBack
                     com.opentune.ui.components.SongSelectionBar(
                         selection,
                         rows = selectionRows,
-                        onAddToQueue = { picked -> picked.forEach(actions.addToQueue) },
+                        onAddToQueue = { picked -> actions.addAllToQueue(picked) },
                         modifier = Modifier.align(androidx.compose.ui.Alignment.TopCenter),
                     )
                 }) {
@@ -442,11 +442,11 @@ private fun LocalMusicMoreSheet(
         Column {
             com.opentune.ui.components.MenuRow(ImageVector.vectorResource(AppIcons.PlaylistPlay), "Play next") {
                 close()
-                songs.asReversed().forEach(actions.playNext)
+                actions.playNextAll(songs)
             }
             com.opentune.ui.components.MenuRow(ImageVector.vectorResource(AppIcons.QueueMusic), "Add to queue") {
                 close()
-                songs.forEach(actions.addToQueue)
+                actions.addAllToQueue(songs)
             }
             com.opentune.ui.components.MenuRow(ImageVector.vectorResource(AppIcons.Share), "Share") {
                 close()

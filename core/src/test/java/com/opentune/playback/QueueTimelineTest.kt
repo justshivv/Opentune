@@ -63,11 +63,51 @@ class QueueTimelineTest {
     @Test
     fun editsReachTheOrder() {
         val tiers: List<QueueTier> = listOf(CONTEXT, USER, AUTOPLAY, AUTOPLAY, USER, AUTOPLAY)
-        val order = QueueTimeline.jump(tiers, current = 0, target = 3)!!.order
-        val (removals, moves) = QueueTimeline.edits(tiers.size, order)
-        val list = tiers.indices.toMutableList()
-        removals.forEach { list.removeAt(it) }
-        moves.forEach { (from, to) -> list.add(to, list.removeAt(from)) }
-        assertEquals(order, list)
+        for (target in 1 until tiers.size) {
+            val order = QueueTimeline.jump(tiers, current = 0, target = target)?.order ?: continue
+            assertEquals(order, edited(tiers.size, order).first)
+        }
+        val mixed = listOf(7, 2, 3, 0, 9, 8, 1)
+        assertEquals(mixed, edited(10, mixed).first)
+    }
+
+    @Test
+    fun onlyTheStretchThatChangedIsReplaced() {
+        val items = listOf("a1", "b1", "c1", "d1", "b2", "e1")
+        fun swap(vararg order: String) = QueueTimeline.reordered(items, order.toList()) { it.take(1) }
+        assertEquals(1 to listOf("d1", "b1", "c1"), swap("a", "d", "b", "c", "b", "e"))
+        assertEquals(0 to emptyList<String>(), swap("a", "b", "c", "d", "b", "e"))
+        assertEquals(null, swap("a", "b", "c", "d", "b"))
+        assertEquals(null, swap("a", "b", "c", "d", "b", "x"))
+    }
+
+    @Test
+    fun aJumpFarDownALongListTakesAFewSteps() {
+        // One song queued by hand, then a song of the list 2000 further down.
+        val passing = listOf(CONTEXT, USER) + List(2500) { CONTEXT }
+        val down = QueueTimeline.jump(passing, current = 0, target = 2001)!!
+        val (list, steps) = edited(passing.size, down.order)
+        assertEquals(down.order, list)
+        assertEquals(1, steps)
+        // 2000 queued by hand, and one far down among them.
+        val queued = listOf(CONTEXT) + List(2000) { USER } + List(500) { CONTEXT }
+        val dropping = QueueTimeline.jump(queued, current = 0, target = 1500)!!
+        val (left, removed) = edited(queued.size, dropping.order)
+        assertEquals(dropping.order, left)
+        assertEquals(1, removed)
+    }
+
+    /** The list after [QueueTimeline.edits], done as the player does them, and how many steps that took. */
+    private fun edited(size: Int, order: List<Int>): Pair<List<Int>, Int> {
+        val (removals, moves) = QueueTimeline.edits(size, order)
+        val list = (0 until size).toMutableList()
+        removals.forEach { list.subList(it.first, it.last + 1).clear() }
+        moves.forEach { m ->
+            val run = list.subList(m.from, m.from + m.count)
+            val songs = run.toList()
+            run.clear()
+            list.addAll(m.to, songs)
+        }
+        return list to removals.size + moves.size
     }
 }

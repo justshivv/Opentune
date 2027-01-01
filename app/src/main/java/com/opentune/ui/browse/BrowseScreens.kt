@@ -131,6 +131,9 @@ class SongActions(
     val playAll: (List<Song>, Int, Boolean, String?) -> Unit,
     val playNext: (Song) -> Unit,
     val addToQueue: (Song) -> Unit,
+    /** The same for a whole list, in its order. */
+    val playNextAll: (List<Song>) -> Unit = { it.asReversed().forEach(playNext) },
+    val addAllToQueue: (List<Song>) -> Unit = { it.forEach(addToQueue) },
     /** The "Playing from" label of the queue playing now, or null when it has none. */
     val queueSource: String? = null,
     /** Pause or resume what is playing, from where it is. */
@@ -156,6 +159,8 @@ internal fun SongActions.alsoOnPlay(onPlay: () -> Unit): SongActions = SongActio
     isSounding = isSounding,
     playNext = playNext,
     addToQueue = addToQueue,
+    playNextAll = playNextAll,
+    addAllToQueue = addAllToQueue,
     smartShuffle = { songs, source -> onPlay(); smartShuffle(songs, source) },
     playSong = { song, source -> onPlay(); playSong(song, source) },
 )
@@ -1293,8 +1298,8 @@ private fun ListMoreSheet(c: com.opentune.data.Collection, isAlbum: Boolean, act
         val close: () -> Unit = { card?.close() ?: onDismiss() }
         Column {
             com.opentune.ui.components.MenuRow(ImageVector.vectorResource(AppIcons.Refresh), "Refresh") { close(); onRefresh() }
-            com.opentune.ui.components.MenuRow(ImageVector.vectorResource(AppIcons.PlaylistPlay), "Play next") { close(); c.songs.asReversed().forEach(actions.playNext) }
-            com.opentune.ui.components.MenuRow(ImageVector.vectorResource(AppIcons.QueueMusic), "Add to queue") { close(); c.songs.forEach(actions.addToQueue) }
+            com.opentune.ui.components.MenuRow(ImageVector.vectorResource(AppIcons.PlaylistPlay), "Play next") { close(); actions.playNextAll(c.songs) }
+            com.opentune.ui.components.MenuRow(ImageVector.vectorResource(AppIcons.QueueMusic), "Add to queue") { close(); actions.addAllToQueue(c.songs) }
             com.opentune.ui.components.MenuRow(ImageVector.vectorResource(AppIcons.Download), "Download all") {
                 close()
                 com.opentune.data.tips.Tips.done(com.opentune.data.tips.Tip.DOWNLOAD)
@@ -1555,7 +1560,7 @@ fun CollectionScreen(
                 com.opentune.ui.components.SongSelectionBar(
                     selection,
                     rows = listed.mapIndexed { i, s -> "$i:${s.videoId}" to s },
-                    onAddToQueue = { picked -> picked.forEach(actions.addToQueue) },
+                    onAddToQueue = { picked -> actions.addAllToQueue(picked) },
                     onRemove = if ((state as? UiState.Success)?.data?.owned == true) ({ keys -> removeSongs(listed.filterIndexed { i, s -> "$i:${s.videoId}" in keys && s.videoId !in removed }) }) else null,
                     modifier = Modifier.align(Alignment.TopCenter),
                 )
