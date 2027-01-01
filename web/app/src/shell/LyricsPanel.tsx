@@ -492,11 +492,6 @@ const panel = 'group/panel relative isolate flex min-h-0 flex-1 flex-col overflo
 const fullSizes =
   '[--opentune-lyric-size:26px] min-[980px]:[--opentune-lyric-size:30px] min-[1320px]:[--opentune-lyric-size:36px] min-[1680px]:[--opentune-lyric-size:42px]';
 
-/**
- * The lyrics, with their provider picker and empty states: the side panel
- * (report §7), and the right-hand column of the full-screen player, where the
- * lines are larger and the player's mesh stands in for the Canvas.
- */
 /** Unison asks for a link to the song there and one to who submitted its lyrics. */
 function UnisonCredit({ credit }: { credit: LyricsCredit }) {
   const link = (text: string, url: string) => (
@@ -512,6 +507,11 @@ function UnisonCredit({ credit }: { credit: LyricsCredit }) {
   );
 }
 
+/**
+ * The lyrics, with their provider picker and empty states: the side panel
+ * (report §7), and the right-hand column of the full-screen player, where the
+ * lines are larger and the player's mesh stands in for the Canvas.
+ */
 export function LyricsPanel({ variant = 'panel' }: { variant?: 'panel' | 'full' }) {
   const lyrics = useLyrics();
   const hasTrack = useShownNowPlaying() !== null;
