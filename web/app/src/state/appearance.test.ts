@@ -12,3 +12,8 @@ it('saves appearance changes independently and round-trips across reloads', () =
   expect(saved).toMatchObject({ mode: 'dark', playerStyle: 'polaroid', motion: false });
   expect(saved.accent).toBe(DEFAULT_APPEARANCE.accent);
 });
+it('keeps the window buttons at the left unless right was chosen', () => {
+  expect(appearanceOf({}).windowButtons).toBe('left');
+  expect(appearanceOf({ windowButtons: 'top' }).windowButtons).toBe('left');
+  expect(appearanceOf({ windowButtons: 'right' }).windowButtons).toBe('right');
+});

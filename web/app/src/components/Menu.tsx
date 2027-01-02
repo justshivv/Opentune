@@ -85,7 +85,7 @@ export function Menu({ anchor, placement = 'below-end', onClose, label, children
 
   return createPortal(
     <>
-      <div className="fixed inset-0 z-[calc(var(--z-contextual-menus)-1)]" onPointerDown={onClose} aria-hidden="true" />
+      <div className="fixed inset-0 z-[calc(var(--z-contextual-menus)-1)]" onPointerDown={onClose} onDoubleClick={(e) => e.stopPropagation()} aria-hidden="true" />
       <div
         ref={panel}
         // Apple's amp-contextual-menu (report §8).
@@ -93,6 +93,9 @@ export function Menu({ anchor, placement = 'below-end', onClose, label, children
         style={position}
         role="menu"
         aria-label={label}
+        // React hands these on to the row the menu was opened from, which would play its song.
+        onDoubleClick={(e) => e.stopPropagation()}
+        onContextMenu={(e) => e.stopPropagation()}
       >
         {children}
       </div>

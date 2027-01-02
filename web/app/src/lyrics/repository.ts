@@ -1,6 +1,7 @@
 import { withBackgroundVocals, type LyricLine } from './model';
 import { lyricsGet } from './http';
 import type { LyricsCredit, Parsed } from './parse';
+import { confirmed, mistimed } from './timing';
 import * as providers from './providers';
 import { enabledSources, useLyricsSettings } from './settings';
 import { artistForLyricsSearch, forLyricsSearch, sourceById, type LyricsSourceId } from './sources';
@@ -44,7 +45,11 @@ export interface LyricsResult {
 export type SourceState = 'pending' | 'found' | 'missing';
 
 const IDENTIFY_TIMEOUT_MS = 2500;
+/** How long an answer nobody has backed up yet waits for the other sources' timing. */
+const SECOND_OPINION_MS = 2000;
 const CACHE_TTL_MS = 12 * 60 * 60_000;
+/** Nothing found may be a provider having a bad moment: it's asked again before long. */
+export const NONE_TTL_MS = 5 * 60_000;
 
 /** The recording behind a video id, once something worked it out (bounded, memory only). */
 const isrcs = new Map<string, string>();
@@ -88,9 +93,10 @@ export interface LookupOptions {
 export async function lookupLyrics(track: LyricsTrack, { only, onSource }: LookupOptions = {}): Promise<LyricsResult | null> {
   const sequence = only ? [only] : enabledSources();
   if (!sequence.length) return null;
-  const key = `${track.videoId}|${track.durationMs}|${track.title}|${track.artist}|${only ?? ''}|${sequence.join(',')}`;
+  const { paxsenixKey, preferSyllables } = useLyricsSettings.getState();
+  const key = `${track.videoId}|${track.durationMs}|${track.title}|${track.artist}|${only ?? ''}|${sequence.join(',')}|${preferSyllables}|${paxsenixKey}`;
   const cached = cache.get(key);
-  if (cached && Date.now() - cached.at < CACHE_TTL_MS) return cached.result;
+  if (cached && Date.now() - cached.at < (cached.result ? CACHE_TTL_MS : NONE_TTL_MS)) return cached.result;
 
   const query: providers.LyricsQuery = {
     videoId: track.videoId,
@@ -118,7 +124,6 @@ export async function lookupLyrics(track: LyricsTrack, { only, onSource }: Looku
     }
     return pending;
   };
-  const { paxsenixKey, preferSyllables } = useLyricsSettings.getState();
 
   const fetchFrom = (source: LyricsSourceId): Promise<Parsed | null> => {
     switch (source) {
@@ -158,12 +163,17 @@ export async function lookupLyrics(track: LyricsTrack, { only, onSource }: Looku
     }
   };
 
+  /** The timed answers in so far, but for a video's captions, which are timed to be read rather than to the singing. */
+  const timed = new Map<LyricsSourceId, LyricsResult>();
+  const others = (than: LyricsResult) => [...timed.values()].filter((r) => r !== than).map((r) => r.lines);
+
   const run = (source: LyricsSourceId) => {
     onSource?.(source, 'pending');
     return fetchFrom(source)
       .catch(() => null)
       .then((parsed) => {
         const result = parsed?.lines.some((l) => l.text.trim()) ? toResult(source, parsed) : null;
+        if (result?.synced && source !== 'youtube-captions') timed.set(source, result);
         onSource?.(source, result ? 'found' : 'missing');
         return result;
       });
@@ -171,6 +181,17 @@ export async function lookupLyrics(track: LyricsTrack, { only, onSource }: Looku
 
   // Genius starts lazily: only if it's reached.
   const racing = sequence.map((source) => ({ source, job: source === 'genius' ? null : run(source) }));
+  /** Whether [found] can be settled on: its timing backed up by another source, or not contradicted once they've had a moment. */
+  const fits = async (found: LyricsResult): Promise<boolean> => {
+    const waiting = Promise.all(racing.map((r) => r.job)).then(() => true);
+    const until = Date.now() + SECOND_OPINION_MS;
+    while (!confirmed(found.lines, others(found)) && Date.now() < until) {
+      if (await Promise.race([waiting, new Promise<false>((r) => setTimeout(() => r(false), 50))])) break;
+    }
+    return !mistimed(found.lines, others(found));
+  };
+  /** The first in the order whose timing the others don't share: shown if nothing fits. */
+  let odd: LyricsResult | null = null;
   let lineSynced: LyricsResult | null = null;
   let plain: LyricsResult | null = null;
   let winner: LyricsResult | null = null;
@@ -178,6 +199,10 @@ export async function lookupLyrics(track: LyricsTrack, { only, onSource }: Looku
     if (entry.source === 'genius' && (lineSynced || plain)) continue;
     const found = await (entry.job ?? run(entry.source));
     if (!found) continue;
+    if (!only && found.synced && (found.wordSynced || !preferSyllables) && !(await fits(found))) {
+      odd ??= found;
+      continue;
+    }
     if (found.wordSynced) {
       winner = found;
       break;
@@ -189,7 +214,11 @@ export async function lookupLyrics(track: LyricsTrack, { only, onSource }: Looku
     if (found.synced) lineSynced ??= found;
     else plain ??= found;
   }
-  winner ??= lineSynced ?? plain;
+  if (lineSynced && !winner && mistimed(lineSynced.lines, others(lineSynced))) {
+    // Another line-timed answer that fits goes before the first one that doesn't.
+    lineSynced = sequence.map((s) => timed.get(s)).find((r) => r && !mistimed(r.lines, others(r))) ?? lineSynced;
+  }
+  winner ??= lineSynced ?? odd ?? plain;
   cache.set(key, { at: Date.now(), result: winner });
   return winner;
 }

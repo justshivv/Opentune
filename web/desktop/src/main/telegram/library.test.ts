@@ -202,3 +202,19 @@ test('telegram library: a chat no longer picked takes its songs with it', async 
   // The ones still picked keep how far they were read.
   assert.equal(store.sources[0]!.audio.done, true);
 });
+
+test('telegram library: a chat unticked while it is read leaves nothing behind', async () => {
+  const store = new TelegramStore(null);
+  store.setSources([{ id: CHANNEL, title: 'Ambient', kind: 'channel' }]);
+  const client = fakeSearch(sample);
+  const search = client.search.bind(client);
+  let pages = 0;
+  client.search = async (...args) => {
+    const page = await search(...args);
+    if (++pages === 2) store.setSources([]);
+    return page;
+  };
+  await new TelegramSync({ client, store, pageSize: 3 }).sync();
+  assert.equal(store.sources.length, 0);
+  assert.equal(store.tracks.length, 0);
+});

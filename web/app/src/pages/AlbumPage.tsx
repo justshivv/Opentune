@@ -20,7 +20,7 @@ export default function AlbumPage() {
   const motion = useAlbumMotion(album.data?.title, album.data?.artists.map((a) => a.name).join(', '));
 
   if (missing) return <NeedsExtension />;
-  if (album.isError) return <LoadError error={album.error} onRetry={() => void album.refetch()} />;
+  if (album.isError && !album.data) return <LoadError error={album.error} onRetry={() => void album.refetch()} />;
   if (!album.data) return <AlbumSkeleton />;
 
   const data = album.data;

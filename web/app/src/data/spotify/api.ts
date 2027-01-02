@@ -35,13 +35,19 @@ export function fetchSpotifyPlaylistInfo(playlistId: string) {
 }
 
 /** Every track of a playlist; [onPage] gets the running list after each page, so a long one fills in. */
-export async function fetchSpotifyTracks(playlistId: string, onPage: (soFar: SpotifyTrack[], total: number) => void): Promise<SpotifyTrack[]> {
-  const out: SpotifyTrack[] = [];
-  for (let offset = 0; ; ) {
+/** Reads a playlist page by page, on from [read] and [offset] when an earlier read was cut short. */
+export async function fetchSpotifyTracks(
+  playlistId: string,
+  onPage: (soFar: SpotifyTrack[], total: number, nextOffset: number) => void,
+  read: readonly SpotifyTrack[] = [],
+  offset = 0,
+): Promise<SpotifyTrack[]> {
+  const out: SpotifyTrack[] = [...read];
+  for (;;) {
     const page = await bridge().call('spotify.tracks', { playlistId, offset }, { timeoutMs: 30_000 });
     out.push(...page.items);
     offset += page.raw;
-    onPage([...out], page.total);
+    onPage([...out], page.total, offset);
     if (page.raw === 0 || offset >= page.total) break;
   }
   return out;

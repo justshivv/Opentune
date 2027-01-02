@@ -40,3 +40,23 @@ it('leaves a host alone after a 429 for as long as it asks', async () => {
   fetchMock.mockResolvedValueOnce(new Response('ok'));
   expect(await lyricsGet('https://lrclib.net/api/search?q=x')).toBe('ok');
 });
+
+it('asks a host again after the connection comes back', async () => {
+  vi.stubGlobal('navigator', { onLine: false });
+  fetchMock.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+  expect(await lyricsGet('https://lyrics.example/a')).toBeNull();
+  vi.stubGlobal('navigator', { onLine: true });
+  fetchMock.mockResolvedValueOnce(new Response('words'));
+  expect(await lyricsGet('https://lyrics.example/b')).toBe('words');
+});
+
+it('an extension that could not get through either does not rule the page out for good', async () => {
+  const now = vi.spyOn(Date, 'now').mockReturnValue(1_000_000);
+  bridge.current = { call: vi.fn(async () => ({ status: 503, headers: {}, url: '', bodyEncoding: 'text', body: '' })) };
+  fetchMock.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+  expect(await lyricsGet('https://lyrics.example/a')).toBeNull();
+  now.mockReturnValue(1_061_000);
+  fetchMock.mockResolvedValueOnce(new Response('words'));
+  expect(await lyricsGet('https://lyrics.example/b')).toBe('words');
+  now.mockRestore();
+});

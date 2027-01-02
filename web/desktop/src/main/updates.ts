@@ -1,4 +1,5 @@
 import { createHash, createPublicKey, verify } from 'node:crypto';
+import { once } from 'node:events';
 import { createWriteStream, mkdirSync, rmSync } from 'node:fs';
 import { rename } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -334,6 +335,8 @@ export class Updater {
       out.on('finish', resolve);
       out.on('error', reject);
     });
+    // Heard below; until then a failure isn't an unhandled one.
+    done.catch(() => undefined);
     let received = 0;
     let reported = 0;
     try {
@@ -341,7 +344,8 @@ export class Updater {
         received += chunk.length;
         if (received > INSTALLER_LIMIT || (asset.size > 0 && received > asset.size)) throw new Error('The download is bigger than the release says');
         hash.update(chunk);
-        if (!out.write(chunk)) await new Promise<void>((resolve) => out.once('drain', () => resolve()));
+        // A failed write (a full disk) never drains: [done] ends the wait with the reason.
+        if (!out.write(chunk)) await Promise.race([once(out, 'drain'), done]);
         if (received - reported >= PROGRESS_EVERY) {
           reported = received;
           this.set({ received });

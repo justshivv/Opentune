@@ -102,6 +102,8 @@ export class TelegramSync {
     let newest = mark.newest;
     for (;;) {
       const page = await this.client.search(chatId, from, this.pageSize, filter);
+      // No longer picked while it was being read: its songs are gone, and none are brought back.
+      if (!this.store.sources.some((s) => s.chatId === chatId)) return false;
       let reachedKnown = false;
       for (const message of page.messages) {
         if (stopAt > 0 && message.id <= stopAt) {

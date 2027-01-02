@@ -143,7 +143,8 @@ export function SearchField({ initial, onSearch }: { initial: string; onSearch: 
               className={option.kind === 'item' ? lockup : option.kind === 'recent' ? recentRow : hint}
               data-active={i === active || undefined}
               onMouseDown={(e) => e.preventDefault()}
-              onMouseEnter={() => setActive(i)}
+              // Moved, not entered: the list opening under a resting pointer picks nothing.
+              onMouseMove={() => setActive(i)}
               onClick={() => pick(option)}
             >
               {option.kind === 'recent' ? (

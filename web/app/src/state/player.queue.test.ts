@@ -13,6 +13,8 @@ const fake = vi.hoisted(() => ({
   radios: [] as { seed: string; answer: (candidates: Candidate[]) => void }[],
   /** Each engine load, answered when the test says so. */
   loads: [] as { videoId: string; answer: () => void }[],
+  /** What the engine was told about a song still loading. */
+  wants: [] as { playing?: boolean }[],
 }));
 
 vi.mock('@/data/music/api', () => ({
@@ -31,6 +33,12 @@ vi.mock('@/playback/youtube/engine', () => ({
         }),
       );
     }
+    pending = null;
+    want(change: { playing?: boolean }) {
+      fake.wants.push(change);
+    }
+    hold() {}
+    begin() {}
     stop() {
       return Promise.resolve();
     }
@@ -79,6 +87,7 @@ beforeEach(() => {
   vi.resetModules();
   fake.radios = [];
   fake.loads = [];
+  fake.wants = [];
 });
 
 it('gives a song started while the last one’s radio still loads a radio of its own', async () => {
@@ -175,4 +184,54 @@ it('crossfades into the next song in the queue as it is now, not as it was when 
   const after = usePlayer.getState();
   expect(after.queue[after.index]!.track.videoId).toBe('b');
   expect(ids(after.queue)).toEqual(['a', 'b']);
+});
+
+it('Repeat All goes round a queue put together by hand', async () => {
+  const { usePlayer, getAudio } = await player();
+  usePlayer.getState().setAutoplay(false);
+  usePlayer.getState().addToQueue([track('a'), track('b')]);
+  (await pendingLoad('a')).answer(); await settle();
+  usePlayer.getState().cycleRepeat();
+  usePlayer.getState().next(); (await pendingLoad('b')).answer(); await settle();
+  usePlayer.setState({status:'playing'});
+  getAudio()!.dispatchEvent(new Event('ended')); await settle();
+  const s = usePlayer.getState();
+  expect({ repeat: s.repeat, now: s.nowPlaying?.videoId, status: s.status, loads: fake.loads.map((l) => l.videoId) }).toEqual({ repeat: 'all', now: 'a', status: 'loading', loads: ['a', 'b', 'a'] });
+});
+it('Repeat All goes round a queue handed over from the phone', async () => {
+  const { usePlayer, getAudio, partyPlayer } = await player();
+  usePlayer.setState({ repeat: 'all' });
+  void partyPlayer.load([track('a'), track('b')], ['user', 'user'], 1, 0, true);
+  (await pendingLoad('b')).answer(); await settle();
+  getAudio()!.dispatchEvent(new Event('ended')); await settle();
+  expect(usePlayer.getState().nowPlaying?.videoId).toBe('a');
+});
+it('a sleep timer running out while the next song loads keeps it from starting', async () => {
+  const { usePlayer, getAudio } = await player();
+  const { useSleepTimer } = await import('@/state/sleepTimer');
+  usePlayer.getState().setAutoplay(false);
+  usePlayer.getState().playTracks([track('a'), track('b')], 0, { title: 'x', type: 'album' });
+  (await pendingLoad('a')).answer(); await settle();
+  usePlayer.getState().next(); const b = await pendingLoad('b');
+  expect(usePlayer.getState().status).toBe('loading');
+  useSleepTimer.getState().set(0.001); await new Promise((r) => setTimeout(r, 150));
+  // The engine is told not to start the song, and the player shows it paused once it's there.
+  expect(fake.wants).toEqual([{ playing: false }]);
+  b.answer(); await settle();
+  expect(getAudio()!.paused).toBe(true);
+  expect({ timer: useSleepTimer.getState().endsAt, status: usePlayer.getState().status }).toEqual({ timer: null, status: 'paused' });
+});
+it('Shuffle turned off after a reload gives the list its order back', async () => {
+  const { usePlayer } = await player();
+  usePlayer.getState().setAutoplay(false);
+  const all = Array.from({ length: 12 }, (_, i) => track(`s${i}`, `artist ${i}`));
+  usePlayer.getState().playTracks(all, 0, { title: 'x', type: 'album' });
+  (await pendingLoad('s0')).answer(); await settle();
+  usePlayer.getState().toggleShuffle();
+  window.dispatchEvent(new Event('pagehide'));
+  vi.resetModules();
+  const again = await player();
+  expect(again.usePlayer.getState().shuffle).toBe(true);
+  again.usePlayer.getState().toggleShuffle();
+  expect(ids(again.usePlayer.getState().queue)).toEqual(all.map((t) => t.videoId));
 });

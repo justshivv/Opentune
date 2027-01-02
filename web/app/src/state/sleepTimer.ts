@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { toast } from '@/components/Toast';
-import { setStopAfterCurrent, usePlayer } from './player';
+import { setStopAfterCurrent, stopRetrying, usePlayer } from './player';
 
 /** Minutes offered, besides the end of the playing song. */
 export const SLEEP_CHOICES = [15, 30, 45, 60, 90] as const;
@@ -34,7 +34,9 @@ export const useSleepTimer = create<SleepTimer>((set) => ({
     }
     timer = window.setTimeout(() => {
       const player = usePlayer.getState();
-      if (player.status === 'playing' || player.status === 'buffering') player.togglePlay();
+      // A song still loading is paused before it starts; one waiting for the connection doesn't come back by itself.
+      if (['playing', 'buffering', 'loading'].includes(player.status)) player.togglePlay();
+      stopRetrying();
       stopped();
     }, choice * 60_000);
     set({ endsAt: Date.now() + choice * 60_000, endOfSong: false });

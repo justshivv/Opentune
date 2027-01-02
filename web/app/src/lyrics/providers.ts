@@ -84,6 +84,30 @@ const versionOf = (title: string) =>
 const artistsOf = (artist: string) => new Set(artist.split(ARTIST_SEPARATORS).map(normalized).filter(Boolean));
 const sameSet = (a: Set<string>, b: Set<string>) => a.size === b.size && [...a].every((x) => b.has(x));
 
+/** One name in the other, by whole words. */
+const alike = (a: string, b: string) => !!a && !!b && (` ${a} `.includes(` ${b} `) || ` ${b} `.includes(` ${a} `));
+const latin = (s: string) => /\p{Script=Latin}/u.test(s);
+/** How far apart two lengths can be for the same words: a video's opening and ending, not another version. */
+const SAME_SONG_MS = 20_000;
+
+/**
+ * Whether [title] by [artist] can be the song asked for. Title and artist both have to agree: an artist's
+ * other songs, and other artists' songs of the same name, have other words. One of the two may be written
+ * in another script (夜に駆ける, Yoru ni Kakeru), then the other has to be the same.
+ */
+export function sameSong(title: string, artist: string, durationMs: number, q: Pick<LyricsQuery, 'title' | 'artist' | 'durationMs'>): boolean {
+  if (durationMs > 0 && q.durationMs > 0 && Math.abs(durationMs - q.durationMs) > SAME_SONG_MS) return false;
+  const [have, want] = [coreOf(title), coreOf(q.title)];
+  const titles = alike(have, want) || alike(normalized(title), normalized(q.title));
+  const [theirs, wanted] = [[...artistsOf(artist)], [...artistsOf(q.artist)]];
+  const artists = theirs.some((a) => wanted.some((b) => alike(a, b)));
+  if (titles && artists) return true;
+  // No artist to compare, on either side: the title has to be the whole of it.
+  if (!theirs.length || !wanted.length) return have === want;
+  if (artists) return latin(have) !== latin(want) && durationMs > 0 && Math.abs(durationMs - q.durationMs) < 3000;
+  return have === want && latin(artist) !== latin(q.artist);
+}
+
 /** The hit that is this recording, or null: every test a requirement, the closest length wins. */
 export function bestLrcRedHit(hits: LrcRedHit[], title: string, artist: string, durationMs: number): LrcRedHit | null {
   const wantedTitle = coreOf(title);
@@ -230,6 +254,7 @@ function textScore(candidate: string, wanted: string, exact: number, partial: nu
 function bestCandidate(root: unknown, q: LyricsQuery): Candidate | null {
   let best: { c: Candidate; score: number } | null = null;
   for (const c of collectCandidates(root)) {
+    if (!sameSong(c.title, c.artist, c.durationMs, q)) continue;
     let score = textScore(c.title, q.title, 20, 10) + textScore(c.artist, q.artist, 15, 5);
     if (q.durationMs > 0 && c.durationMs > 0) {
       const diff = Math.abs(c.durationMs - q.durationMs);
@@ -237,7 +262,7 @@ function bestCandidate(root: unknown, q: LyricsQuery): Candidate | null {
     }
     if (!best || score > best.score) best = { c, score };
   }
-  return best && best.score >= 10 ? best.c : null;
+  return best?.c ?? null;
 }
 
 /** PaxSenix's structured Apple payload, keeping its syllable timings (PaxSenix.parseTimedApple). */
@@ -325,6 +350,7 @@ async function paxGeneric(q: LyricsQuery, key: string): Promise<Parsed | null> {
       const parsed = paxResponse(JSON.stringify(document));
       if (!parsed) return null;
       const c = collectCandidates([document])[0];
+      if (c && !sameSong(c.title, c.artist, c.durationMs, q)) return null;
       const score = c ? textScore(c.title, q.title, 20, 10) + textScore(c.artist, q.artist, 15, 5) : 0;
       const last = Math.max(0, ...parsed.lines.map((l) => Math.max(l.timeMs, l.sungUntilMs ?? 0, l.words.at(-1)?.endMs ?? 0)));
       return { parsed, score, distance: q.durationMs > 0 ? Math.abs(last - q.durationMs) : 0 };
@@ -550,9 +576,9 @@ export async function lrclib(q: LyricsQuery): Promise<Parsed | null> {
     : undefined;
   let synced = exact;
   if (!synced) {
-    const hits = json<{ syncedLyrics?: string; duration?: number }[]>(await lyricsGet(urlWith('https://lrclib.net/api/search', { track_name: title, artist_name: artist })));
+    const hits = json<{ syncedLyrics?: string; duration?: number; trackName?: string; artistName?: string }[]>(await lyricsGet(urlWith('https://lrclib.net/api/search', { track_name: title, artist_name: artist })));
     synced = (hits ?? [])
-      .filter((h) => h.syncedLyrics?.trim())
+      .filter((h) => h.syncedLyrics?.trim() && sameSong(h.trackName ?? title, h.artistName ?? artist, (h.duration ?? 0) * 1000, { title, artist, durationMs: q.durationMs }))
       .sort((a, b) => Math.abs((a.duration ?? 0) - secs) - Math.abs((b.duration ?? 0) - secs))[0]?.syncedLyrics;
   }
   return synced ? fromLines(parseLrc(synced)) : null;
@@ -652,7 +678,8 @@ export async function musixmatch(q: LyricsQuery): Promise<Parsed | null> {
     }),
   );
   type Track = { track_id: number; track_name: string; artist_name?: string; track_length?: number; has_subtitles?: number; has_richsync?: number };
-  const tracks = ((search?.track_list as { track: Track }[] | undefined) ?? []).map((t) => t.track);
+  const tracks = ((search?.track_list as { track: Track }[] | undefined) ?? []).map((t) => t.track)
+    .filter((t) => sameSong(t.track_name, t.artist_name ?? '', (t.track_length ?? 0) * 1000, q));
   const score = (t: Track) => {
     const name = t.track_name.trim().toLowerCase();
     const want = q.title.trim().toLowerCase();
@@ -741,9 +768,9 @@ export async function genius(q: LyricsQuery): Promise<Parsed | null> {
       .map((hit) => {
         const ht = String(hit.title ?? '').toLowerCase();
         const ha = String(hit.artist_names ?? '').toLowerCase();
+        if (!sameSong(ht, ha, 0, { title: bare || title, artist, durationMs: 0 })) return null;
         const titleMatch = !!t && (ht === t || ht.includes(t) || t.includes(ht));
         const artistMatch = !!a && (ha === a || ha.includes(a) || a.includes(ha));
-        if (!titleMatch && !artistMatch) return null;
         let score = (ht === t ? 50 : titleMatch ? 25 : 0) + (artistMatch ? (ha === a ? 40 : 20) : 0);
         const path = String(hit.path ?? '');
         if (/translation/i.test(path) && !t.includes('translation')) score -= 30;

@@ -35,6 +35,9 @@ export const LYRIC_EXTENSION_ORIGINS = [
 export const EXTENSION_ONLY_ORIGINS = new Set(['https://lyrics-api.boidu.dev', 'https://lyrics.paxsenix.org', 'https://api.paxsenix.org']);
 /** Hosts whose direct request the browser blocked this session: the extension from then on. */
 const corsBlocked = new Set<string>();
+/** Hosts that couldn't be reached either way just now, and until when they're left alone. */
+const unreachedUntil = new Map<string, number>();
+const UNREACHED_MS = 60_000;
 /** Hosts that answered 429, until when: not asked again before then. */
 const coolingUntil = new Map<string, number>();
 /** How long a 429 without Retry-After keeps a host out. */
@@ -49,6 +52,7 @@ function coolDown(origin: string, retryAfter: string | null | undefined): void {
 /** For tests: forgets what this session learned about the hosts. */
 export function resetLyricHosts(): void {
   corsBlocked.clear();
+  unreachedUntil.clear();
   coolingUntil.clear();
 }
 
@@ -124,7 +128,7 @@ async function viaExtension(url: string, headers: Record<string, string> | undef
 export async function lyricsGet(url: string, { route = 'direct', headers, patient }: GetOptions = {}): Promise<string | null> {
   const origin = new URL(url).origin;
   if ((coolingUntil.get(origin) ?? 0) > Date.now()) return null;
-  if (route === 'extension' || EXTENSION_ONLY_ORIGINS.has(origin) || corsBlocked.has(origin)) return viaExtension(url, headers);
+  if (route === 'extension' || EXTENSION_ONLY_ORIGINS.has(origin) || corsBlocked.has(origin) || (unreachedUntil.get(origin) ?? 0) > Date.now()) return viaExtension(url, headers);
   try {
     const response = await fetch(url, {
       headers: { Accept: 'application/json, text/plain, */*', ...headers },
@@ -136,8 +140,13 @@ export async function lyricsGet(url: string, { route = 'direct', headers, patien
   } catch (error) {
     // A CORS refusal looks like a network error from here; the extension isn't bound by it.
     if (error instanceof TypeError) {
-      corsBlocked.add(origin);
-      return viaExtension(url, headers);
+      if (navigator.onLine === false) return null;
+      const answer = await viaExtension(url, headers);
+      // A lost connection looks the same too. Only the extension getting through says it was the page that
+      // was refused; otherwise the host is asked again in a while.
+      if (answer !== null) corsBlocked.add(origin);
+      else unreachedUntil.set(origin, Date.now() + UNREACHED_MS);
+      return answer;
     }
     return null;
   }

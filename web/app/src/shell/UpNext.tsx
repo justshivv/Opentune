@@ -47,7 +47,7 @@ function Row({
   const { track } = entry;
 
   return (
-    <li className={rowClass} style={style} data-dragging={dragging || undefined} onDoubleClick={() => jumpTo(at)}>
+    <li className={rowClass} style={style} data-dragging={dragging || undefined} onDoubleClick={(e) => !(e.target as Element).closest('button') && jumpTo(at)}>
       <button type="button" className={handleClass} data-dragging={dragging || undefined} {...handle}>
         <GripVertical size={14} />
       </button>
@@ -62,7 +62,8 @@ function Row({
           <X size={12} strokeWidth={3} />
         </button>
       </div>
-      <button className="flex min-w-0 flex-col text-start" onClick={() => jumpTo(at)} aria-label={`Play ${track.title}`}>
+      {/* A double click's second half lands on whichever row has moved under the pointer by then. */}
+      <button className="flex min-w-0 flex-col text-start" onClick={(e) => e.detail < 2 && jumpTo(at)} aria-label={`Play ${track.title}`}>
         <span className="truncate type-body text-primary">{track.title}</span>
         <span className="truncate type-body text-secondary">{track.artists.map((a) => a.name).join(', ')}</span>
       </button>

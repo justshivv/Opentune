@@ -74,8 +74,11 @@ function usePageScroll() {
     const page = document.getElementById('scrollable-page');
     if (!page || before.key === location.key) return;
     if (navigation !== 'POP' && before.pathname === location.pathname) {
-      // Typing a search changes only the query: keep the place.
-      if (before.search !== location.search) return;
+      // A new search on the same page: its results start at the top.
+      if (before.search !== location.search) {
+        page.scrollTop = 0;
+        return;
+      }
       // A link to the page already open (an artist's name on their own page): glide up to its top.
       page.scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
       return;

@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useSyncExternalStore } from 'react';
 import type { SpotifyTrack } from '@opentune/shared/bridge';
 import type { Track } from '@/data/music/types';
+import { isNetworkFailure } from '@/lib/network';
 import { useSpotifyAuth, useSpotifySignedIn } from '@/extension/useSpotifyAuth';
 import { fetchSpotifyPlaylistInfo, fetchSpotifyPlaylists, fetchSpotifyTracks, matchToYouTube, pendingTrack } from './api';
 
@@ -27,6 +28,9 @@ export function useSpotifyPlaylistInfo(playlistId: string) {
 
 /** How many tracks are looked up on YouTube Music at once (MainViewModel.SPOTIFY_MATCH_PARALLELISM). */
 const MATCH_PARALLELISM = 6;
+/** How long matching rests after lookups failed, longer each time; and how often one song is asked for before it counts as not found. */
+const REST_MS = [3_000, 10_000, 30_000, 60_000];
+const MAX_TRIES = 4;
 
 export interface SpotifyRows {
   status: 'loading' | 'ready' | 'error';
@@ -50,13 +54,19 @@ class PlaylistJob {
   state: SpotifyRows = { status: 'loading', error: null, rows: [], total: 0, matching: 0 };
   private source: SpotifyTrack[] = [];
   private readonly listeners = new Set<() => void>();
+  private offset = 0;
   private fetching = false;
+  private rest: ReturnType<typeof setTimeout> | null = null;
+  private rests = 0;
+  private readonly tries = new Map<number, number>();
   private readonly inFlight = new Set<number>();
 
   constructor(private readonly playlistId: string) {}
 
   subscribe = (listener: () => void) => {
     this.listeners.add(listener);
+    // Opened again after a read that was cut short: it goes on.
+    if (this.state.status === 'error' && !this.fetching) this.state = { ...this.state, status: 'loading', error: null };
     this.start();
     return () => void this.listeners.delete(listener);
   };
@@ -74,37 +84,58 @@ class PlaylistJob {
   }
 
   private start() {
-    if (this.state.status === 'loading' && !this.fetching && !this.source.length) {
+    if (this.state.status === 'loading' && !this.fetching) {
       this.fetching = true;
-      fetchSpotifyTracks(this.playlistId, (soFar, total) => {
+      fetchSpotifyTracks(this.playlistId, (soFar, total, offset) => {
         this.source = soFar;
+        this.offset = offset;
         // Rows already matched keep their match; new ones join as pending.
         const rows = soFar.map((t, i) => this.state.rows[i] ?? pendingTrack(t));
         this.emit({ rows, total });
         this.pump();
-      })
+      }, this.source, this.offset)
         .then(() => this.emit({ status: 'ready' }))
-        .catch((error: unknown) => this.emit({ status: this.source.length ? 'ready' : 'error', error }))
+        .catch((error: unknown) => this.emit({ status: 'error', error }))
         .finally(() => (this.fetching = false));
       return;
     }
     this.pump();
   }
 
+  private settle(index: number, row: Track) {
+    const rows = [...this.state.rows];
+    rows[index] = row;
+    this.emit({ rows });
+  }
+
+  private pause() {
+    this.rest ??= setTimeout(() => {
+      this.rest = null;
+      this.pump();
+    }, REST_MS[Math.min(this.rests++, REST_MS.length - 1)]);
+  }
+
   /** Keeps up to MATCH_PARALLELISM lookups going, in order, while someone is looking. */
   private pump() {
-    while (this.inFlight.size < MATCH_PARALLELISM && this.listeners.size > 0) {
+    while (!this.rest && this.inFlight.size < MATCH_PARALLELISM && this.listeners.size > 0) {
       const index = this.state.rows.findIndex((r, i) => r.unavailable === 'matching' && !this.inFlight.has(i));
       if (index < 0) return;
       this.inFlight.add(index);
       const track = this.source[index]!;
       void matchToYouTube(track)
-        .catch(() => null)
-        .then((found) => {
-          const rows = [...this.state.rows];
-          rows[index] = found ?? pendingTrack(track, 'missing');
-          this.emit({ rows });
-        })
+        .then(
+          (found) => {
+            this.rests = 0;
+            this.settle(index, found ?? pendingTrack(track, 'missing'));
+          },
+          (error: unknown) => {
+            // The lookup failed, which says nothing of the song: it waits and is asked for again.
+            const tries = (this.tries.get(index) ?? 0) + 1;
+            if (!isNetworkFailure(error)) this.tries.set(index, tries);
+            if (tries >= MAX_TRIES && !isNetworkFailure(error)) this.settle(index, pendingTrack(track, 'missing'));
+            else this.pause();
+          },
+        )
         .finally(() => {
           this.inFlight.delete(index);
           this.pump();

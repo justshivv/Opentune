@@ -286,4 +286,69 @@ class LyricsQualityTest {
         assertEquals("You'll", tidied.lines[0].text)
         assertEquals("You'll", tidied.lines[0].words[0].text)
     }
+
+    // ---- Choosing by timing ----
+
+    private fun wordsAt(shift: Long = 0, recordingMs: Long = 0, each: (Int) -> Long = { 0 }) = synced(
+        *verse.mapIndexed { i, text ->
+            val at = 10_000L + i * 4_000L + shift + each(i)
+            val parts = text.split(' ')
+            worded(at, at + 3_000, *parts.mapIndexed { n, w -> (if (n == parts.lastIndex) w else "$w ") to at + n * 350L + n * n * 20L }.toTypedArray())
+        }.toTypedArray(),
+        recordingMs = recordingMs,
+    )
+    private fun from(order: Int, lyrics: Lyrics) = LyricsQuality.Candidate(order, LyricsSource.entries[order], lyrics)
+    private fun pick(vararg all: LyricsQuality.Candidate, target: Int = LyricsRepository.WORD_SYNCED) = LyricsQuality.choose(all.toList(), target, 200_000)?.order
+
+    @Test fun wordsInTimeBeatWordsThatComeFirstInTheOrderButRunOff() {
+        // The first one's recording is four seconds longer, and its lines come two seconds late.
+        val late = from(0, wordsAt(shift = 2_000, recordingMs = 204_000))
+        assertEquals(1, pick(late, from(1, wordsAt(recordingMs = 200_200))))
+        // It doesn't say how long its recording is: two others against it are enough, one that doesn't say either isn't.
+        val unknown = from(0, wordsAt(shift = 2_000))
+        assertEquals(1, pick(unknown, from(1, wordsAt()), from(2, timedVerse())))
+        assertEquals(0, pick(unknown, from(1, wordsAt())))
+    }
+
+    @Test fun theOrderStillDecidesBetweenSourcesThatAgree() {
+        assertEquals(0, pick(from(0, wordsAt(shift = 200)), from(1, wordsAt(recordingMs = 200_000)), from(2, timedVerse(recordingMs = 200_000))))
+        // Backed up by another, a recording a few seconds off (a video's ending) doesn't count against it.
+        assertEquals(0, pick(from(0, wordsAt(recordingMs = 205_000)), from(1, wordsAt(recordingMs = 200_000))))
+    }
+
+    @Test fun linesInTimeBeatWordsScatteredAboutButNotWordsAShiftPutsRight() {
+        val scattered = from(0, wordsAt { i -> if (i % 2 == 0) 0 else 1_800 })
+        assertEquals(1, pick(scattered, from(1, timedVerse(recordingMs = 200_000)), from(2, timedVerse(shift = 100))))
+        val steady = from(0, wordsAt(shift = 2_000))
+        assertEquals(0, pick(steady, from(1, timedVerse(recordingMs = 200_000)), from(2, timedVerse(shift = 100))))
+        // Nothing else timed: shown all the same.
+        assertEquals(0, pick(scattered, from(1, Lyrics.Plain(verse.joinToString("\n"), "Test"))))
+    }
+
+    @Test fun anAnswerIsConfirmedByAnotherOrByItsRecordingsLength() {
+        val a = from(0, wordsAt()); val b = from(1, timedVerse(shift = 150)); val c = from(2, timedVerse(shift = 3_000))
+        assertFalse(LyricsQuality.confirmed(a, listOf(a), 200_000))
+        assertTrue(LyricsQuality.confirmed(a, listOf(a, b), 200_000))
+        assertFalse(LyricsQuality.confirmed(a, listOf(a, c), 200_000))
+        val exact = from(0, wordsAt(recordingMs = 200_400))
+        assertTrue(LyricsQuality.confirmed(exact, listOf(exact), 200_000))
+        assertFalse(LyricsQuality.confirmed(exact, listOf(exact, c), 200_000))
+    }
+
+    @Test fun keptLyricsGiveWayOnlyToOnesTimedElsewhere() {
+        assertTrue(LyricsQuality.timedApart(timedVerse(shift = 1_500), wordsAt()))
+        assertFalse(LyricsQuality.timedApart(timedVerse(shift = 200), wordsAt()))
+        // Already moved into place.
+        assertFalse(LyricsQuality.timedApart(timedVerse(shift = 1_500).copy(autoOffsetMs = 1_500), wordsAt()))
+        assertFalse(LyricsQuality.timedApart(Lyrics.Plain("words", "Test"), wordsAt()))
+
+        fun Lyrics.Synced.by(source: String) = copy(source = source)
+        val kept = wordsAt(shift = 2_000).by("Kept")
+        val one = from(1, wordsAt().by("One"))
+        val two = from(2, timedVerse(shift = 100).by("Two"))
+        assertTrue(LyricsQuality.contradicted(kept, one.lyrics, listOf(from(0, kept), one, two), 200_000))
+        // The kept ones were right, and their source is down this time: one other timed elsewhere doesn't take their place.
+        assertFalse(LyricsQuality.contradicted(kept, one.lyrics, listOf(one), 200_000))
+        assertFalse(LyricsQuality.contradicted(wordsAt().by("Kept"), from(1, wordsAt(shift = 2_000).by("One")).lyrics, listOf(from(1, wordsAt(shift = 2_000).by("One")), two), 200_000))
+    }
 }

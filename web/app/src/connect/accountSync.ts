@@ -92,10 +92,35 @@ export function pick(page: unknown): string | null {
   return null;
 }
 
+/** What to ask for the library's next page with, or null on its last. */
+export function morePlaylists(page: unknown): string | null {
+  const stack: unknown[] = [page];
+  while (stack.length) {
+    const node = stack.pop();
+    if (!node || typeof node !== 'object') continue;
+    const o = node as Json;
+    const token = (o.nextContinuationData as Json | undefined)?.continuation
+      ?? ((o.continuationItemRenderer as { continuationEndpoint?: { continuationCommand?: { token?: unknown } } } | undefined)?.continuationEndpoint?.continuationCommand?.token);
+    if (typeof token === 'string' && token) return token;
+    for (const value of Object.values(o)) if (value && typeof value === 'object') stack.push(value);
+  }
+  return null;
+}
+
+/** As far as the library is looked through: 20 pages is some 500 playlists. */
+const MAX_PAGES = 20;
+
 async function find(): Promise<string | null> {
   const yt = await getSignedInnertube();
-  const page = await yt.actions.execute('/browse', { browseId: 'FEmusic_liked_playlists', client: 'YTMUSIC' });
-  return pick(page.data);
+  let page: unknown = (await yt.actions.execute('/browse', { browseId: 'FEmusic_liked_playlists', client: 'YTMUSIC' })).data;
+  // A library is listed a page at a time: with many playlists, this one is further down.
+  for (let pages = 1; ; pages++) {
+    const id = pick(page);
+    if (id) return id;
+    const more = pages < MAX_PAGES ? morePlaylists(page) : null;
+    if (!more) return null;
+    page = (await yt.actions.execute('/browse', { continuation: more, client: 'YTMUSIC' })).data;
+  }
 }
 
 /** What the account keeps, or null when there's nothing yet. */

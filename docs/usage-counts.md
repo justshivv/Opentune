@@ -6,6 +6,9 @@ The new usage system uses a random installation ID, version, activity dates (Ind
 daily play totals. IDs survive app updates and are excluded from backups and device
 transfers. Reinstalling or clearing app data creates a new ID. The server deduplicates
 installations and merges cumulative play totals, so upload retries do not inflate counts.
+A new installation is reported at once. After that the phone keeps each day's total in a queue
+and sends the days that are over in one report every two days, so the counts for yesterday and
+the day before keep rising for a day or two.
 No hardware identifiers, accounts, song names or listening history are sent. Turn it off
 under Settings > About > Count this phone in usage numbers. Debug builds never count.
 
@@ -21,5 +24,5 @@ The website separately reports unique browsers requesting APKs and GitHub's raw 
 download events. Neither means unique people or completed installs. Historical Abacus
 counters cannot be converted into unique installations. The free-tier
 [Worker and D1 backend](../usage-api/README.md) needs deployment; until its URL is configured,
-the dashboard shows unique counts as unavailable. Up to 30 days of pending reports retry
-during subsequent app use.
+the dashboard shows unique counts as unavailable. Up to 30 days of pending reports stay
+queued on the phone until the server has taken them.

@@ -38,6 +38,9 @@ interface ShakaResponseArgs {
   arrayBuffer?: Uint8Array | ArrayBuffer;
 }
 
+/** The adapter whose handlers http and https go through now: with a crossfade, two are alive for a while. */
+let owner: ShakaPlayerAdapter | null = null;
+
 export class ShakaPlayerAdapter implements SabrPlayerAdapter {
   protected player: shaka.Player | null = null;
   private requestMetadataManager?: RequestMetadataManager;
@@ -62,6 +65,7 @@ export class ShakaPlayerAdapter implements SabrPlayerAdapter {
     if (!shaka.net.HttpFetchPlugin.isSupported())
       throw new Error('The Fetch API is not supported in this browser.');
 
+    owner = this;
     schemes.forEach((scheme) => {
       networkingEngine.registerScheme(
         scheme, this.parseRequest.bind(this),
@@ -496,8 +500,15 @@ export class ShakaPlayerAdapter implements SabrPlayerAdapter {
         networkingEngine.unregisterResponseFilter(this.responseFilter);
       }
 
-      shaka.net.NetworkingEngine.unregisterScheme('http');
-      shaka.net.NetworkingEngine.unregisterScheme('https');
+      // OpenTune: the handlers are shared by every player on the page. Only its own are taken
+      // away, and Shaka's put back at once, or the other deck's song ran out of audio mid-way.
+      if (owner === this) {
+        owner = null;
+        for (const scheme of [ 'http', 'https' ]) {
+          shaka.net.NetworkingEngine.unregisterScheme(scheme);
+          shaka.net.NetworkingEngine.registerScheme(scheme, shaka.net.HttpFetchPlugin.parse, shaka.net.NetworkingEngine.PluginPriority.FALLBACK);
+        }
+      }
 
       this.player = null;
     }

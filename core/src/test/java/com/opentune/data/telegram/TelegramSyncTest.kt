@@ -143,4 +143,12 @@ class TelegramSyncTest {
         assertEquals(listOf("u3"), store.tracks.map { it.uniqueId })
         assertNotEquals(0, store.sources.single().audio.newest)
     }
+
+    @Test fun aChatUnpickedWhileItsReadLeavesNothingBehind() = runBlocking {
+        library()
+        client.onSearch = { if (client.searches.size == 2) store.setSources(listOf(group)) }
+        sync.sync()
+        assertEquals(listOf(group.id), store.sources.map { it.chatId })
+        assertEquals(listOf("u3"), store.tracks.map { it.uniqueId })
+    }
 }

@@ -120,6 +120,7 @@ class Pipe {
   private buffer = Buffer.alloc(0);
   private waiting: ((frame: { op: number; body: Record<string, unknown> } | Error) => void) | null = null;
   private closed: Error | null = null;
+  private ended = false;
 
   private readonly socket: Socket;
 
@@ -137,6 +138,13 @@ class Pipe {
     };
     socket.on('error', fail);
     socket.on('close', () => fail(new Error('Discord closed the connection')));
+  }
+
+  /** Calls [then] when the Discord app ends the connection (it quit or restarted), not when [close] does. */
+  onLost(then: () => void): void {
+    this.socket.once('close', () => {
+      if (!this.ended) then();
+    });
   }
 
   static open(path: string): Promise<Pipe> {
@@ -193,6 +201,7 @@ class Pipe {
   }
 
   close(): void {
+    this.ended = true;
     this.socket.destroy();
   }
 }
@@ -204,7 +213,8 @@ export class DiscordPresence {
   private status: DiscordState['gateway'] = 'off';
   private problem: string | null = null;
   private withType = true;
-  private wanted: { track: DiscordNowPlaying; options: DiscordPresenceOptions } | null = null;
+  /** What the page last said, and when: the card counts the song from then. */
+  private wanted: { track: DiscordNowPlaying; options: DiscordPresenceOptions; at: number } | null = null;
   private retry: ReturnType<typeof setTimeout> | undefined;
   private busy: Promise<void> = Promise.resolve();
   private listeners = new Set<(state: DiscordState) => void>();
@@ -261,7 +271,7 @@ export class DiscordPresence {
 
   /** The page's now-playing (null: paused or nothing). */
   setPresence(track: DiscordNowPlaying | null, options: DiscordPresenceOptions): void {
-    this.wanted = track ? { track, options } : null;
+    this.wanted = track ? { track, options, at: Date.now() } : null;
     this.schedule();
   }
 
@@ -304,13 +314,22 @@ export class DiscordPresence {
         return;
       }
       this.connectedAs = app;
+      const pipe = this.pipe;
+      pipe.onLost(() => {
+        if (this.pipe !== pipe) return;
+        this.disconnect();
+        this.status = 'error';
+        this.problem = 'Discord closed. The card comes back when it opens again.';
+        this.changed();
+        this.schedule();
+      });
       this.status = 'ready';
       this.problem = null;
       this.changed();
     }
     try {
       const wanted = this.wanted;
-      await this.setActivity(wanted ? activityOf(wanted.track, wanted.options, this.withType) : null);
+      await this.setActivity(wanted ? activityOf(wanted.track, wanted.options, this.withType, wanted.at) : null);
     } catch {
       this.disconnect();
       this.status = 'error';

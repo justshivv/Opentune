@@ -1,6 +1,6 @@
 import { ArrowDown, ArrowUp, X } from 'lucide-react';
 import { isDesktop } from '@/desktop/desktop';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { getBridge } from '@/extension/bridge';
 import { LYRIC_EXTENSION_ORIGINS as EXTENSION_ORIGINS } from '@/lyrics/http';
@@ -37,13 +37,25 @@ export function LyricsSettings({ onClose }: { onClose: () => void }) {
         .catch(() => setGranted(null));
     check();
     window.addEventListener('focus', check);
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
-    window.addEventListener('keydown', onKey);
+    // Heard first and kept: the lyrics panel behind would close on the same press.
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.stopImmediatePropagation();
+      onClose();
+    };
+    window.addEventListener('keydown', onKey, true);
     return () => {
       window.removeEventListener('focus', check);
-      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('keydown', onKey, true);
     };
   }, [onClose]);
+
+  const dialog = useRef<HTMLDivElement>(null);
+  useEffect(() => dialog.current?.focus({ preventScroll: true }), []);
+  // Closing takes the field away without a blur: what was typed is kept all the same.
+  const typed = useRef(key);
+  useEffect(() => void (typed.current = key), [key]);
+  useEffect(() => () => setPaxsenixKey(typed.current), [setPaxsenixKey]);
 
   // The desktop app reaches every provider it offers without asking.
   const missing = granted && !isDesktop ? EXTENSION_ORIGINS.filter((o) => !granted.includes(o)) : [];
@@ -52,7 +64,9 @@ export function LyricsSettings({ onClose }: { onClose: () => void }) {
     // A modal (report §8): scrim, 14px card radius, fade with a slight zoom, 30px close circle.
     <div className="fixed inset-0 z-(--z-modal) grid animate-fade place-items-center bg-scrim" onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
       <div
-        className="flex max-h-[min(720px,calc(100vh-48px))] w-[min(520px,calc(100vw-32px))] animate-zoom flex-col rounded-[14px] bg-page shadow-glass"
+        ref={dialog}
+        tabIndex={-1}
+        className="flex outline-none max-h-[min(720px,calc(100vh-48px))] w-[min(520px,calc(100vw-32px))] animate-zoom flex-col rounded-[14px] bg-page shadow-glass"
         role="dialog"
         aria-modal="true"
         aria-label="Lyric settings"

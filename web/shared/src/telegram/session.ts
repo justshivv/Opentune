@@ -11,6 +11,8 @@ import type { TelegramClient, TgAuth, TgConnection } from './types.ts';
 export interface KeySafe {
   get(name: string): string | null;
   set(name: string, value: string | null): Promise<void>;
+  /** Whether [name] is kept but the keyring wouldn't open it this time. */
+  locked?(name: string): boolean;
   /** 'keystore' when sealed by a keyring; otherwise what the listener chose ('undecided' until they do). */
   mode(): 'keystore' | 'plain' | 'session' | 'undecided';
 }
@@ -164,6 +166,8 @@ export class TelegramSession {
     if (!this.create || this.client) return;
     const stored = this.loadKeys();
     if (!stored) {
+      // Kept, but the keyring is locked or refused this time: the next start can open it.
+      if (this.safe.locked?.(KEYS_ENTRY)) return;
       // A database whose key is gone can't be opened again: nothing of it is kept.
       this.wipeData();
       return;
@@ -179,6 +183,8 @@ export class TelegramSession {
     if (apiId === null || apiHash === null) return this.setProblem({ kind: 'bad-keys' });
     // No keyring, and nothing chosen: the keys aren't kept in plain text without the listener saying so.
     if (this.safe.mode() === 'undecided') return this.setProblem({ kind: 'choose-storage' });
+    // Set up afresh while the old key is out of reach: what it locked can't be opened with a new one.
+    if (this.safe.locked?.(KEYS_ENTRY)) this.wipeData();
     const saved = await this.saveKeys(apiId, apiHash);
     if (!saved) return this.setProblem({ kind: 'cant-store-keys' });
     this.problem = null;

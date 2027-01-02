@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { renderSVG } from 'uqr';
 import { PageHeader } from '@/components/PageHeader';
-import { codeLink, disconnectAll, ensureGroup, joinByInvite, joinGroup, lastLinkOutdated, newAccountInvite, newInvite, setAccountSync, setDeviceName, setEnabled, setSyncAddons, setSyncPlays, transferTo, answerAddons, useConnect } from '@/connect/connect';
+import { codeLink, disconnectAll, ensureGroup, joinByInvite, joinGroup, lastLinkOutdated, newAccountInvite, newInvite, setAccountSync, setDeviceName, setEnabled, setSyncAddons, setSyncPlays, takeConnect, transferTo, answerAddons, useConnect } from '@/connect/connect';
 import { ConnectGroup } from '@/connect/group';
 import { useAddonQuestion } from '@/connect/addonsSync';
 import { DeviceIcon, doing } from '@/connect/parts';
@@ -62,6 +62,9 @@ export default function ConnectSettingsPage() {
     if (join) void joinGroup(join);
     else knock(`opentune://connect/invite#${invite}`);
   }, [params, navigate]);
+
+  // Links made and devices let in here are this tab's to handle.
+  useEffect(takeConnect, []);
 
   // Every visit to this page has a group to show: made here if this is the first device.
   useEffect(() => {

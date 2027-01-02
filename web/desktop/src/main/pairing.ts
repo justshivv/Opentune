@@ -279,6 +279,8 @@ async function serveOne(
     return 'silent';
   }
   let clear: Buffer;
+  // The code was used or withdrawn while this one waited: its key is gone, and nothing is taken.
+  if (!valid()) return 'expired';
   try {
     clear = open(key, packet, 'session');
   } catch {
@@ -340,6 +342,7 @@ export class PairingReceiver {
   private readonly server: Server;
   private readonly deadline: number;
   private stopped = false;
+  private closed = false;
 
   private constructor(server: Server, offer: Offer) {
     this.server = server;
@@ -381,7 +384,7 @@ export class PairingReceiver {
   }
 
   private valid(): boolean {
-    return performance.now() < this.deadline;
+    return !this.closed && performance.now() < this.deadline;
   }
 
   receive(accept: (cookie: string) => boolean, extras: TakeExtras | null = null): Promise<void> {
@@ -425,6 +428,7 @@ export class PairingReceiver {
 
   close(): void {
     if (this.server.listening && this.valid()) this.stopped = true;
+    this.closed = true;
     this.server.close();
     this.offer.key.fill(0);
   }

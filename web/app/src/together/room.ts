@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import type { Track } from '@/data/music/types';
-import { getAudio, partyPlayer, setPartyHooks, usePlayer } from '@/state/player';
+import { getAudio, loadingTrack, partyPlayer, positionNow, setPartyHooks, usePlayer } from '@/state/player';
 import { RoomCode } from './crypto';
 import { RoomSession, type RoomPlayer, type RoomTrack, type RoomView } from './session';
 
@@ -76,10 +76,10 @@ const webPlayer: RoomPlayer = {
   upcomingIds: () => webPlayer.upcoming().map((t) => t.id),
   playing: () => {
     const audio = getAudio();
-    return !!audio && !audio.paused;
+    return loadingTrack()?.plays ?? (!!audio && !audio.paused);
   },
   buffering: () => ['loading', 'buffering'].includes(usePlayer.getState().status),
-  positionMs: () => Math.max(0, (getAudio()?.currentTime ?? 0) * 1000),
+  positionMs: () => Math.max(0, positionNow() * 1000),
   setRate: (rate) => partyPlayer.setRate(rate),
   play: () => partyPlayer.play(),
   pause: () => partyPlayer.pause(),
@@ -181,3 +181,11 @@ export function dismissEnded(): void {
 
 // Closing the tab says goodbye, so the others see this device leave at once.
 addEventListener('pagehide', () => session?.stop(true));
+// Back from the browser's back-forward cache: the goodbye was said, and the page still shows the room.
+addEventListener('pageshow', (e: PageTransitionEvent) => {
+  const left = session;
+  if (!e.persisted || !left || left.view.phase === 'ended') return;
+  if (!left.hosting) void start(left.view.code, left.view.myName, false).catch(() => leaveRoom());
+  // The others were told the room is over, and its key went with it.
+  else useRoom.setState({ view: { ...left.view, phase: 'ended', endedReason: 'The room ended when you left this page' } });
+});

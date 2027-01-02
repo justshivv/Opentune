@@ -28,7 +28,7 @@ import { installNetRules } from './netRules.ts';
 import { APP_ORIGIN, SCHEME, serve } from './serve.ts';
 import { buildKeys, LastFm, NO_LASTFM, type LastFmFile } from './lastfm.ts';
 import { LocalApiService, NO_LOCAL_API, type LocalApiConfig, type LocalApiDispatchResult, type LocalApiOp } from './localApi.ts';
-import { chromeAgent, useSystemProxy } from './proxy.ts';
+import { chromeAgent, trustSystemCertificates, useSystemProxy } from './proxy.ts';
 import { SpotifySession } from './spotify.ts';
 import { JsonStore } from './store.ts';
 import { linuxPasswordStore } from './keyring.ts';
@@ -36,6 +36,7 @@ import { TdlTelegramClient } from '@opentune/shared/telegram/client';
 import { tdlibHost, tdlibProblem } from './telegram/native.ts';
 import { STREAM_SCHEME } from './telegram/stream.ts';
 import { Telegram } from './telegram/telegram.ts';
+import { trayReachable, trayWatched } from './trayHost.ts';
 import { TrayPopup } from './trayPopup.ts';
 import { builtInKey, Updater, type InstallKind } from './updates.ts';
 import { Vault } from './vault.ts';
@@ -124,6 +125,7 @@ if (!app.requestSingleInstanceLock()) {
     session.protocol.handle(SCHEME, (request) => serve(RENDERER, request));
     installNetRules(session);
     lockDown(session);
+    trustSystemCertificates();
     // The main process's own requests go the way the system's proxy settings say, as the page's do.
     useSystemProxy((url) => session.resolveProxy(url));
 
@@ -194,7 +196,7 @@ if (!app.requestSingleInstanceLock()) {
     const tdlibMissing = tdlibProblem();
     const telegram = new Telegram({
       root: join(data, 'telegram'),
-      safe: { get: (name) => vault.get(name), set: (name, value) => vault.set(name, value), mode: () => vault.state.mode },
+      safe: { get: (name) => vault.get(name), set: (name, value) => vault.set(name, value), locked: (name) => vault.locked(name), mode: () => vault.state.mode },
       create: tdlibMissing
         ? null
         : () => {
@@ -375,7 +377,12 @@ if (!app.requestSingleInstanceLock()) {
     const remember = () => {
       if (win.isDestroyed() || win.isMinimized()) return;
       const maximized = win.isMaximized();
-      bounds.set(maximized ? { maximized } : { ...win.getNormalBounds(), maximized });
+      try {
+        bounds.set(maximized ? { maximized } : { ...win.getNormalBounds(), maximized });
+      } catch (error) {
+        // A full disk, or an antivirus holding the file: the window opens where it last could be saved.
+        console.error('[window] place not saved:', error);
+      }
     };
     let timer: ReturnType<typeof setTimeout> | undefined;
     const later = () => {
@@ -390,7 +397,14 @@ if (!app.requestSingleInstanceLock()) {
       remember();
       if (!quitting && tray) {
         event.preventDefault();
-        win.hide();
+        // A Mac's full-screen window leaves its space first; hidden in it, a black one stays behind.
+        if (process.platform === 'darwin' && win.isFullScreen()) {
+          win.once('leave-full-screen', () => win.hide());
+          win.setFullScreen(false);
+        } else if (process.platform === 'linux') {
+          // With nothing drawing the tray, the window would be out of reach: closing quits, as without one.
+          void trayWatched().then((watched) => (trayReachable(watched, process.env) ? win.hide() : app.quit()));
+        } else win.hide();
       }
     });
 
@@ -405,6 +419,16 @@ if (!app.requestSingleInstanceLock()) {
       openOutside(url);
     });
     contents.on('will-attach-webview', (event) => event.preventDefault());
+
+    // A page that crashed (out of memory, most often) is loaded again; one that keeps crashing
+    // is left alone, so it doesn't go round for ever.
+    let crashes: number[] = [];
+    contents.on('render-process-gone', (_event, { reason }) => {
+      if (reason === 'clean-exit' || quitting) return;
+      crashes = [...crashes.filter((at) => Date.now() - at < 5 * 60_000), Date.now()];
+      console.error(`[window] the page is gone (${reason})`);
+      if (crashes.length <= 3) setTimeout(() => !win.isDestroyed() && contents.reload(), 500);
+    });
 
     // The title bar the page draws: its buttons, and the state they show (dimmed while the
     // window isn't the front one, zoom's look while it fills the screen).

@@ -34,6 +34,7 @@ export default function SpotifyPlaylistPage() {
   if (extension.state === 'missing') return <NeedsExtension what="your Spotify playlists" />;
   if (!signedIn) return <EmptyState title="Sign in to Spotify" detail="Open Spotify in the sidebar to connect your account." />;
   if (rows.status === 'error' && !rows.rows.length) return <LoadError error={rows.error} onRetry={rows.retry} />;
+  if (info.isError && !info.data) return <LoadError error={info.error} onRetry={() => { void info.refetch(); if (rows.status === 'error') rows.retry(); }} />;
   if (!info.data || (rows.status === 'loading' && !rows.rows.length)) return <PlaylistSkeleton />;
 
   const playable = rows.rows.filter((t) => !t.unavailable);
@@ -65,9 +66,17 @@ export default function SpotifyPlaylistPage() {
         canPlay={playable.length > 0}
         onPlay={() => playList(playable, 0, context)}
         onShuffle={() => shuffleList(playable, context)}
-        extra={<ImportButton title={info.data.name} videoIds={playable.map((t) => t.videoId)} ready={rows.matching === 0} />}
+        extra={<ImportButton title={info.data.name} videoIds={playable.map((t) => t.videoId)} ready={rows.matching === 0 && rows.status === 'ready'} />}
       />
       <TrackList tracks={rows.rows} variant="playlist" source={context.source} />
+      {rows.status === 'error' && (
+        <div className="flex items-center gap-3 px-5 py-4 type-callout text-secondary" role="status">
+          <p>The rest of this playlist didn’t load.</p>
+          <button className="type-callout-emphasized text-key" onClick={rows.retry}>
+            Try Again
+          </button>
+        </div>
+      )}
       <footer className={detailFooter}>
         <p>From Spotify. Songs are matched to YouTube Music by title, artist and length.</p>
       </footer>

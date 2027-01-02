@@ -6,6 +6,7 @@ import shaka from 'shaka-player/dist/shaka-player.compiled';
 import { Constants, Utils, YT, type Innertube } from 'youtubei.js/web';
 import { isTelegramSong, telegramMedia } from '@/desktop/telegramMedia';
 import { timed, trackLog } from '../trackLog';
+import { isNetworkFailure, NetworkError } from '@/lib/network';
 import { botguard } from './botguard';
 import { ytAuthSnapshot } from '@/extension/useYtAuth';
 import { getInnertube, getSignedInnertube } from './innertube';
@@ -89,9 +90,18 @@ export class YouTubeEngine {
   private telegramTrack: LoadedTrack | null = null;
   /** The browser's download of the Telegram song being loaded; aborted when another load replaces it. */
   private telegramFetch: AbortController | null = null;
+  /**
+   * Where the listener wants the song and whether it plays, while its audio is being loaded or
+   * moved to another source: the element reads 0:00 and paused meanwhile, whatever was asked.
+   * Null once the element itself can be asked.
+   */
+  private wanted: { at: number; playing: boolean; loaded: boolean } | null = null;
+
+  /** Where the last load that failed was to start, and whether it was to play. */
+  private left: { at: number; playing: boolean } = { at: 0, playing: true };
 
   /** Raised when a track can't be played at all, after every fallback. */
-  onFatal: (videoId: string, message: string, permanent: boolean) => void = () => {};
+  onFatal: (videoId: string, message: string, left: { at: number; playing: boolean; network: boolean }) => void = () => {};
   /** Raised when the engine moved a track to another client mid-playback. */
   onRecovered: (track: LoadedTrack) => void = () => {};
   /** The loudness of what's about to sound, before it does: the song before it left the volume at its own. */
@@ -103,6 +113,51 @@ export class YouTubeEngine {
     // otherwise, which is Safari: unsupported, but it must not crash.
     const opus = typeof MediaSource !== 'undefined' && MediaSource.isTypeSupported('audio/webm; codecs="opus"');
     this.preferredCodecs = opus ? ['opus', 'mp4a'] : ['mp4a'];
+  }
+
+  /** What's wanted of a song still being loaded or moved to another source; null when the element says it itself. */
+  get pending(): { at: number; playing: boolean } | null {
+    return this.wanted;
+  }
+
+  /** Play, pause or seek while [pending]: done now where it can be, and otherwise once the audio is there. */
+  want({ at, playing }: { at?: number; playing?: boolean }): void {
+    const wanted = this.wanted;
+    if (!wanted) return;
+    if (at !== undefined) {
+      wanted.at = at;
+      if (wanted.loaded) this.audio.currentTime = at;
+    }
+    if (playing === undefined) return;
+    wanted.playing = playing;
+    // What still sounds of the song before stops too.
+    if (!playing) this.audio.pause();
+    else if (wanted.loaded) void this.audio.play().catch(() => undefined);
+  }
+
+  /** Where the song is now and whether it plays, kept until its new audio is there. */
+  private hold(): { at: number; playing: boolean; loaded: boolean } {
+    this.wanted ??= { at: this.audio.currentTime, playing: !this.audio.paused, loaded: true };
+    this.wanted.loaded = false;
+    return this.wanted;
+  }
+
+  /** The audio loaded from [from] is in the element: goes to where the song is wanted by now and plays it if it's to. */
+  private async begin(from: number, generation: number, videoId: string): Promise<void> {
+    const wanted = this.hold();
+    wanted.loaded = true;
+    if (Math.abs(wanted.at - from) > 0.25) this.audio.currentTime = wanted.at;
+    if (wanted.playing) {
+      await this.audio.play().catch((error: unknown) => {
+        this.checkCurrent(generation);
+        // Autoplay without a gesture is refused; the track is loaded and the play button will start it.
+        if (error instanceof DOMException && error.name === 'NotAllowedError') trackLog.w('autoplay was blocked by the browser; waiting for a tap', videoId);
+        // Paused (or sought) before it got going: as asked, not a stream that failed.
+        else if (!(error instanceof DOMException && error.name === 'AbortError')) throw error;
+      });
+    }
+    await this.firstAudio(generation);
+    this.checkCurrent(generation);
   }
 
   private async ensurePlayer(): Promise<shaka.Player> {
@@ -165,6 +220,7 @@ export class YouTubeEngine {
     useAddons.setState({ checkingVideoId: null });
     const generation = ++this.generation;
     this.loading = true;
+    this.wanted = { at: startSec, playing: autoplay, loaded: false };
     this.addonTrack = null;
     this.telegramTrack = null;
     this.telegramFetch?.abort();
@@ -173,7 +229,7 @@ export class YouTubeEngine {
     trackLog.i(`loading at ${startSec.toFixed(1)}s`, videoId);
     try {
       const player = await this.ensurePlayer();
-      if (isTelegramSong(videoId)) return await this.loadTelegram(player, videoId, startSec, autoplay, generation, hint, started);
+      if (isTelegramSong(videoId)) return await this.loadTelegram(player, videoId, generation, hint, started);
       this.yt ??= await timed('InnerTube session', videoId, getInnertube);
       void botguard.init().catch((error: unknown) => trackLog.w(`BotGuard init failed: ${String(error)}`, videoId));
 
@@ -186,10 +242,10 @@ export class YouTubeEngine {
         try {
           resolved = await timed('player request', videoId, () => resolvePlayer(yt, videoId, skip, signed));
         } catch (error) {
-          // An age gate is a verdict on the visitor, not the track: ask again
+          // An age gate or a bot check is a verdict on the visitor, not the track: ask again
           // as the signed-in user, through the extension (prompt §5.3).
-          if (!(error instanceof UnplayableError && error.ageGated) || signed || !ytAuthSnapshot().signedIn) throw error;
-          trackLog.i('age-restricted; asking again signed in', videoId);
+          if (!(error instanceof UnplayableError && error.needsSignIn) || signed || !ytAuthSnapshot().signedIn) throw error;
+          trackLog.i(`${error.message} Asking again signed in`, videoId);
           yt = await timed('signed-in InnerTube session', videoId, getSignedInnertube);
           signed = true;
           skip.clear();
@@ -198,7 +254,7 @@ export class YouTubeEngine {
         }
         this.checkCurrent(generation);
         try {
-          const track = await this.startStream(player, resolved, startSec, autoplay, generation);
+          const track = await this.startStream(player, resolved, generation);
           trackLog.i(
             `playing via ${track.client}, ${track.format}, first audio after ${Math.round(performance.now() - started)}ms`,
             videoId,
@@ -207,20 +263,28 @@ export class YouTubeEngine {
           if (tryAddons && (addons.jioSaavn || addons.sources.some(s => s.enabled))) void this.upgradeAddon(track, generation, hint);
           return track;
         } catch (error) {
+          // Another load took its place: what this one's stream says then is no word against the client.
+          this.checkCurrent(generation);
           if (error instanceof SupersededError) throw error;
+          if (isNetworkFailure(error) && !(error instanceof UnplayableError)) throw new NetworkError();
           lastError = error;
           skip.add(resolved.client);
-          excludeClient(videoId, resolved.client, `streaming failed: ${describe(error)}`, resolved.signed);
+          if (isUnreached(error)) trackLog.d(`${resolved.client}'s stream wasn't reached: ${describe(error)}`, videoId);
+          else excludeClient(videoId, resolved.client, `streaming failed: ${describe(error)}`, resolved.signed);
         }
       }
       throw lastError instanceof Error ? lastError : new Error('No YouTube client could stream this track');
     } catch (error) {
-      if (!(error instanceof SupersededError)) {
-        trackLog.e(`load failed: ${describe(error)}`, videoId);
-      }
-      throw error;
+      if (error instanceof SupersededError || generation !== this.generation) throw error instanceof SupersededError ? error : new SupersededError('Replaced by a newer load');
+      trackLog.e(`load failed: ${describe(error)}`, videoId);
+      // Where it was to start and whether it was to play by then, for trying again.
+      this.left = { at: this.wanted?.at ?? startSec, playing: this.wanted?.playing ?? autoplay };
+      throw isNetworkFailure(error) && !(error instanceof UnplayableError) ? new NetworkError() : error;
     } finally {
-      if (generation === this.generation) this.loading = false;
+      if (generation === this.generation) {
+        this.loading = false;
+        this.wanted = null;
+      }
     }
   }
 
@@ -234,8 +298,6 @@ export class YouTubeEngine {
   private async loadTelegram(
     player: shaka.Player,
     videoId: string,
-    startSec: number,
-    autoplay: boolean,
     generation: number,
     hint: { title: string; artist: string; album?: string | null } | undefined,
     started: number,
@@ -255,15 +317,10 @@ export class YouTubeEngine {
     }
     this.checkCurrent(generation);
     this.audio.crossOrigin = 'anonymous';
-    await player.load(media.url, startSec, media.mime); this.checkCurrent(generation);
+    const from = this.hold().at;
+    await player.load(media.url, from, media.mime); this.checkCurrent(generation);
     this.onLoudness(null);
-    if (autoplay) {
-      await this.audio.play().catch((error: unknown) => {
-        if (error instanceof DOMException && error.name === 'NotAllowedError') trackLog.w('autoplay was blocked by the browser; waiting for a tap', videoId);
-        else throw error;
-      });
-    }
-    await this.firstAudio(generation); this.checkCurrent(generation);
+    await this.begin(from, generation, videoId);
     const track: LoadedTrack = {
       videoId,
       title: hint?.title ?? '',
@@ -288,8 +345,34 @@ export class YouTubeEngine {
    */
   private async upgradeAddon(track: LoadedTrack, generation: number, hint?: { title: string; artist: string; album?: string | null }): Promise<void> {
     useAddons.setState({ checkingVideoId: track.videoId });
-    try { await this.findAndUpgradeAddon(track, generation, hint); }
-    finally { if (generation === this.generation) useAddons.setState({ checkingVideoId: null }); }
+    const run = { generation };
+    try { await this.findAndUpgradeAddon(track, run, hint); }
+    finally { if (run.generation === this.generation) useAddons.setState({ checkingVideoId: null }); }
+  }
+
+  /**
+   * No other source's file would load, and YouTube's audio was let go to try them: picks the
+   * song up there again, where it was. [run] goes on as this load, so a search still under way
+   * can be used. False when something else plays by then.
+   */
+  private async backToYouTube(track: LoadedTrack, run: { generation: number }): Promise<boolean> {
+    const { at, playing } = this.hold();
+    const load = this.load(track.videoId, { startSec: at, autoplay: playing, tryAddons: false });
+    run.generation = this.generation;
+    try {
+      this.onRecovered(await load);
+      return run.generation === this.generation;
+    } catch (error) {
+      if (!(error instanceof SupersededError)) this.fail(track.videoId, error);
+      return false;
+    }
+  }
+
+  /** Nothing would play the song any more: stops, and says where it was. */
+  private fail(videoId: string, error: unknown, message = describe(error)): void {
+    const left = { ...this.left, network: error instanceof NetworkError };
+    void this.stop();
+    this.onFatal(videoId, message, left);
   }
 
   /**
@@ -297,16 +380,18 @@ export class YouTubeEngine {
    * FLAC upgrade always has. True once its audio is flowing.
    */
   private async switchTo(track: LoadedTrack, generation: number, url: string, mime: string, client: 'ADDON' | 'JIOSAAVN', format: string, cors = true): Promise<boolean> {
-    const at = this.audio.currentTime, playing = !this.audio.paused;
+    // Kept from the first file tried to the last, and for YouTube after them: a file that failed leaves the element at 0:00, paused.
+    this.hold();
     const player = await this.ensurePlayer(); this.checkCurrent(generation);
     await player.unload(); this.checkCurrent(generation);
     // A file server without CORS still plays in an element that doesn't ask for CORS (nothing here routes audio through Web Audio).
     this.audio.crossOrigin = cors ? 'anonymous' : null;
     this.adapter?.dispose(); this.adapter = null; this.direct = null; this.current = null;
     for (const scheme of ['http', 'https']) shaka.net.NetworkingEngine.registerScheme(scheme, shaka.net.HttpFetchPlugin.parse, shaka.net.NetworkingEngine.PluginPriority.FALLBACK);
-    await player.load(url, at, mime); this.checkCurrent(generation);
-    if (playing) await this.audio.play();
-    await this.firstAudio(generation); this.checkCurrent(generation);
+    const from = this.hold().at;
+    await player.load(url, from, mime); this.checkCurrent(generation);
+    await this.begin(from, generation, track.videoId);
+    this.wanted = null;
     // Nearly always the master YouTube measured, so its loudness still holds, as on the phone. With
     // none, a loud song's cut came off as the better file took over, and it got louder mid-song.
     this.addonTrack = { ...track, client, format };
@@ -321,7 +406,8 @@ export class YouTubeEngine {
    * A FLAC whose stream won't load gives way to the next, then to JioSaavn,
    * and only then back to YouTube.
    */
-  private async findAndUpgradeAddon(track: LoadedTrack, generation: number, hint?: { title: string; artist: string; album?: string | null }): Promise<void> {
+  private async findAndUpgradeAddon(track: LoadedTrack, run: { generation: number }, hint?: { title: string; artist: string; album?: string | null }): Promise<void> {
+    let generation = run.generation;
     const recording = { title: hint?.title || track.title, artist: hint?.artist || track.author.replace(/ - Topic$/, ''), duration: track.durationSec };
     const addons = useAddons.getState();
     const anyFlac = addons.sources.some(s => s.enabled);
@@ -345,6 +431,10 @@ export class YouTubeEngine {
           if (generation !== this.generation) return;
           trackLog.w(`JioSaavn's stream didn't load: ${describe(error)}`, track.videoId);
           saavn = null;
+          // YouTube plays on while the FLACs are looked for.
+          if (!(await this.backToYouTube(track, run))) return;
+          generation = run.generation;
+          useAddons.setState({ checkingVideoId: track.videoId });
         } finally { if (generation === this.generation) this.loading = false; }
       }
     }
@@ -378,8 +468,7 @@ export class YouTubeEngine {
         try { await this.switchTo(track, generation, saavn.url, 'audio/mp4', 'JIOSAAVN', saavnFormat); return; }
         catch (error) { if (generation !== this.generation) return; trackLog.w(`JioSaavn's stream didn't load: ${describe(error)}`, track.videoId); }
       }
-      const recovered = await this.load(track.videoId, { startSec: this.audio.currentTime, autoplay: !this.audio.paused, tryAddons: false }).catch(() => null);
-      if (recovered) this.onRecovered(recovered);
+      await this.backToYouTube(track, run);
     } finally { if (generation === this.generation) this.loading = false; }
   }
 
@@ -390,12 +479,12 @@ export class YouTubeEngine {
   private async startStream(
     player: shaka.Player,
     resolved: ResolvedPlayer,
-    startSec: number,
-    autoplay: boolean,
     generation: number,
   ): Promise<LoadedTrack> {
     const { videoId, client, info, signed } = resolved;
+    this.hold();
     await player.unload();
+    this.checkCurrent(generation);
     this.adapter?.dispose();
     this.adapter = null;
     this.current = { videoId, client, signed };
@@ -407,24 +496,16 @@ export class YouTubeEngine {
     const mode = direct ? 'direct' : 'SABR';
 
     this.audio.crossOrigin = 'anonymous';
+    const from = this.hold().at;
     await timed(`${client} ${mode} load`, videoId, () =>
-      player.load(`data:application/dash+xml;base64,${btoa(manifest)}`, startSec, 'application/dash+xml'),
+      player.load(`data:application/dash+xml;base64,${btoa(manifest)}`, from, 'application/dash+xml'),
     );
     this.checkCurrent(generation);
     const format = `${this.selectAudio(player)} ${mode}`;
     if (direct) this.direct = resolved;
     this.onLoudness(info.player_config?.audio_config?.loudness_db ?? null);
 
-    if (autoplay) {
-      await this.audio.play().catch((error: unknown) => {
-        // Autoplay without a gesture is refused; the track is loaded and the
-        // play button will start it.
-        if (error instanceof DOMException && error.name === 'NotAllowedError') {
-          trackLog.w('autoplay was blocked by the browser; waiting for a tap', videoId);
-        } else throw error;
-      });
-    }
-    await this.firstAudio(generation);
+    await this.begin(from, generation, videoId);
 
     const basic = info.basic_info;
     return {
@@ -601,14 +682,14 @@ export class YouTubeEngine {
     if (this.telegramTrack && !this.loading && error.severity === shaka.util.Error.Severity.CRITICAL) {
       const track = this.telegramTrack; this.telegramTrack = null;
       trackLog.w(`Telegram file failed: ${describe(error)}`, track.videoId);
-      void this.stop();
-      this.onFatal(track.videoId, 'This file from Telegram couldn’t be played', false);
+      this.left = { at: this.audio.currentTime, playing: !this.audio.paused };
+      this.fail(track.videoId, error, 'This file from Telegram couldn’t be played');
       return;
     }
     if (this.addonTrack && !this.loading && error.severity === shaka.util.Error.Severity.CRITICAL) {
       const track = this.addonTrack; this.addonTrack = null;
       void this.load(track.videoId, { startSec: this.audio.currentTime, autoplay: !this.audio.paused, tryAddons: false })
-        .then(t => this.onRecovered(t)).catch(() => this.onFatal(track.videoId, 'Audio source failed', false));
+        .then(t => this.onRecovered(t)).catch((failure: unknown) => { if (!(failure instanceof SupersededError)) this.fail(track.videoId, failure); });
       return;
     }
     const current = this.current;
@@ -628,13 +709,14 @@ export class YouTubeEngine {
       .then((track) => this.onRecovered(track))
       .catch((failure: unknown) => {
         if (failure instanceof SupersededError) return;
-        void this.stop();
-        this.onFatal(current.videoId, describe(failure), failure instanceof UnplayableError);
+        this.fail(current.videoId, failure);
       });
   }
 
   async stop(): Promise<void> {
     this.generation++;
+    this.loading = false;
+    this.wanted = null;
     this.telegramFetch?.abort();
     this.telegramFetch = null;
     this.addonTrack = null;
@@ -658,6 +740,11 @@ function isRefusal(error: shaka.util.Error): boolean {
   if (error.code === shaka.util.Error.Code.BAD_HTTP_STATUS && (status === 401 || status === 403)) return true;
   // The adapter's "Server streaming error": stream protection status 3, a token is required.
   return error.code === shaka.util.Error.Code.HTTP_ERROR && error.data?.[0] === 'Server streaming error';
+}
+
+/** The stream's address gave no answer at all. A refusal without CORS headers looks the same, so the next client is still tried. */
+function isUnreached(error: unknown): boolean {
+  return error instanceof shaka.util.Error && !isRefusal(error) && (error.code === shaka.util.Error.Code.HTTP_ERROR || error.code === shaka.util.Error.Code.TIMEOUT);
 }
 
 function describe(error: unknown): string {

@@ -115,7 +115,7 @@ function ResultsSkeleton() {
 
 function Results({ query }: { query: string }) {
   const search = useSearch(query);
-  if (search.isError) return <LoadError error={search.error} onRetry={() => void search.refetch()} />;
+  if (search.isError && !search.data) return <LoadError error={search.error} onRetry={() => void search.refetch()} />;
   if (!search.data) return <ResultsSkeleton />;
   const results = search.data;
   const shelves = shelvesFor(results);
@@ -141,7 +141,7 @@ function Results({ query }: { query: string }) {
 
 function Landing() {
   const categories = useCategories();
-  if (categories.isError) return <LoadError error={categories.error} onRetry={() => void categories.refetch()} />;
+  if (categories.isError && !categories.data) return <LoadError error={categories.error} onRetry={() => void categories.refetch()} />;
   if (!categories.data) {
     return (
       <div className="mx-(--body-gutter) mt-[46px] mb-8 grid grid-cols-4 gap-5" aria-busy="true">

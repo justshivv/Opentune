@@ -213,10 +213,92 @@ internal object LyricsQuality {
      * still wins when word sync isn't asked for), then the user's order.
      * An answer whose words have little in common with what the other
      * sources agree on is another song, or a translation, and is left out.
+     * One timed differently from what they agree on (see [mistimed]) gives
+     * way to one that fits: words that only run early or late by a steady
+     * amount, which [autoOffset] puts right, to other words; words or lines
+     * that can't be put right, to any that are in time.
      */
-    fun choose(candidates: List<Candidate>, target: Int): Candidate? =
-        candidates.filterNot { outlier(it, candidates) }
-            .minWithOrNull(compareByDescending<Candidate> { minOf(LyricsRepository.rank(it.lyrics), target) }.thenBy { it.order })
+    fun choose(candidates: List<Candidate>, target: Int, durationMs: Long = 0): Candidate? {
+        val fitting = candidates.filterNot { outlier(it, candidates) }
+        fun score(c: Candidate): Int {
+            val full = minOf(LyricsRepository.rank(c.lyrics), target) * 2
+            val synced = c.lyrics as? Lyrics.Synced ?: return full
+            if (!mistimed(c, fitting, durationMs)) return full
+            val others = fitting.filter { it !== c }.mapNotNull { it.lyrics as? Lyrics.Synced }
+            return if (autoOffset(synced, others, durationMs) != 0L) full - 1 else LyricsRepository.LINE_SYNCED * 2 - 1
+        }
+        return fitting.map { it to score(it) }
+            .minWithOrNull(compareByDescending<Pair<Candidate, Int>> { it.second }.thenBy { it.first.order })?.first
+    }
+
+    /** Two sources placing their lines this close together, and this evenly, time the song alike. */
+    private const val ALIKE_SHIFT_MS = 450L
+    private const val ALIKE_SPREAD_MS = 350L
+    /** A recording further than this from the track's length is another cut, with nothing to say otherwise. */
+    private const val OTHER_CUT_MS = 3_000L
+
+    private fun anchored(l: Lyrics.Synced, durationMs: Long) =
+        durationMs > 0 && l.recordingMs > 0 && abs(l.recordingMs - durationMs) <= ANCHOR_MS
+
+    /** Whether [a] and [b] time the song alike; null when too few lines match to say. */
+    private fun timedAlike(a: Lyrics.Synced, b: Lyrics.Synced): Boolean? {
+        val diffs = matchedDiffs(a, b) ?: return null
+        val middle = median(diffs)
+        return abs(middle) <= ALIKE_SHIFT_MS && median(diffs.map { abs(it - middle) }) <= ALIKE_SPREAD_MS
+    }
+
+    /** The other timed answers [c] is held to: not a video's captions, timed to be read rather than to the singing. */
+    private fun rivals(c: Candidate, all: List<Candidate>): List<Lyrics.Synced> =
+        all.filter { it !== c && it.source != LyricsSource.YOUTUBE_CAPTIONS }.mapNotNull { it.lyrics as? Lyrics.Synced }
+
+    /**
+     * Whether [c]'s timing is the odd one out: more of the other sources agree with each other on
+     * another timing than agree with [c], or as many do and one of them is known to be timed to a
+     * recording of this length where [c]'s side isn't. With nothing to compare line by line, a source
+     * that says its recording is seconds off gives way to one whose recording is this one.
+     */
+    internal fun mistimed(c: Candidate, all: List<Candidate>, durationMs: Long): Boolean {
+        val mine = c.lyrics as? Lyrics.Synced ?: return false
+        val others = rivals(c, all)
+        val verdicts = others.associateWith { timedAlike(mine, it) }
+        val with = others.filter { verdicts[it] == true }
+        val against = others.filter { verdicts[it] == false }
+        if (with.isEmpty() && against.isEmpty()) {
+            return durationMs > 0 && mine.recordingMs > 0 && abs(mine.recordingMs - durationMs) > OTHER_CUT_MS &&
+                others.any { anchored(it, durationMs) && LyricsRepository.rank(it) >= LyricsRepository.rank(mine) }
+        }
+        val rival = against.map { a -> against.filter { it === a || timedAlike(a, it) == true } }.maxByOrNull { it.size } ?: return false
+        val side = with + mine
+        return rival.size > side.size ||
+            (rival.size == side.size && rival.any { anchored(it, durationMs) } && side.none { anchored(it, durationMs) })
+    }
+
+    /** Whether another source backs [c]'s timing up, or it's known to be timed to this recording and none says otherwise. */
+    internal fun confirmed(c: Candidate, all: List<Candidate>, durationMs: Long): Boolean {
+        val mine = c.lyrics as? Lyrics.Synced ?: return true
+        val verdicts = rivals(c, all).mapNotNull { timedAlike(mine, it) }
+        return if (verdicts.any { it }) !mistimed(c, all, durationMs) else anchored(mine, durationMs) && verdicts.isEmpty()
+    }
+
+    /**
+     * Whether [kept], chosen before, is to give way to [again]: the [answers] of the other sources
+     * place the lines elsewhere (see [mistimed]), and [again] doesn't place them where [kept] does.
+     * [kept]'s own source being out of reach this time is no reason.
+     */
+    internal fun contradicted(kept: Lyrics?, again: Lyrics?, answers: List<Candidate>, durationMs: Long): Boolean {
+        if (kept !is Lyrics.Synced || !timedApart(kept, again)) return false
+        val others = answers.filter { it.lyrics.source != kept.source }
+        val source = others.firstOrNull()?.source ?: return false
+        return mistimed(Candidate(-1, source, kept), others, durationMs)
+    }
+
+    /** Whether [again] puts the same lines at other moments than [kept] does, corrections included. */
+    internal fun timedApart(kept: Lyrics?, again: Lyrics?): Boolean {
+        if (kept !is Lyrics.Synced || again !is Lyrics.Synced) return false
+        val diffs = matchedDiffs(kept, again) ?: return false
+        val middle = median(diffs)
+        return abs(middle - again.autoOffsetMs + kept.autoOffsetMs) > ALIKE_SHIFT_MS || median(diffs.map { abs(it - middle) }) > ALIKE_SPREAD_MS
+    }
 
     private const val MIN_TOKENS = 12
 

@@ -232,13 +232,16 @@ export function TrackList({ tracks, variant, fallbackArtwork, fallbackArtists, o
     playTrack(track.artists.length || !fallbackArtists ? track : { ...track, artists: fallbackArtists }, fallbackArtwork);
   };
   const container = useRef<HTMLDivElement>(null);
-  const [scrollElement, setScrollElement] = useState<HTMLElement | null>(null);
-  useEffect(() => setScrollElement(document.getElementById('scrollable-page')), []);
+  // Once more when the list is in the page, for its place in it ([scrollMargin]).
+  const [, setPlaced] = useState(false);
+  useEffect(() => setPlaced(true), []);
   const virtual = tracks.length >= VIRTUALIZE_FROM;
 
   const virtualizer = useVirtualizer({
     count: virtual ? tracks.length : 0,
-    getScrollElement: () => scrollElement,
+    // There from the first render: found later, the virtualizer starts at the top again and the place
+    // the page was put back to (AppShell) is lost.
+    getScrollElement: () => document.getElementById('scrollable-page'),
     estimateSize: () => ROW_HEIGHT[variant],
     overscan: 10,
     scrollMargin: container.current?.offsetTop ?? 0,

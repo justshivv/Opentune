@@ -38,6 +38,13 @@ export interface VaultState {
 
 export class Vault {
   private readonly memory = new Map<string, string>();
+  /**
+   * Entries sealed by a keyring that didn't open them this time (locked, refused, not running
+   * yet), as they are on disk. They're written back with every save, so the sign-ins return
+   * with the keyring; only setting or forgetting that name, or choosing plain files or
+   * "session only", ends them.
+   */
+  private readonly unread = new Map<string, string>();
   private readonly listeners = new Set<(state: VaultState) => void>();
   private writing: Promise<void> = Promise.resolve();
 
@@ -82,8 +89,10 @@ export class Vault {
     for (const [name, value] of Object.entries(entries)) {
       try {
         if (sealed) {
-          // Sealed under a keyring that answers now; a keyring that went away leaves them unreadable, so they're dropped.
-          if (mode !== 'keystore') continue;
+          if (mode !== 'keystore') {
+            this.unread.set(name, value);
+            continue;
+          }
           const { result, shouldReEncrypt } = await safeStorage.decryptStringAsync(Buffer.from(value, 'base64'));
           this.memory.set(name, result);
           reseal ||= shouldReEncrypt;
@@ -92,11 +101,12 @@ export class Vault {
           this.memory.set(name, value);
         }
       } catch {
-        // Unreadable: treated as not saved.
+        // Unreadable for now: not signed in this time, and kept as it is.
+        if (sealed) this.unread.set(name, value);
       }
     }
     if (reseal) await this.persist();
-    if (mode === 'undecided' && Object.keys(entries).length) this.store.set({ entries: {}, sealed: false });
+    if (mode === 'undecided' && !sealed && Object.keys(entries).length) this.store.set({ entries: {}, sealed: false });
   }
 
   private persist(): Promise<void> {
@@ -105,10 +115,10 @@ export class Vault {
     this.writing = this.writing.catch(() => undefined).then(async () => {
       const mode = this.mode();
       if (mode === 'session' || mode === 'undecided') {
-        this.store.set({ entries: {}, sealed: false });
+        this.store.set({ entries: Object.fromEntries(this.unread), sealed: this.unread.size > 0 });
         return;
       }
-      const entries: Record<string, string> = {};
+      const entries: Record<string, string> = mode === 'keystore' ? Object.fromEntries(this.unread) : {};
       for (const [name, value] of this.memory) {
         entries[name] = mode === 'keystore' ? (await safeStorage.encryptStringAsync(value)).toString('base64') : value;
       }
@@ -121,8 +131,14 @@ export class Vault {
     return this.memory.get(name) ?? null;
   }
 
+  /** Whether [name] is saved but couldn't be opened this time: not the same as never saved. */
+  locked(name: string): boolean {
+    return this.unread.has(name);
+  }
+
   /** Keeps (or with null, forgets) [name]; in memory at once, on disk once sealed. */
   set(name: string, value: string | null): Promise<void> {
+    this.unread.delete(name);
     if (value === null) this.memory.delete(name);
     else this.memory.set(name, value);
     return this.persist();
@@ -132,6 +148,7 @@ export class Vault {
   async choose(choice: 'plain' | 'session'): Promise<VaultState> {
     if (this.hasKeyring) return this.state;
     this.store.set({ choice });
+    this.unread.clear();
     await this.persist();
     const state = this.state;
     for (const listener of this.listeners) listener(state);
