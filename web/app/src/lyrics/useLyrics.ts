@@ -4,7 +4,7 @@ import { create } from 'zustand';
 import { usePlayer } from '@/state/player';
 import { queryClient } from '@/lib/queryClient';
 import { onGranted } from './http';
-import { forgetLyrics, lookupLyrics, type LyricsResult, type SourceState } from './repository';
+import { forgetLyrics, lookupLyrics, NONE_TTL_MS, type LyricsResult, type SourceState } from './repository';
 import { useLyricsSettings } from './settings';
 import type { LyricsSourceId } from './sources';
 
@@ -48,11 +48,12 @@ export function useLyrics() {
   const only = useLyricsUi((s) => (videoId ? s.picked[videoId] : undefined));
   const order = useLyricsSettings((s) => s.order.filter((id) => !s.disabled.includes(id)).join(','));
   const preferSyllables = useLyricsSettings((s) => s.preferSyllables);
+  const paxsenixKey = useLyricsSettings((s) => s.paxsenixKey);
 
   return useQuery<LyricsResult | null>({
-    queryKey: ['lyrics', videoId, title, artist, only ?? null, order, preferSyllables],
+    queryKey: ['lyrics', videoId, title, artist, only ?? null, order, preferSyllables, paxsenixKey],
     enabled: !!videoId && !!title,
-    staleTime: Infinity,
+    staleTime: (query) => (query.state.data ? Infinity : NONE_TTL_MS),
     gcTime: 30 * 60_000,
     retry: false,
     queryFn: () => {
