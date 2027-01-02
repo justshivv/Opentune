@@ -59,7 +59,7 @@ interface LrcRedHit {
 }
 
 const VERSION_WORDS = new Set([
-  'live', 'remix', 'remixed', 'mix', 'acoustic', 'unplugged', 'instrumental', 'karaoke', 'cappella', 'acapella',
+  'live', 'remix', 'remixed', 'mix', 'mixed', 'acoustic', 'unplugged', 'instrumental', 'karaoke', 'cappella', 'acapella',
   'demo', 'edit', 'version', 'cover', 'sped', 'slowed', 'reverb', 'nightcore', 'lofi', 'orchestral', 'extended',
 ]);
 const BRACKETED = /[([][^)\]]*[)\]]/g;
@@ -144,6 +144,25 @@ export async function lrcRed(q: LyricsQuery, get: SharedGet): Promise<Parsed | n
 export interface BiniHit {
   isrc?: string;
   lyricsUrl?: string;
+  track_name?: string;
+  artist_name?: string;
+  /** In seconds. */
+  duration?: number;
+}
+
+/**
+ * The hit that is this song, the closest in length, or null. The first one can be another recording:
+ * for a 5:28 video of "Lose Yourself" it was a 97-second piece of a DJ mix, its words 50 seconds early.
+ */
+export function bestBiniHit(hits: BiniHit[], q: Pick<LyricsQuery, 'title' | 'artist' | 'durationMs'>): BiniHit | null {
+  const version = versionOf(q.title);
+  const length = (hit: BiniHit) => (hit.duration ?? 0) * 1000;
+  const distance = (hit: BiniHit) => (q.durationMs > 0 && length(hit) > 0 ? Math.abs(length(hit) - q.durationMs) : SAME_SONG_MS);
+  return (
+    hits
+      .filter((hit) => !!hit.track_name && sameSet(versionOf(hit.track_name), version) && sameSong(hit.track_name, hit.artist_name ?? '', length(hit), q))
+      .sort((a, b) => distance(a) - distance(b))[0] ?? null
+  );
 }
 
 /** Which recording this is, without fetching its words: the ISRC every other source can use. */
@@ -151,7 +170,9 @@ export async function biniIdentify(q: LyricsQuery): Promise<BiniHit | null> {
   const url = q.isrc
     ? urlWith('https://lyrics-api.binimum.org/', { isrc: q.isrc })
     : urlWith('https://lyrics-api.binimum.org/', { track: q.title, artist: q.artist, album: q.album, duration: seconds(q.durationMs) });
-  return json<{ results?: BiniHit[] }>(await lyricsGet(url))?.results?.[0] ?? null;
+  const hits = json<{ results?: BiniHit[] }>(await lyricsGet(url))?.results ?? [];
+  // Asked by recording, the answer is that recording; asked by name, it's a search.
+  return q.isrc ? hits[0] ?? null : bestBiniHit(hits, q);
 }
 
 export async function bini(q: LyricsQuery, get: SharedGet, hit: BiniHit | null): Promise<(Parsed & { isrc: string | null }) | null> {
