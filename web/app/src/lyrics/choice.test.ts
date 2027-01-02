@@ -99,3 +99,30 @@ describe('sameSong', async () => {
     expect(sameSong('Yellow', 'Coldplay', 261_500, jp)).toBe(false);
   });
 });
+
+describe('bestBiniHit', async () => {
+  const { bestBiniHit } = await vi.importActual<typeof import('./providers')>('./providers');
+  const hit = (isrc: string, track_name: string, duration: number, artist_name = 'Eminem') => ({ isrc, track_name, artist_name, duration });
+  // As the search answers for the 5:28 video, in its order.
+  const hits = [
+    hit('US23A8556202', 'Lose Yourself (Mixed)', 97),
+    hit('US23A9016684', 'Lose Yourself (Remix) [Mixed]', 93),
+    hit('USIR10211559', 'Lose Yourself', 320),
+    hit('USIR10211570', 'Lose Yourself', 321),
+    hit('QT6EE2525874', 'Lose Yourself', 309, 'Happy Dasher'),
+  ];
+  const q = (durationMs: number, title = 'Lose Yourself') => ({ title, artist: 'Eminem', durationMs });
+  it('takes the song over a piece of a DJ mix ahead of it, or a cover', () => {
+    expect(bestBiniHit(hits, q(328_000))?.isrc).toBe('USIR10211570');
+    expect(bestBiniHit(hits, q(320_000))?.isrc).toBe('USIR10211559');
+    expect(bestBiniHit(hits, q(309_000))?.isrc).toBe('USIR10211559');
+  });
+  it('takes the mix when that is what plays, and nothing over a wrong one', () => {
+    expect(bestBiniHit(hits, q(97_000, 'Lose Yourself (Mixed)'))?.isrc).toBe('US23A8556202');
+    expect(bestBiniHit(hits.slice(0, 2), q(328_000))).toBeNull();
+    expect(bestBiniHit([], q(328_000))).toBeNull();
+  });
+  it('does without a length', () => {
+    expect(bestBiniHit(hits, q(0))?.isrc).toBe('USIR10211559');
+  });
+});
