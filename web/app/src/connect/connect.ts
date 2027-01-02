@@ -10,6 +10,7 @@ import { ConnectGroup } from './group';
 import { ConnectDoors, ConnectInvite, knock, KEPT_MS, type Joined, type Knock, type KnockOffer, type KnockRequest } from './invite';
 import type { CTrack } from './messages';
 import { ConnectSession, controllingOf, DOORS, meant, positionAt, type ConnectPlayer, type ConnectView, type Device, type Snapshot } from './session';
+import { oneTab, type Turn } from './oneTab';
 import { PlayMail } from './playMail';
 import { PlaysSync } from './playsSync';
 import { AddonMail } from './addonMail';
@@ -61,13 +62,24 @@ interface Saved {
 }
 
 
-function load(): Saved {
-  let saved: Partial<Saved> & { consent?: boolean | null; invites?: unknown } = {};
+type Stored = Partial<Saved> & { consent?: boolean | null };
+
+function readStore(): Stored {
   try {
-    saved = JSON.parse(localStorage.getItem(STORE_KEY) ?? '{}') as Partial<Saved>;
+    return (JSON.parse(localStorage.getItem(STORE_KEY) ?? '{}') as Stored | null) ?? {};
   } catch {
     // A blocked or broken store starts fresh.
+    return {};
   }
+}
+
+/** What's stored now; null when nothing usable is. */
+function stored(): Saved | null {
+  const saved = readStore();
+  return typeof saved.id === 'string' ? load(saved) : null;
+}
+
+function load(saved: Stored = readStore()): Saved {
   return {
     secret: saved.secret ?? null,
     id: saved.id ?? crypto.randomUUID().replace(/-/g, '').slice(0, 12),
@@ -120,7 +132,9 @@ export const useConnect = create<{
   knockRequests: KnockRequest[];
   /** While this browser knocks: the devices offering to let it in, with the code each shows. */
   knockOffers: KnockOffer[];
-}>(() => ({ saved: load(), link: null, view: null, notice: null, offer: null, knockRequests: [], knockOffers: [] }));
+  /** Another tab of this browser is the one on Connect (see oneTab.ts). */
+  elsewhere: boolean;
+}>(() => ({ saved: load(), link: null, view: null, notice: null, offer: null, knockRequests: [], knockOffers: [], elsewhere: false }));
 
 
 /** The other device this browser shows and controls, if any. */
@@ -466,6 +480,11 @@ async function rotate(group: ConnectGroup): Promise<void> {
 }
 
 /** (Re)starts Connect from what's saved: on load, and after any change to the group or the switch. */
+let tab: Turn | null = null;
+const myTurn = () => !tab || tab.held();
+/** Makes this tab the one on Connect: music started here, or the devices looked at here. */
+export const takeConnect = () => tab?.take();
+
 function restart(): void {
   starting = starting.then(async () => {
     stop();
@@ -476,7 +495,7 @@ function restart(): void {
     if (!group) return;
     const former = (await Promise.all(saved.former.map((f) => ConnectGroup.fromText(f)))).filter((g): g is ConnectGroup => !!g && g.encoded !== group.encoded && !saved.leftTags.includes(g.tag));
     useConnect.setState({ link: { app: group.appLink, web: group.webLink } });
-    if (!saved.enabled) return;
+    if (!saved.enabled || !myTurn()) return;
     const startedAt = Date.now();
     const s = new ConnectSession(group, saved.id, saved.name, deviceForm(), webPlayer, (view) => {
       if (session !== s) return;
@@ -572,9 +591,25 @@ export function declineSettings(): void {
 }
 
 function update(part: Partial<Saved>): void {
-  const saved = { ...useConnect.getState().saved, ...part };
+  // On what's stored now, not what this tab last saw: another tab may have written since.
+  const saved = { ...(stored() ?? useConnect.getState().saved), ...part };
   save(saved);
   useConnect.setState({ saved });
+}
+
+/**
+ * Another tab changed what's saved (its group, a switch, the name): this one goes on from that. Kept to
+ * itself, its next write would put everything back as it was when it opened, a pairing undone with it.
+ */
+function savedElsewhere(e: StorageEvent): void {
+  if (e.key !== STORE_KEY) return;
+  const saved = stored();
+  if (!saved) return;
+  const before = useConnect.getState().saved;
+  useConnect.setState({ saved });
+  const same = (['secret', 'id', 'enabled', 'syncPlays', 'syncAddons', 'accountEpoch', 'accountSync'] as const).every((k) => saved[k] === before[k]);
+  if (!same) restart();
+  else if (saved.name !== before.name) session?.rename(saved.name);
 }
 
 let started = false;
@@ -655,6 +690,11 @@ export function initConnect(): void {
   addEventListener('pageshow', (e: PageTransitionEvent) => {
     if (e.persisted) restart();
   });
+  addEventListener('storage', savedElsewhere);
+  // Music started in this tab: this is the one the other devices should see.
+  usePlayer.subscribe((now, before) => {
+    if (now.status === 'playing' && before.status !== 'playing') takeConnect();
+  });
 
   // The system's media controls follow the device playing elsewhere, and come back here after.
   let shownKey = '';
@@ -665,6 +705,14 @@ export function initConnect(): void {
     if (key === shownKey) return;
     shownKey = key;
     refreshMediaSession();
+  });
+  useConnect.setState({ elsewhere: true });
+  tab = oneTab('opentune:connect', () => {
+    useConnect.setState({ elsewhere: false });
+    restart();
+  }, () => {
+    useConnect.setState({ elsewhere: true });
+    restart();
   });
   restart();
   void syncAccount();
@@ -776,7 +824,7 @@ function letIn(invite: ConnectInvite, k: Knock): void {
 async function reopenDoors(): Promise<void> {
   const { saved } = useConnect.getState();
   pendingInvites = pendingInvites.filter((p) => live(p));
-  const group = saved.enabled ? await ConnectGroup.fromText(saved.secret) : null;
+  const group = saved.enabled && myTurn() ? await ConnectGroup.fromText(saved.secret) : null;
   const account = group && saved.accountSync === true ? await ConnectInvite.forAccount(group, saved.accountEpoch) : null;
   doorInvites = group ? [...(account ? [account] : []), ...pendingInvites.map((p) => p.invite)] : [];
   doors.open();

@@ -139,6 +139,8 @@ const REQUEST_TIMEOUT_MS = 30_000;
 const HERE_MS = 10_000;
 const MEMBER_TIMEOUT_MS = 45_000;
 const HOST_TIMEOUT_MS = 25_000;
+/** A guest's clock check is also answered with the state when none went out for this long. */
+const HOST_QUIET_MS = 12_000;
 const MAX_CHAT = 100;
 const DRIFT_MS = 400;
 const IN_STEP_MS = 25;
@@ -465,6 +467,9 @@ export class RoomSession {
         break;
       case 'ping':
         this.send({ t: 'pong', c: msg.c, h: now, to: from });
+        // A hidden tab's own timers can run only once a minute, and guests give up on a host that says
+        // nothing for [HOST_TIMEOUT_MS]: one asking is also told how things are.
+        if (member && Date.now() - this.lastSentLocal > HOST_QUIET_MS) this.sendState();
         break;
       case 'ask': {
         const who = member?.name ?? 'Someone';
