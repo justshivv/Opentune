@@ -17,7 +17,7 @@ export default function NewPage() {
       </>
     );
   }
-  if (explore.isError) {
+  if (explore.isError && !explore.data) {
     return (
       <>
         <PageHeader title="New" />

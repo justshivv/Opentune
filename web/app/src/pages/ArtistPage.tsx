@@ -160,7 +160,7 @@ export default function ArtistPage() {
   const signedIn = useSignedIn();
 
   if (missing) return <NeedsExtension />;
-  if (artist.isError) return <LoadError error={artist.error} onRetry={() => void artist.refetch()} />;
+  if (artist.isError && !artist.data) return <LoadError error={artist.error} onRetry={() => void artist.refetch()} />;
   if (!artist.data) return <ArtistSkeleton />;
 
   const data = artist.data;

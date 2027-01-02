@@ -29,6 +29,11 @@ const control = `grid place-items-center rounded-[6px] ${feedback} disabled:opac
 // Shuffle and repeat: secondary, and when on the key colour on a fill of it with a dot under (.ot-toggle).
 const toggle = `${control} ot-toggle size-7 text-secondary aria-pressed:text-key`;
 const transport = `${control} size-7 text-primary`;
+// In a small window, or beside the side panel, the song keeps its room: shuffle and repeat go first
+// (they're in the full-screen player too), then Favorite and Devices, and last the song itself.
+// In a window too small for both, the side panel lies over the bar instead.
+const roomy = '@max-[540px]/pill:hidden';
+const roomier = '@max-[440px]/pill:hidden';
 const action = `grid h-7 w-6 place-items-center rounded-[4px] ${feedback} text-primary aria-pressed:text-key`;
 // The actions the volume level slides in over: they fade out while it's open.
 const fading = `${action} group-data-volume-open/actions:pointer-events-none group-data-volume-open/actions:opacity-0`;
@@ -117,75 +122,77 @@ export function PlayerBar() {
       <div
         ref={glass}
         data-player-origin
-        className="glass-pill group/pill pointer-events-auto relative grid h-(--player-pill-height) w-[min(668px,100%)] grid-cols-[184px_minmax(180px,427px)_minmax(57px,auto)] items-center rounded-pill px-4 transition-[translate] duration-(--duration-panel) ease-(--ot-ease-emph) group-data-[panel-open=true]/bar:w-[min(668px,100%-var(--side-panel-width)-20px)] group-data-[panel-open=true]/bar:-translate-x-[calc((var(--side-panel-width)+20px)/2)]"
+        className="glass-pill group/pill pointer-events-auto relative @container/pill h-(--player-pill-height) w-[min(668px,100%)] rounded-pill transition-[translate] duration-(--duration-panel) ease-(--ot-ease-emph) min-[840px]:group-data-[panel-open=true]/bar:w-[min(668px,100%-var(--side-panel-width)-20px)] min-[840px]:group-data-[panel-open=true]/bar:-translate-x-[calc((var(--side-panel-width)+20px)/2)]"
         role="region"
         aria-label="Player"
       >
-        <div className="flex items-center justify-between pr-2">
-          <button className={toggle} aria-label="Shuffle" aria-pressed={shuffle} onClick={toggleShuffle}>
-            <ShuffleIcon size={28} />
-          </button>
-          <div className="flex items-center gap-1.5">
-            <button className={transport} disabled={!hasTrack} aria-label="Previous" onClick={previous}>
-              <BackwardIcon size={26} />
+        <div className="grid h-full grid-cols-[184px_minmax(0,1fr)_minmax(57px,auto)] items-center px-4 @max-[540px]/pill:grid-cols-[104px_minmax(0,1fr)_auto] @max-[320px]/pill:grid-cols-[104px_auto] @max-[320px]/pill:justify-between">
+          <div className="flex items-center justify-between pr-2">
+            <button className={`${toggle} ${roomy}`} aria-label="Shuffle" aria-pressed={shuffle} onClick={toggleShuffle}>
+              <ShuffleIcon size={28} />
             </button>
-            <button className={transport} disabled={!hasTrack} aria-label={playing ? 'Pause' : 'Play'} onClick={togglePlay}>
-              {playing ? <PauseIcon size={28} /> : <PlayIcon size={28} />}
-            </button>
-            <button className={transport} disabled={!hasTrack || !hasNext} aria-label="Next" onClick={next}>
-              <ForwardIcon size={26} />
+            <div className="flex items-center gap-1.5">
+              <button className={transport} disabled={!hasTrack} aria-label="Previous" onClick={previous}>
+                <BackwardIcon size={26} />
+              </button>
+              <button className={transport} disabled={!hasTrack} aria-label={playing ? 'Pause' : 'Play'} onClick={togglePlay}>
+                {playing ? <PauseIcon size={28} /> : <PlayIcon size={28} />}
+              </button>
+              <button className={transport} disabled={!hasTrack || !hasNext} aria-label="Next" onClick={next}>
+                <ForwardIcon size={26} />
+              </button>
+            </div>
+            <button
+              className={`${toggle} ${roomy}`}
+              aria-label={repeat === 'one' ? 'Repeat one' : repeat === 'all' ? 'Repeat all' : 'Repeat'}
+              aria-pressed={repeat !== 'off'}
+              onClick={cycleRepeat}
+            >
+              {repeat === 'one' ? <RepeatOneIcon size={28} /> : <RepeatIcon size={28} />}
             </button>
           </div>
-          <button
-            className={toggle}
-            aria-label={repeat === 'one' ? 'Repeat one' : repeat === 'all' ? 'Repeat all' : 'Repeat'}
-            aria-pressed={repeat !== 'off'}
-            onClick={cycleRepeat}
+
+          <div className="h-full min-w-0 px-4 @max-[540px]/pill:px-2 @max-[320px]/pill:hidden">
+            {remote ? <RemoteLcd device={remote} /> : <Lcd />}
+          </div>
+
+          <div
+            className="group/actions relative flex items-center justify-end gap-[9px]"
+            data-volume-open={volumeOpen || undefined}
+            onPointerLeave={() => setVolumeOpen(false)}
+            onBlur={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setVolumeOpen(false);
+            }}
           >
-            {repeat === 'one' ? <RepeatOneIcon size={28} /> : <RepeatIcon size={28} />}
-          </button>
-        </div>
-
-        <div className="h-full min-w-0 px-4">
-          {remote ? <RemoteLcd device={remote} /> : <Lcd />}
-        </div>
-
-        <div
-          className="group/actions relative flex items-center justify-end gap-[9px]"
-          data-volume-open={volumeOpen || undefined}
-          onPointerLeave={() => setVolumeOpen(false)}
-          onBlur={(e) => {
-            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setVolumeOpen(false);
-          }}
-        >
-          <FavoriteButton videoId={videoId} className={fading} />
-          {hasLyrics && (
+            <FavoriteButton videoId={videoId} className={`${fading} ${roomier}`} />
+            {hasLyrics && (
+              <button
+                className={fading}
+                aria-label="Lyrics"
+                aria-pressed={sidePanel === 'lyrics'}
+                onClick={() => toggleSidePanel('lyrics')}
+              >
+                {sidePanel === 'lyrics' ? <LyricsActiveIcon size={18} /> : <LyricsIcon size={18} />}
+              </button>
+            )}
             <button
               className={fading}
-              aria-label="Lyrics"
-              aria-pressed={sidePanel === 'lyrics'}
-              onClick={() => toggleSidePanel('lyrics')}
+              aria-label="Up Next"
+              aria-pressed={sidePanel === 'up-next'}
+              onClick={() => toggleSidePanel('up-next')}
             >
-              {sidePanel === 'lyrics' ? <LyricsActiveIcon size={18} /> : <LyricsIcon size={18} />}
+              <UpNextIcon size={18} />
             </button>
-          )}
-          <button
-            className={fading}
-            aria-label="Up Next"
-            aria-pressed={sidePanel === 'up-next'}
-            onClick={() => toggleSidePanel('up-next')}
-          >
-            <UpNextIcon size={18} />
-          </button>
-          <button
-            className={`${fading} ${remote ? 'text-key' : ''}`}
-            aria-label="Devices"
-            aria-pressed={sidePanel === 'devices'}
-            onClick={() => toggleSidePanel('devices')}
-          >
-            <MonitorSmartphone size={18} />
-          </button>
-          <VolumeControl open={volumeOpen} onOpen={() => setVolumeOpen(true)} />
+            <button
+              className={`${fading} ${roomier} ${remote ? 'text-key' : ''}`}
+              aria-label="Devices"
+              aria-pressed={sidePanel === 'devices'}
+              onClick={() => toggleSidePanel('devices')}
+            >
+              <MonitorSmartphone size={18} />
+            </button>
+            <VolumeControl open={volumeOpen} onOpen={() => setVolumeOpen(true)} />
+          </div>
         </div>
       </div>
     </div>

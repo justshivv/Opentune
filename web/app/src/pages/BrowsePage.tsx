@@ -16,7 +16,7 @@ export default function BrowsePage() {
   const browse = useBrowse({ browseId, params: params.get('params') });
 
   if (missing) return <NeedsExtension />;
-  if (browse.isError) return <LoadError error={browse.error} onRetry={() => void browse.refetch()} />;
+  if (browse.isError && !browse.data) return <LoadError error={browse.error} onRetry={() => void browse.refetch()} />;
   if (!browse.data) return <PlainSkeleton />;
 
   const page = browse.data;

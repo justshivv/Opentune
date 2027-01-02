@@ -10,7 +10,7 @@ import { EmptyState, LoadError, LoadMoreError, NeedsExtension } from '@/componen
 import { TrackList } from '@/components/music/TrackList';
 import { isLibrarySection, LIBRARY_SECTIONS } from '@/data/music/library';
 import { useLibrary, useSignedIn, useYouTubeReady } from '@/data/music/queries';
-import { useYtAuth } from '@/extension/useYtAuth';
+import { useRefreshYtAuth, useYtAuth } from '@/extension/useYtAuth';
 import { PlainSkeleton } from '@/skeletons/PageSkeletons';
 import { seeAllGrid, seeAllTracks } from './pageStyles';
 
@@ -34,6 +34,7 @@ export default function LibraryPage() {
   const section = useParams().section ?? '';
   const { missing } = useYouTubeReady();
   const auth = useYtAuth();
+  const refreshAuth = useRefreshYtAuth();
   const signedIn = useSignedIn();
   const library = useLibrary(isLibrarySection(section) ? section : 'playlists');
   const [filter, setFilter] = useState('');
@@ -42,6 +43,13 @@ export default function LibraryPage() {
       ? () => void library.fetchNextPage()
       : null,
   );
+
+  // A filter looks through the whole section, not only what scrolling has loaded.
+  const { hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage } = library;
+  const filtering = filter.trim() !== '';
+  useEffect(() => {
+    if (filtering && hasNextPage && !isFetchingNextPage && !isFetchNextPageError) void fetchNextPage();
+  }, [filtering, hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage]);
 
   if (!isLibrarySection(section)) return <Navigate to="/home" replace />;
   const title = LIBRARY_SECTIONS[section].title;
@@ -57,12 +65,13 @@ export default function LibraryPage() {
       </>
     );
   }
+  if (auth.state === 'error' && !library.data) return <LoadError error={auth.message} onRetry={() => refreshAuth.mutate()} />;
   if (library.isError && !library.data) return <LoadError error={library.error} onRetry={() => void library.refetch()} />;
   if (!library.data) return <PlainSkeleton />;
 
   const allGrid = library.data.pages.flatMap((page) => page.data.grid);
   const allTracks = library.data.pages.flatMap((page) => page.data.tracks);
-  // Narrows what has loaded so far, by name, artist or album.
+  // Narrows the list by name, artist or album.
   const needle = filter.trim().toLowerCase();
   const matches = (...texts: (string | null | undefined)[]) => !needle || texts.some((t) => t?.toLowerCase().includes(needle));
   const grid = allGrid.filter((i) => matches(i.title, i.subtitle));
@@ -96,7 +105,7 @@ export default function LibraryPage() {
       )}
       {!allGrid.length && !allTracks.length && <EmptyState title="Nothing here yet" />}
       {needle && !grid.length && !tracks.length && (
-        <EmptyState title="No Matches" detail={`Nothing loaded so far matches “${filter.trim()}”.`} />
+        <EmptyState title={hasNextPage && !isFetchNextPageError ? 'Looking…' : 'No Matches'} detail={hasNextPage && !isFetchNextPageError ? `Going through all of ${title} for “${filter.trim()}”.` : `Nothing in ${title} matches “${filter.trim()}”.`} />
       )}
       {grid.length > 0 && (
         <ul className={seeAllGrid} data-wide={grid.every((i) => i.wide) || undefined}>
