@@ -91,6 +91,8 @@ class TelegramSync(
         var newest = mark.newest
         while (true) {
             val page = client.search(chatId, from, pageSize, filter)
+            // No longer picked while it was being read: its songs are gone, and none are brought back.
+            if (store.sources.none { it.chatId == chatId }) return false
             var reachedKnown = false
             for (message in page.messages) {
                 if (stopAt > 0 && message.id <= stopAt) { reachedKnown = true; break }

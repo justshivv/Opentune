@@ -69,6 +69,8 @@ class FakeTelegramClient : TelegramClient {
     /** A search fails after this many more pages (a connection lost mid-read). */
     var failAfterPages: Int? = null
     val searches = CopyOnWriteArrayList<Triple<Long, Long, TgFilter>>()
+    /** Something happening while a page is on its way. */
+    var onSearch: () -> Unit = {}
 
     fun post(message: TgMessage) { messages.getOrPut(message.chatId) { mutableListOf() } += message }
     fun delete(chatId: Long, id: Long) { messages[chatId]?.removeAll { it.id == id } }
@@ -80,6 +82,7 @@ class FakeTelegramClient : TelegramClient {
         calls += "search"
         failAfterPages?.let { if (it <= 0) throw TgError(500, "Connection closed") else failAfterPages = it - 1 }
         searches += Triple(chatId, fromMessageId, filter)
+        onSearch()
         val all = messages[chatId].orEmpty()
             .filter { m -> m.media != null && (m.media!!.isAudio == (filter == TgFilter.AUDIO)) }
             .sortedByDescending { it.id }
