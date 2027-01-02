@@ -176,6 +176,8 @@ internal class RoomSession(
     private val memberTimeoutMs: Long = MEMBER_TIMEOUT_MS,
     private val hostTimeoutMs: Long = HOST_TIMEOUT_MS,
     private val hostQuietMs: Long = HOST_QUIET_MS,
+    /** For the host: someone new, by id and name, waits to be let in. */
+    private val knocked: (id: String, name: String) -> Unit = { _, name -> notice(com.opentune.i18n.Tr.f("{0} wants to join", name)) },
 ) {
     private val key = Schnorr.newPrivateKey()
     private val me = Schnorr.publicKey(key).toHex()
@@ -455,7 +457,7 @@ internal class RoomSession(
                         if (known == null) {
                             requests[from] = Member0(name, now)
                             update { it.copy(requests = requestList()) }
-                            notice(com.opentune.i18n.Tr.f("{0} wants to join", name))
+                            knocked(from, name)
                         } else known.lastSeen = now
                         send(Msg.Pending(from, myName))
                     }

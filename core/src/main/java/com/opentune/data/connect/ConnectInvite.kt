@@ -199,11 +199,7 @@ object ConnectDoor {
 
     internal fun transportFor(tags: List<String>): RoomTransport = RelayPool(Together.CONNECT_RELAYS, filter(tags))
 
-    internal fun filter(tags: List<String>) = buildJsonObject {
-        put("kinds", JsonArray(listOf(JsonPrimitive(ConnectSession.KIND))))
-        put("#t", JsonArray(tags.map(::JsonPrimitive)))
-        put("since", System.currentTimeMillis() / 1000 - 10)
-    }
+    internal fun filter(tags: List<String>) = com.opentune.data.together.liveFilter(ConnectSession.KIND, tags)
 
     internal fun event(invite: ConnectInvite, signer: ByteArray, content: String) =
         NostrEvent.signed(signer, ConnectSession.KIND, listOf(listOf("t", invite.tag)), content)

@@ -17,9 +17,6 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonObject
 
 object Together {
     const val KIND = 21420
@@ -150,11 +147,7 @@ object Together {
         savedName = clean
         _room.value = Room(code, hosting, clean)
         val p = player ?: return
-        val filter = buildJsonObject {
-            put("kinds", JsonArray(listOf(JsonPrimitive(KIND))))
-            put("#t", JsonArray(listOf(JsonPrimitive(code.tag))))
-            put("since", JsonPrimitive(System.currentTimeMillis() / 1000 - 10))
-        }
+        val filter = liveFilter(KIND, listOf(code.tag))
         session = RoomSession(code, clean, hosting, p, RelayPool(RELAYS, filter), _room, ::notice, main, askToJoin).also { it.start() }
     }
 

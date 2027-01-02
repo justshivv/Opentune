@@ -11,6 +11,13 @@ export interface NostrEvent {
   sig: string;
 }
 
+/**
+ * What to ask a relay for to hear [kind] on [tags] from now on. `limit: 0` leaves out anything it might
+ * have kept. Not `since` this device's own clock: relays hold live events to that too, by the sender's
+ * clock, so a device half a minute fast heard nothing at all. The app asks the same way.
+ */
+export const liveFilter = (kind: number, tags: string[]) => ({ kinds: [kind], '#t': tags, limit: 0 });
+
 /** Builds and signs an event; [privateKey] is this session's key. */
 export async function signedEvent(privateKey: Uint8Array, kind: number, tags: string[][], content: string, created_at = Math.floor(Date.now() / 1000)): Promise<NostrEvent> {
   const pubkey = publicKeyOf(privateKey);

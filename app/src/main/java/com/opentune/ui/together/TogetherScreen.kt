@@ -1081,8 +1081,8 @@ private fun CodeCard(r: Together.Room, onInvite: () -> Unit, onCopy: () -> Unit)
 
 /**
  * Where the room stands, as a pill: a spinner while it connects or looks
- * for the host, a softly beating green dot once it's live, and how many
- * relays carry it.
+ * for the host, a softly beating green dot once it's live, and then how many
+ * relays carry it (before that, a count of them read as being connected).
  */
 @Composable
 private fun LiveStatus(r: Together.Room) {
@@ -1119,7 +1119,7 @@ private fun LiveStatus(r: Together.Room) {
         }
         Spacer(Modifier.width(8.dp))
         Text(
-            text + if (r.relays > 0 && r.phase != Together.Phase.Ended) com.opentune.i18n.Tr.f(" · {0} relays", r.relays) else "",
+            text + if (r.relays > 0 && live) com.opentune.i18n.Tr.f(" · {0} relays", r.relays) else "",
             style = MaterialTheme.typography.labelLarge,
             color = if (live) tone else scheme.onSurfaceVariant,
             maxLines = 2,

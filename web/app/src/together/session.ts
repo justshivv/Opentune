@@ -1,5 +1,5 @@
 import { AdmitKem, fromBase64, newPrivateKey, publicKeyOf, RoomCode, RoomKey, toBase64 } from './crypto';
-import { RelayPool, signedEvent, type NostrEvent } from './nostr';
+import { liveFilter, RelayPool, signedEvent, type NostrEvent } from './nostr';
 
 /*
  * One device's part in one room: RoomSession.kt from the Android app, so a
@@ -221,7 +221,7 @@ export class RoomSession {
 
   async start(): Promise<void> {
     if (this.hosting) this.roomKey = await RoomKey.random(this.code.tag);
-    const filter = { kinds: [KIND], '#t': [this.code.tag], since: Math.floor(Date.now() / 1000) - 10 };
+    const filter = liveFilter(KIND, [this.code.tag]);
     this.pool = this.transport(filter, (e) => this.receive(e), (n) => this.connected(n));
     this.pool.start();
     if (this.hosting) this.startHost();

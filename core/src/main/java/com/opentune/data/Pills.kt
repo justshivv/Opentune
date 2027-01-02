@@ -25,6 +25,9 @@ object Pills {
     private val _posted = MutableSharedFlow<Pill>(extraBufferCapacity = 8)
     val posted: SharedFlow<Pill> = _posted.asSharedFlow()
 
+    /** Whether a screen is showing them now. */
+    val showing: Boolean get() = _posted.subscriptionCount.value > 0
+
     /** Something worked: shown with a tick. */
     fun done(text: String, context: Context? = null) = post(Pill(text, Kind.DONE), context)
 
@@ -39,7 +42,7 @@ object Pills {
         post(Pill(text, kind, action, onAction), null)
 
     private fun post(pill: Pill, context: Context?) {
-        if (_posted.subscriptionCount.value > 0 && _posted.tryEmit(pill)) return
+        if (showing && _posted.tryEmit(pill)) return
         val app = context?.applicationContext ?: return
         val toast = { Toast.makeText(app, com.opentune.i18n.Tr.t(pill.text), Toast.LENGTH_SHORT).show() }
         if (Looper.myLooper() == Looper.getMainLooper()) toast() else Handler(Looper.getMainLooper()).post(toast)

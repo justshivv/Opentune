@@ -437,10 +437,11 @@ class RoomSessionTest {
         val malState = MutableStateFlow<Together.Room?>(Together.Room(code, false, "Mal"))
         val raviPlayer = FakePlayer()
         val malPlayer = FakePlayer()
+        val knocks = java.util.concurrent.CopyOnWriteArrayList<String>()
         lateinit var host: RoomSession
         onThread {
             hostPlayer.playAll(listOf(a, b), 0, false, null, 10_000)
-            host = RoomSession(code, "Asha", true, hostPlayer, hub.transport(), hostState, {}, scope).also { it.start() }
+            host = RoomSession(code, "Asha", true, hostPlayer, hub.transport(), hostState, {}, scope, knocked = { _, name -> knocks += name }).also { it.start() }
             RoomSession(code, "Ravi", false, raviPlayer, hub.transport(), raviState, {}, scope).start()
             RoomSession(code, "Mal", false, malPlayer, hub.transport(), malState, {}, scope).start()
         }
@@ -449,6 +450,10 @@ class RoomSessionTest {
         waitFor("both waiting") { raviState.value!!.phase == Together.Phase.Waiting && malState.value!!.phase == Together.Phase.Waiting }
         assertEquals("Asha", raviState.value!!.hostName)
         assertTrue(onThread { raviPlayer.currentSong.value == null && malPlayer.currentSong.value == null })
+
+        // They go on knocking every 2 s; the host is told of each once.
+        delay(2_500)
+        assertEquals(listOf("Mal", "Ravi"), knocks.sorted())
 
         val ravi = hostState.value!!.requests.first { it.name == "Ravi" }.id
         val mal = hostState.value!!.requests.first { it.name == "Mal" }.id

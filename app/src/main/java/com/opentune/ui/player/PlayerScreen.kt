@@ -3439,34 +3439,33 @@ private fun RemoteMiniPlayer(
     )
 }
 
+/**
+ * What [TogetherPill] says. A guest who isn't in yet, or lost the host, is told so: "Listening
+ * together" there read as being in, with nothing playing along.
+ */
+internal fun roomPillText(room: Together.Room): String {
+    val tr = com.opentune.i18n.Tr
+    return when {
+        room.hosting && room.requests.size == 1 -> tr.f("{0} wants to join", room.requests[0].name)
+        room.hosting && room.requests.size > 1 -> tr.t("Asking to join") + " · ${room.requests.size}"
+        room.hosting && room.phase == Together.Phase.Connecting -> tr.t("Connecting…")
+        room.hosting -> tr.f("Your room · {0} listening", room.members.size)
+        room.phase == Together.Phase.Connecting -> tr.t("Connecting…")
+        room.phase == Together.Phase.FindingHost -> tr.t("Looking for the host…")
+        room.phase == Together.Phase.Waiting -> tr.t("Waiting to be let in…")
+        room.phase == Together.Phase.LostHost -> tr.t("Lost touch with the host")
+        room.phase == Together.Phase.Ended -> tr.t("The room has ended")
+        room.holding -> tr.f("Paused for you · {0}", room.hostName ?: tr.t("room"))
+        else -> tr.f("With {0} · {1} listening", room.hostName ?: tr.t("the host"), room.members.size)
+    }
+}
+
 /** Shown where "Playing from" goes while in a room: whose room, and how many are in. */
 @Composable
 private fun TogetherPill(room: Together.Room, onClick: () -> Unit) {
     AssistChip(
         onClick = onClick,
-        label = {
-            Text(
-                when {
-                    room.hosting -> com.opentune.i18n.Tr.f(
-                        "Your room · {0} listening",
-                        room.members.size
-                    )
-
-                    room.holding -> com.opentune.i18n.Tr.f(
-                        "Paused for you · {0}",
-                        room.hostName ?: com.opentune.i18n.Tr.t("room")
-                    )
-
-                    room.phase == Together.Phase.Live -> com.opentune.i18n.Tr.f(
-                        "With {0} · {1} listening",
-                        room.hostName ?: com.opentune.i18n.Tr.t("the host"),
-                        room.members.size
-                    )
-
-                    else -> "Listening together"
-                },
-            )
-        },
+        label = { Text(roomPillText(room)) },
         leadingIcon = {
             Icon(
                 ImageVector.vectorResource(AppIcons.Groups),

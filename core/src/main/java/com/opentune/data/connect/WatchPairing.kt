@@ -185,11 +185,7 @@ object WatchPairing {
 
     internal fun transportFor(code: WatchCode): RoomTransport = RelayPool(
         Together.CONNECT_RELAYS,
-        buildJsonObject {
-            put("kinds", JsonArray(listOf(JsonPrimitive(ConnectSession.KIND))))
-            put("#t", JsonArray(listOf(JsonPrimitive(code.tag))))
-            put("since", System.currentTimeMillis() / 1000 - 10)
-        },
+        com.opentune.data.together.liveFilter(ConnectSession.KIND, listOf(code.tag)),
     )
 
     private fun event(code: WatchCode, signer: ByteArray, content: String) =

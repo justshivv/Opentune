@@ -43,10 +43,6 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
 
 /**
  * Connect on Desktop: registers this computer as a Connect device in the listener's
@@ -415,11 +411,7 @@ internal object DesktopConnect {
         val left = leftTags()
         val former = formerSecrets().mapNotNull(ConnectGroup::parse).filter { it != g && it.tag !in left }
         val inbox = ConnectSession.newInbox()
-        val filter = buildJsonObject {
-            put("kinds", JsonArray(listOf(JsonPrimitive(ConnectSession.KIND))))
-            put("#t", JsonArray(ConnectSession.listenTags(g, inbox, former).map { JsonPrimitive(it) }))
-            put("since", System.currentTimeMillis() / 1000 - 10)
-        }
+        val filter = com.opentune.data.together.liveFilter(ConnectSession.KIND, ConnectSession.listenTags(g, inbox, former))
         val stateFlow = MutableStateFlow(ConnectView(myId, myName))
         val nameAtStart = myName
         val carried = took

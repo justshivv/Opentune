@@ -13,11 +13,9 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
 
 /**
  * Listening together: one phone hosts a room and the others play what it
@@ -146,6 +144,8 @@ object Together {
         prefs = context.getSharedPreferences("together", Context.MODE_PRIVATE)
         _picksPlayNow.value = prefs?.getBoolean("picks_play_now", false) ?: false
         _talkMuted.value = prefs?.getBoolean("talk_muted", false) ?: false
+        // Everyone answered, or the room gone: nobody to tell about any more.
+        main.launch { _room.map { it?.requests.isNullOrEmpty() }.distinctUntilChanged().collect { if (it) KnockNotice.clear(context) } }
     }
 
     /** Whether people who knock wait for approval in rooms this phone hosts. */
@@ -319,13 +319,9 @@ object Together {
         savedName = clean
         _room.value = Room(code, hosting, clean)
         val p = player ?: return
-        val filter = buildJsonObject {
-            put("kinds", JsonArray(listOf(JsonPrimitive(KIND))))
-            put("#t", JsonArray(listOf(JsonPrimitive(code.tag))))
-            put("since", System.currentTimeMillis() / 1000 - 10)
-        }
+        val filter = liveFilter(KIND, listOf(code.tag))
         val talk = TalkSink { id, _, cfg, frames, done -> if (!_talkMuted.value) voicePlayer?.talk(id, cfg, frames, done) }
-        session = RoomSession(code, clean, hosting, p, RelayPool(RELAYS, filter), _room, ::notice, main, askToJoin, talk).also { it.start() }
+        session = RoomSession(code, clean, hosting, p, RelayPool(RELAYS, filter), _room, ::notice, main, askToJoin, talk, knocked = { id, who -> knocked(code, id, who) }).also { it.start() }
     }
 
     fun leave() {
@@ -353,6 +349,20 @@ object Together {
      * nothing locally.
      */
     fun intercept(control: Control): Boolean = session?.intercept(control) ?: false
+
+    /**
+     * Someone waits to be let in, and hears nothing until they are. On screen it's a note with the
+     * answer on it; with the app behind another (the one the code was sent from, say) a notification.
+     */
+    private fun knocked(code: RoomCode, id: String, who: String) {
+        val text = com.opentune.i18n.Tr.f("{0} wants to join", who)
+        val context = appContext
+        when {
+            com.opentune.data.Pills.showing -> com.opentune.data.Pills.withAction(text, com.opentune.i18n.Tr.t("Let in"), com.opentune.data.Pills.Kind.INFO) { approve(id) }
+            context == null -> notice(text)
+            !KnockNotice.show(context, code, text) -> com.opentune.data.Pills.info(text, context)
+        }
+    }
 
     private fun notice(text: String) {
         _notices.tryEmit(text)
