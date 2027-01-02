@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { seekRemote, useControlling } from '@/connect/connect';
 import { positionAt } from '@/connect/session';
 import { lengthSec } from '@/connect/shown';
-import { getAudio, resumePosition, usePlayer } from '@/state/player';
+import { getAudio, positionNow, resumePosition, usePlayer } from '@/state/player';
 
 export function clock(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 0) return '0:00';
@@ -82,7 +82,7 @@ export function useScrubber() {
       cancelAnimationFrame(frame);
       clearTimeout(timer);
       const duration = audio.duration;
-      const time = drag.current !== null && Number.isFinite(duration) ? drag.current * duration : audio.currentTime;
+      const time = drag.current !== null && Number.isFinite(duration) ? drag.current * duration : positionNow();
       const fraction = duration > 0 ? time / duration : 0;
       element.style.setProperty('--progress', String(Math.min(1, Math.max(0, fraction))));
       if (elapsed.current) elapsed.current.textContent = clock(time);

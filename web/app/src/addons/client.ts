@@ -154,9 +154,11 @@ export async function addSource(raw: string): Promise<void> {
   if (sources.some(x => x.url === url)) throw new Error('This source is already added');
   edit([...sources, { id: crypto.randomUUID(), name: manifest.name, url, enabled: true }]);
 }
+/** How long someone may take over a permission question. */
+const ASKING_MS = 10 * 60_000;
 export async function allowSource(raw: string): Promise<void> {
   const bridge = getBridge(); if (!bridge) throw new Error('Install the NepTune extension first');
-  await bridge.call('addon.requestPermission', { url: publicHttps(raw).href });
+  await bridge.call('addon.requestPermission', { url: publicHttps(raw).href }, { timeoutMs: ASKING_MS });
 }
 /** Whether the extension may reach [origin] for add-ons and JioSaavn, or null without the extension. */
 export const hostAllowed = (origin: string): Promise<boolean | null> => {
@@ -167,7 +169,7 @@ export const hostAllowed = (origin: string): Promise<boolean | null> => {
 export async function allowSources(sources: Addon[]): Promise<void> {
   const bridge = getBridge(); if (!bridge) throw new Error('Install the NepTune extension first');
   const [first, ...rest] = sources.map(s => publicHttps(s.url).href);
-  if (first) await bridge.call('addon.requestPermission', { url: first, urls: rest });
+  if (first) await bridge.call('addon.requestPermission', { url: first, urls: rest }, { timeoutMs: ASKING_MS });
 }
 function setLocked(id: string, locked: boolean) {
   const now = useAddons.getState().locked;

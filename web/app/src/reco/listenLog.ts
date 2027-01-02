@@ -55,7 +55,19 @@ export const encodeRecords = (records: readonly PlayRecord[]): Row[] =>
 const added = new Set<(record: PlayRecord) => void>();
 
 let records: PlayRecord[] | null = null;
-const saveRecords = debounced(() => writeStored(LOG_KEY, encodeRecords(ListenLog.records())), 1_000);
+/**
+ * Writes the log with what other tabs wrote meanwhile taken in: each holds the whole of it, and
+ * one that closed later wiped out what the others had heard.
+ */
+function writeRecords(): void {
+  const mine = ListenLog.records();
+  const key = (r: PlayRecord) => `${r.playedAt}|${r.videoId}`;
+  const known = new Set(mine.map(key));
+  const others = decodeRecords(readStored(LOG_KEY)).filter((r) => !known.has(key(r)));
+  if (others.length) records = [...mine, ...others].sort((a, b) => b.playedAt - a.playedAt).slice(0, MAX_RECORDS);
+  writeStored(LOG_KEY, encodeRecords(ListenLog.records()));
+}
+const saveRecords = debounced(writeRecords, 1_000);
 
 export const ListenLog = {
   /** Every listen kept, newest first. The same array until a listen is added, so what's built from it can be reused. */
@@ -74,7 +86,7 @@ export const ListenLog = {
 
   /** Writes the log now rather than a moment later: the app is closing. */
   flush(): void {
-    if (records) writeStored(LOG_KEY, encodeRecords(records));
+    if (records) writeRecords();
   },
 
   /** Hears each listen added; returns how to stop. */
@@ -85,6 +97,7 @@ export const ListenLog = {
 
   clear(): void {
     records = [];
+    writeStored(LOG_KEY, []);
   },
 };
 
@@ -110,7 +123,22 @@ function likedMap(): Map<string, string> {
   return liked;
 }
 
-const saveLiked = debounced(() => writeStored(LIKED_KEY, Object.fromEntries(likedMap())), 1_000);
+/** Changes not written yet; null is a like taken back. Written onto what's stored, which another tab may have added to. */
+const likedChanges = new Map<string, string | null>();
+const saveLiked = debounced(() => {
+  const mine = likedMap();
+  liked = null;
+  const all = readStored(LIKED_KEY) ? likedMap() : mine;
+  liked = all;
+  for (const [id, artist] of likedChanges) {
+    all.delete(id);
+    if (artist !== null) all.set(id, artist);
+  }
+  while (all.size > MAX_LIKED) all.delete(all.keys().next().value!);
+  likedChanges.clear();
+  likedView = null;
+  writeStored(LIKED_KEY, Object.fromEntries(all));
+}, 1_000);
 
 export const LikedSongs = {
   /** [videoId] is liked (or not any more). [artist] when known; one known before is kept. */
@@ -120,10 +148,12 @@ export const LikedSongs = {
     if (!isLiked) {
       if (before === undefined) return;
       map.delete(videoId);
+      likedChanges.set(videoId, null);
     } else {
       const next = artist || before || '';
       if (before === next) return;
       map.set(videoId, next);
+      likedChanges.set(videoId, next);
       while (map.size > MAX_LIKED) map.delete(map.keys().next().value!);
     }
     likedView = null;
@@ -151,6 +181,7 @@ export const LikedSongs = {
 
   clear(): void {
     liked = new Map();
+    likedChanges.clear();
     likedView = null;
   },
 };

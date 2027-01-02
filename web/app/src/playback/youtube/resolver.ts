@@ -1,4 +1,5 @@
 import type { ApiResponse, Innertube, YT } from 'youtubei.js/web';
+import { isNetworkFailure, NetworkError } from '@/lib/network';
 import { trackLog } from '../trackLog';
 import { botguard } from './botguard';
 
@@ -53,12 +54,12 @@ const MAX_REMEMBERED = 64;
 export class UnplayableError extends Error {
   override readonly name = 'UnplayableError';
 
-  /** An age gate, which a signed-in request may get past (prompt §5.3). */
-  readonly ageGated: boolean;
+  /** An age gate or a bot check, which a signed-in request may get past (prompt §5.3). */
+  readonly needsSignIn: boolean;
 
-  constructor(message: string, ageGated = false) {
+  constructor(message: string, needsSignIn = false) {
     super(message);
-    this.ageGated = ageGated;
+    this.needsSignIn = needsSignIn;
   }
 }
 
@@ -77,12 +78,12 @@ export interface ResolvedPlayer {
 
 // Verdicts and exclusions are kept per identity: what YouTube refuses a
 // visitor it may serve the signed-in user, and the other way round.
-const unplayable = new Map<string, { reason: string; at: number; ageGated: boolean }>();
+const unplayable = new Map<string, { reason: string; at: number; needsSignIn: boolean }>();
 const excluded = new Map<string, Map<PlayerClientName, number>>();
 
 const keyOf = (videoId: string, signed: boolean) => (signed ? `${videoId}#signed` : videoId);
 
-function knownVerdict(videoId: string, signed: boolean): { reason: string; ageGated: boolean } | null {
+function knownVerdict(videoId: string, signed: boolean): { reason: string; needsSignIn: boolean } | null {
   const key = keyOf(videoId, signed);
   const verdict = unplayable.get(key);
   if (!verdict) return null;
@@ -97,9 +98,9 @@ export function unplayableReason(videoId: string, signed = false): string | null
 
 const LIVE_REASON = 'Live streams don’t play in the web player yet.';
 
-function rememberUnplayable(videoId: string, signed: boolean, reason: string, ageGated: boolean) {
+function rememberUnplayable(videoId: string, signed: boolean, reason: string, needsSignIn: boolean) {
   if (unplayable.size > MAX_REMEMBERED) unplayable.clear();
-  unplayable.set(keyOf(videoId, signed), { reason, at: Date.now(), ageGated });
+  unplayable.set(keyOf(videoId, signed), { reason, at: Date.now(), needsSignIn });
   trackLog.w(`not playable${signed ? ' signed in' : ''}: ${reason}; not asking again for 10 minutes`, videoId);
 }
 
@@ -183,7 +184,15 @@ export async function playerRequest(
 }
 
 /** Why a playability status is a verdict on the track rather than on the client, or null if it isn't. */
-const AGE_GATE = /confirm your age|age-restricted|inappropriate for some users|sign in to confirm/;
+const AGE_GATE = /confirm your age|age-restricted|inappropriate for some users/;
+/**
+ * "Sign in to confirm you're not a bot": a verdict on this connection just now (a VPN, a shared
+ * address), not on the track. Signing in usually gets past it, and so can a little time, so it
+ * isn't remembered and the clients that gave it aren't put aside.
+ */
+const BOT_WALL = /not a bot/;
+const BOT_WALL_SIGNED_OUT = 'YouTube wants to check this connection isn’t a bot. Signing in to YouTube Music usually gets past it.';
+const BOT_WALL_SIGNED_IN = 'YouTube is refusing this connection for now. Turning off a VPN or waiting a little usually helps.';
 
 function permanentReason(status: string | undefined, reason: string | undefined, signedIn: boolean): string | null {
   const text = (reason ?? '').toLowerCase();
@@ -215,13 +224,15 @@ export async function resolvePlayer(
   signed = false,
 ): Promise<ResolvedPlayer> {
   const known = knownVerdict(videoId, signed);
-  if (known) throw new UnplayableError(known.reason, known.ageGated);
+  if (known) throw new UnplayableError(known.reason, known.needsSignIn);
 
   const { Utils, YT } = await import('youtubei.js/web');
   const candidates = clientsFor(videoId, signed).filter((c) => !skip.has(c)).slice(0, CLIENT_ATTEMPTS);
   let lastReason = 'No YouTube client would play this track';
   let permanent: string | null = null;
-  let ageGated = false;
+  let needsSignIn = false;
+  let botWall = false;
+  let unreached = 0;
 
   for (const client of candidates) {
     const started = performance.now();
@@ -244,23 +255,35 @@ export async function resolvePlayer(
       }
       const reason = info.playability_status?.reason ?? (status === 'OK' ? 'no audio stream in the response' : status ?? 'no status');
       lastReason = reason;
+      if (BOT_WALL.test(reason.toLowerCase())) {
+        botWall = true;
+        trackLog.d(`${client}${signed ? ' (signed in)' : ''} refused: ${status}: ${reason} (${ms}ms)`, videoId);
+        continue;
+      }
       const verdict = permanentReason(status, reason, signed);
       if (verdict) {
         permanent = verdict;
-        ageGated ||= AGE_GATE.test(reason.toLowerCase());
+        needsSignIn ||= AGE_GATE.test(reason.toLowerCase());
       }
       excludeClient(videoId, client, `${status}: ${reason} (${ms}ms)`, signed);
     } catch (error) {
       if (error instanceof UnplayableError) throw error;
       lastReason = String(error);
+      if (isNetworkFailure(error)) {
+        unreached++;
+        trackLog.d(`${client}${signed ? ' (signed in)' : ''} not reached: ${lastReason}`, videoId);
+        continue;
+      }
       excludeClient(videoId, client, `request failed: ${String(error)}`, signed);
     }
   }
 
   if (permanent) {
-    rememberUnplayable(videoId, signed, permanent, ageGated);
-    throw new UnplayableError(permanent, ageGated);
+    rememberUnplayable(videoId, signed, permanent, needsSignIn);
+    throw new UnplayableError(permanent, needsSignIn);
   }
+  if (botWall) throw new UnplayableError(signed ? BOT_WALL_SIGNED_IN : BOT_WALL_SIGNED_OUT, true);
+  if (unreached && unreached === candidates.length) throw new NetworkError();
   throw new Error(lastReason);
 }
 
