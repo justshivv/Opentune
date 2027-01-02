@@ -2542,9 +2542,14 @@ fun PlayerLayout(
                                 // The Song | Video switch belongs to the cover page and fades out
                                 // with it, but the flying cover's dissolve must not cross it on the
                                 // way: like the title, it is drawn again here, over the flight, at
-                                // the place it holds at rest, on the cover page's own fade. (The
-                                // grab pill below is drawn over everything still.)
+                                // the place it holds at rest, on the cover page's own fade, and only
+                                // while the title is clear of it: that passes through its place on the
+                                // way. (The grab pill below is drawn over everything still.)
                                 if (flying && !landscape && state.videoAvailable) toggleHome?.let { home ->
+                                    val sideGap = with(LocalDensity.current) { TITLE_SIDE_GAP.toPx() }
+                                    val title = bigTitle
+                                    val big = if (flight.toSmall) from else to
+                                    val small = if (flight.toSmall) to else from
                                     Box(
                                         Modifier
                                             .layout { measurable, _ ->
@@ -2557,7 +2562,12 @@ fun PlayerLayout(
                                                 }
                                             }
                                             .graphicsLayer {
-                                                alpha = (1f - paneProgress() * 1.6f).coerceIn(0f, 1f)
+                                                val p = paneProgress()
+                                                val page = (1f - p * 1.6f).coerceIn(0f, 1f)
+                                                alpha = if (title == null) page else minOf(
+                                                    page,
+                                                    clearOfTitle(title, home, titleTopUnderCover(title, big, small, sideGap, p.coerceIn(0f, 1f)))
+                                                )
                                             },
                                     ) {
                                         SongVideoToggle(state.videoMode, actions.setVideoMode, isEpisode = isEpisode)
@@ -3029,6 +3039,30 @@ private fun TitleRow(
     }
 }
 
+/** Between the header's cover and the title beside it. */
+private val TITLE_SIDE_GAP = 14.dp
+
+/** Where the top of the title row is as it hangs under the cover, [q] of the way from [big] to [small]. */
+internal fun titleTopUnderCover(
+    title: androidx.compose.ui.geometry.Rect, big: androidx.compose.ui.geometry.Rect,
+    small: androidx.compose.ui.geometry.Rect, sideGap: Float, q: Float,
+): Float {
+    val under = title.top - big.bottom
+    // An edge-to-edge cover runs on behind the title; shrinking, the title soon
+    // clears it rather than staying tucked under its foot.
+    val gap = under + (maxOf(under, sideGap) - under) * (q * 3f).coerceAtMost(1f)
+    return big.bottom + (small.bottom - big.bottom) * q + gap
+}
+
+/**
+ * How much the Song | Video switch at [switch] shows with the title's top at [top]: nothing until
+ * that is below it, all of it once the title is at [title], its place at rest.
+ */
+internal fun clearOfTitle(title: androidx.compose.ui.geometry.Rect, switch: androidx.compose.ui.geometry.Rect, top: Float): Float {
+    val room = title.top - switch.bottom
+    return if (room <= 0f) 1f else ((top - switch.bottom) / room).coerceIn(0f, 1f)
+}
+
 /**
  * The title row travelling with the cover between [big] and [small] (root bounds), [q]
  * being how far toward the small one. It hangs under the cover as it shrinks, then
@@ -3041,8 +3075,7 @@ internal fun TitleFlight(
     q: () -> Float, origin: androidx.compose.ui.geometry.Offset,
     onLike: () -> Unit, onMore: () -> Unit,
 ) {
-    val sideGap = with(LocalDensity.current) { 14.dp.toPx() }
-    val under = bigTitle.top - big.bottom
+    val sideGap = with(LocalDensity.current) { TITLE_SIDE_GAP.toPx() }
 
     // How far round to the cover's side: none for the first half, eased in over the rest.
     fun side(q: Float) = ((q - 0.5f) / 0.5f).coerceIn(0f, 1f).let { it * it * (3f - 2f * it) }
@@ -3060,10 +3093,7 @@ internal fun TitleFlight(
             val placeable =
                 measurable.measure(androidx.compose.ui.unit.Constraints.fixedWidth(width.toInt()))
             val x = lerp(lerp(bigTitle.left, small.left, k), right + sideGap, s)
-            // An edge-to-edge cover runs on behind the title; shrinking, the title soon
-            // clears it rather than staying tucked under its foot.
-            val gap = lerp(under, maxOf(under, sideGap), (k * 3f).coerceAtMost(1f))
-            val y = lerp(bottom + gap, (top + bottom) / 2f - placeable.height / 2f, s)
+            val y = lerp(titleTopUnderCover(bigTitle, big, small, sideGap, k), (top + bottom) / 2f - placeable.height / 2f, s)
             layout(placeable.width, placeable.height) {
                 placeable.place((x - origin.x).toInt(), (y - origin.y).toInt())
             }

@@ -85,7 +85,7 @@ class PaneTransitionTest {
     @Test fun fullClassicCoverShrinksBeforeReachingTheHeader() = transition(PlayerStyle.CLASSIC, "Lyrics", true)
 
     /** The switch is drawn again over the flying cover: in the glass it has at rest, never as a flat pill. */
-    @Test fun theSongVideoSwitchKeepsItsGlassAsTheQueueCloses() {
+    @Test fun theSongVideoSwitchWaitsForTheTitleAndKeepsItsGlassAsTheQueueCloses() {
         val song = Song("test", "Save Your Tears", "The Weeknd, Max Martin", "https://covers.invalid/test.jpg", "3:00")
         val state = PlayerUiState(
             song = song, isPlaying = false, isSounding = false, isBuffering = false, hasNext = true,
@@ -113,9 +113,27 @@ class PaneTransitionTest {
             compose.mainClock.advanceTimeByFrame()
         }
         assertTrue("the cover never flew", flown.size > 10)
+        // The title comes down through the switch's place: nothing of the switch shows until it has.
+        val video = compose.onAllNodesWithText("Video")[0].fetchSemanticsNode().boundsInRoot
+        // By its rim: the sharpest step in colour going down from the page into the pill, above its word.
+        fun Bitmap.switchShows(): Int {
+            val x = video.center.x.toInt()
+            return (song0.top.toInt() - 30..song0.top.toInt() + 20).maxOf { y ->
+                val (above, below) = getPixel(x, y) to getPixel(x, y + 2)
+                listOf<(Int) -> Int>(Color::red, Color::green, Color::blue).maxOf { kotlin.math.abs(it(above) - it(below)) }
+            }
+        }
+        // The title is white, and starts well to the left of the switch.
+        fun Bitmap.titleCrosses() = (song0.top.toInt()..song0.bottom.toInt() step 2).any { y ->
+            (60..300 step 2).any { x -> getPixel(x, y).let { minOf(Color.red(it), Color.green(it), Color.blue(it)) } > 235 }
+        }
+        assertTrue("the switch can't be told from the page (${rest.switchShows()})", rest.switchShows() > 20)
+        val crossing = flown.withIndex().filter { it.value.titleCrosses() }
+        assertTrue("the title never crossed it", crossing.size > 3)
+        for ((i, frame) in crossing) assertTrue("the switch shows over the title in frame $i", frame.switchShows() <= 4)
         // Nearly home: the title is clear of the switch, and it's still the flight's copy that shows
         // (the flight's very last frame can be the one at rest already).
-        val landing = flown[flown.size - 5]
+        val landing = flown[flown.size - 3]
         // The pill's own face, in the gap between its words.
         val x = song0.right.toInt() + 20
         val ys = (song0.top.toInt() + 4)..(song0.bottom.toInt() - 4)
