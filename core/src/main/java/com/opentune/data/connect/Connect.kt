@@ -30,9 +30,6 @@ import com.opentune.playback.next
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
 /**
@@ -942,11 +939,7 @@ object Connect {
         val left = leftTags()
         val former = formerSecrets().mapNotNull(ConnectGroup::parse).filter { it != group && it.tag !in left }
         val inbox = ConnectSession.newInbox()
-        val filter = buildJsonObject {
-            put("kinds", JsonArray(listOf(JsonPrimitive(ConnectSession.KIND))))
-            put("#t", JsonArray(ConnectSession.listenTags(group, inbox, former).map { JsonPrimitive(it) }))
-            put("since", System.currentTimeMillis() / 1000 - 10)
-        }
+        val filter = com.opentune.data.together.liveFilter(ConnectSession.KIND, ConnectSession.listenTags(group, inbox, former))
         val view = MutableStateFlow(ConnectView(myId, _name.value))
         val startedAt = System.currentTimeMillis()
         main.launch {

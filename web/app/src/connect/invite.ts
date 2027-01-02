@@ -1,6 +1,6 @@
 import { fromBase64Url, shareOpen, shareSeal, toBase64Url } from '@opentune/shared/share';
 import { AdmitKem, newPrivateKey, toHex } from '@/together/crypto';
-import { RelayPool, signedEvent, type NostrEvent } from '@/together/nostr';
+import { liveFilter, RelayPool, signedEvent, type NostrEvent } from '@/together/nostr';
 import { CONNECT_RELAYS, type Transport, type TransportFactory } from '@/together/session';
 import { ConnectGroup, hkdf, WEB_PLAYER } from './group';
 
@@ -475,7 +475,7 @@ export async function readAnswer(invite: ConnectInvite, knock: Knocking, event: 
   }
 }
 
-const filter = (tags: string[]) => ({ kinds: [KIND], '#t': tags, since: Math.floor(Date.now() / 1000) - 10 });
+const filter = (tags: string[]) => liveFilter(KIND, tags);
 
 /**
  * A new device's side: knocks at [invite]'s door until a device of the group lets it in, for up

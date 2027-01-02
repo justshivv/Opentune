@@ -1,5 +1,5 @@
 import { newPrivateKey, publicKeyOf, toHex } from '@/together/crypto';
-import { RelayPool, signedEvent, type NostrEvent } from '@/together/nostr';
+import { liveFilter, RelayPool, signedEvent, type NostrEvent } from '@/together/nostr';
 import { CONNECT_RELAYS, type Transport, type TransportFactory } from '@/together/session';
 import type { ConnectGroup } from './group';
 import { decode, fitted, MAX_QUEUE, queueId, type Ack, type Command, type ConnectMsg, type CTrack, type SettingsMsg, type StateMsg } from './messages';
@@ -386,7 +386,7 @@ export class ConnectSession {
     this.seq = Math.max(this.seq, this.clock());
     // Its own inbox too, which its presence names (see inboxFor).
     const tags = [this.group.tag, this.inbox, ...this.former.map((g) => g.tag)];
-    const filter = { kinds: [KIND], '#t': tags, since: Math.floor(this.clock() / 1000) - 10 };
+    const filter = liveFilter(KIND, tags);
     this.pool = this.transport(filter, (e) => this.onEvent(e), (n) => {
       // What was said with no relay connected (at start, or after losing them all) went nowhere: said again.
       const reached = this.view.relays === 0 && n > 0;

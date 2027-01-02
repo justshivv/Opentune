@@ -84,6 +84,77 @@ class PaneTransitionTest {
     @Test fun appleQueueShrinksBeforeReachingTheHeader() = transition(PlayerStyle.APPLE_MUSIC, "Queue")
     @Test fun fullClassicCoverShrinksBeforeReachingTheHeader() = transition(PlayerStyle.CLASSIC, "Lyrics", true)
 
+    /** The switch is drawn again over the flying cover: in the glass it has at rest, never as a flat pill. */
+    @Test fun theSongVideoSwitchWaitsForTheTitleAndKeepsItsGlassAsTheQueueCloses() {
+        val song = Song("test", "Save Your Tears", "The Weeknd, Max Martin", "https://covers.invalid/test.jpg", "3:00")
+        val state = PlayerUiState(
+            song = song, isPlaying = false, isSounding = false, isBuffering = false, hasNext = true,
+            shuffle = false, repeatMode = Player.REPEAT_MODE_OFF, durationMs = 180_000,
+            lyrics = LyricsState.NotFound, queue = listOf(song), currentIndex = 0, upNext = emptyList(),
+            sound = SoundSettings(), theme = ThemeSettings(), source = null, videoAvailable = true,
+            ui = InterfaceSettings(playerStyle = PlayerStyle.CLASSIC, reduceAnimation = false),
+        )
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            OpenTuneTheme(ThemeSettings()) {
+                PlayerLayout(state, { 30_000L }, { 60_000L }, PlayerActions({}, {}, {}, {}, {}, {}, {}, {}, {}))
+            }
+        }
+        compose.mainClock.advanceTimeBy(1_500)
+        val rest = shot("rest")
+        val song0 = compose.onAllNodesWithText("Song")[0].fetchSemanticsNode().boundsInRoot
+        compose.onNodeWithContentDescription("Queue").performClick()
+        compose.mainClock.advanceTimeBy(1_500)
+        compose.onNodeWithContentDescription("Queue").performClick()
+        compose.mainClock.advanceTimeByFrame()
+        val flown = mutableListOf<Bitmap>()
+        while (compose.onAllNodesWithTag("pane-cover-flight").fetchSemanticsNodes().isNotEmpty() && flown.size < 120) {
+            flown += shot("close-%02d".format(flown.size))
+            compose.mainClock.advanceTimeByFrame()
+        }
+        assertTrue("the cover never flew", flown.size > 10)
+        // The title comes down through the switch's place: nothing of the switch shows until it has.
+        val video = compose.onAllNodesWithText("Video")[0].fetchSemanticsNode().boundsInRoot
+        // By its rim: the sharpest step in colour going down from the page into the pill, above its word.
+        fun Bitmap.switchShows(): Int {
+            val x = video.center.x.toInt()
+            return (song0.top.toInt() - 30..song0.top.toInt() + 20).maxOf { y ->
+                val (above, below) = getPixel(x, y) to getPixel(x, y + 2)
+                listOf<(Int) -> Int>(Color::red, Color::green, Color::blue).maxOf { kotlin.math.abs(it(above) - it(below)) }
+            }
+        }
+        // The title is white, and starts well to the left of the switch.
+        fun Bitmap.titleCrosses() = (song0.top.toInt()..song0.bottom.toInt() step 2).any { y ->
+            (60..300 step 2).any { x -> getPixel(x, y).let { minOf(Color.red(it), Color.green(it), Color.blue(it)) } > 235 }
+        }
+        assertTrue("the switch can't be told from the page (${rest.switchShows()})", rest.switchShows() > 20)
+        val crossing = flown.withIndex().filter { it.value.titleCrosses() }
+        assertTrue("the title never crossed it", crossing.size > 3)
+        for ((i, frame) in crossing) assertTrue("the switch shows over the title in frame $i", frame.switchShows() <= 4)
+        // Nearly home: the title is clear of the switch, and it's still the flight's copy that shows
+        // (the flight's very last frame can be the one at rest already).
+        val landing = flown[flown.size - 3]
+        // The pill's own face, in the gap between its words.
+        val x = song0.right.toInt() + 20
+        val ys = (song0.top.toInt() + 4)..(song0.bottom.toInt() - 4)
+        fun Bitmap.face(channel: (Int) -> Int) = ys.map { channel(getPixel(x, it)) }.average()
+        for (c in listOf<(Int) -> Int>(Color::red, Color::green, Color::blue)) {
+            org.junit.Assert.assertEquals("the switch changes as it lands", rest.face(c), landing.face(c), 12.0)
+        }
+    }
+
+    private fun shot(name: String): Bitmap {
+        val view = compose.activity.window.decorView
+        val shot = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+        // As the phone draws it: the glass's shaders need the hardware renderer.
+        var copied = -1
+        android.view.PixelCopy.request(compose.activity.window, shot, { copied = it }, android.os.Handler(android.os.Looper.getMainLooper()))
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        org.junit.Assert.assertEquals(android.view.PixelCopy.SUCCESS, copied)
+        java.io.File("build/screenshots/switch-flight/$name.png").apply { parentFile!!.mkdirs() }.outputStream().use { shot.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        return shot
+    }
+
     private fun transition(style: PlayerStyle, pane: String, fullCover: Boolean = false) {
         val song = Song("test", "Test track", "Test artist", "https://covers.invalid/test.jpg", "3:00")
         val state = PlayerUiState(

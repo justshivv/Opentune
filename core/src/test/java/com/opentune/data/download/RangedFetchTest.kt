@@ -90,6 +90,44 @@ class RangedFetchTest {
         Unit
     }
 
+    // Bytes still come, so nothing times out: YouTube slows an address down to next to nothing.
+    @Test fun anAddressThatOnlyTricklesIsGivenUpAndANewOneGoesOn() = runBlocking {
+        val server = java.net.ServerSocket(0, 50, java.net.InetAddress.getLoopbackAddress())
+        kotlin.concurrent.thread(isDaemon = true) {
+            while (true) {
+                val socket = runCatching { server.accept() }.getOrNull() ?: break
+                kotlin.concurrent.thread(isDaemon = true) {
+                    runCatching {
+                        socket.use {
+                            val lines = it.getInputStream().bufferedReader().lineSequence().takeWhile(String::isNotEmpty).toList()
+                            val (a, b) = lines.first { l -> l.startsWith("Range", ignoreCase = true) }.substringAfter("bytes=").split('-').map(String::toInt)
+                            val out = it.getOutputStream()
+                            out.write("HTTP/1.1 206 Partial Content\r\nConnection: close\r\nContent-Length: ${b - a + 1}\r\nContent-Range: bytes $a-$b/${data.size}\r\n\r\n".toByteArray())
+                            if (a == 0) out.write(data, a, b - a + 1)
+                            else for (i in a..b) { out.write(data[i].toInt()); out.flush(); Thread.sleep(50) }
+                        }
+                    }
+                }
+            }
+        }
+        val part = File.createTempFile("trickle", ".part")
+        val kept = RangedFetch.Kept()
+        try {
+            val query = "audio?itag=251&lmt=1&clen=${data.size}"
+            val failure = kotlinx.coroutines.withTimeoutOrNull(20_000) {
+                runCatching {
+                    RangedFetch.fetch(OkHttpClient(), "http://127.0.0.1:${server.localPort}/$query", emptyMap(), part, kept = kept, stallSeconds = 2) {}
+                }.exceptionOrNull()
+            }
+            assertTrue("given up: $failure", failure is java.io.IOException)
+            assertEquals("what came whole is kept", RangedFetch.CHUNK, kept.bytes())
+            dropped.set(true)
+            RangedFetch.fetch(client, "https://new.invalid/$query", emptyMap(), part, kept = kept) {}
+            assertArrayEquals(data, part.readBytes())
+            assertTrue(ranges.none { it.first == 0L })
+        } finally { server.close(); part.delete() }
+    }
+
     @Test fun aDownloadIsTriedAgainWhileItGetsFurther() = runBlocking {
         var here = 0L
         var tries = 0

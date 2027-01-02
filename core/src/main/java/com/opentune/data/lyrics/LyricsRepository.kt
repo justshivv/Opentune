@@ -4,6 +4,7 @@ import com.opentune.data.isYouTubeId
 import com.opentune.data.DebugLog as Log
 import com.opentune.data.Http
 import com.opentune.data.innertube.Innertube
+import com.opentune.data.local.EmbeddedLyrics
 import com.opentune.data.local.LocalMusic
 import com.opentune.data.podcasts.Podcasts
 import java.io.File
@@ -62,7 +63,9 @@ import okhttp3.Request
  * wanted another copy of the same recording that has it; then a search on
  * title and artist, preferring synced results whose duration is closest;
  * then a free-text search on the cleaned title. YouTube Music's lyrics are
- * unsynced and never used for local files.
+ * unsynced and never used for local files. Those can carry lyrics of their
+ * own (see [EmbeddedLyrics]): timed, they're shown without asking anyone;
+ * untimed, they're shown when no source has timed ones.
  */
 object LyricsRepository {
     private const val BASE = "https://lrclib.net/api"
@@ -230,6 +233,8 @@ object LyricsRepository {
         if (isYouTubeId(videoId) && Podcasts.isEpisode(videoId)) return transcriptOf(videoId, durationMs)
         val settings = AppSettings.lyrics.value
         val chosen = settings.chosen[videoId]
+        val embedded = if (chosen == null && !fresh) EmbeddedLyrics.of(videoId, durationMs) else null
+        if (embedded is Lyrics.Synced || (embedded != null && !AppSettings.isOnline())) return Found(embedded, embedded is Lyrics.Synced)
         // The duration is in the key: lyrics found for one length aren't reused for another.
         val tail = "|${settings.ordered.filter { it.enabled }.joinToString(",") { it.source.name }}|${settings.preferWordSynced}|$chosen"
         val seconds = durationMs / 1000
@@ -343,6 +348,7 @@ object LyricsRepository {
         // asking again couldn't better.
         // LRCLIB's words while a better source was down aren't the last word either.
         val settled = !failed || (rank(result) >= target && !(best != null && best.order >= LyricsSource.entries.size))
+        if (embedded != null && rank(result) < LINE_SYNCED) return Found(embedded, settled)
         if (result != null && durationMs > 0 && settled && !fresh && remember) keep(videoId, key, result)
         return Found(result, settled, key = key)
     }

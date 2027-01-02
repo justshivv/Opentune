@@ -5,10 +5,6 @@ import com.opentune.data.radio.Radio
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -58,11 +54,7 @@ class RoomTest {
     @Test fun aSealedMessageCrossesLiveRelays() = runBlocking {
         assumeTrue(System.getenv("OPENTUNE_LIVE_RELAYS") == "1")
         val code = RoomCode.generate()
-        val filter = buildJsonObject {
-            put("kinds", JsonArray(listOf(JsonPrimitive(Together.KIND))))
-            put("#t", JsonArray(listOf(JsonPrimitive(code.tag))))
-            put("since", System.currentTimeMillis() / 1000 - 10)
-        }
+        val filter = liveFilter(Together.KIND, listOf(code.tag))
         val a = RelayPool(Together.RELAYS, filter).also { it.start() }
         val b = RelayPool(Together.RELAYS, filter).also { it.start() }
         try {

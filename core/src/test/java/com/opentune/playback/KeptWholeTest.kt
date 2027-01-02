@@ -69,6 +69,33 @@ class KeptWholeTest {
         assertFalse(AudioCache.holdsWhole(cache, key))
     }
 
+    /** Reads [uri] through the song cache; true when it had to be fetched. */
+    private fun fetched(uri: Uri): Boolean {
+        val song = ByteArray(4_000) { it.toByte() }
+        val source = throughSongCache(cache) { ByteArrayDataSource(song) }.createDataSource()
+        var read = false
+        source.addTransferListener(object : androidx.media3.datasource.TransferListener {
+            override fun onTransferInitializing(source: androidx.media3.datasource.DataSource, dataSpec: DataSpec, isNetwork: Boolean) = Unit
+            override fun onTransferStart(source: androidx.media3.datasource.DataSource, dataSpec: DataSpec, isNetwork: Boolean) { if (source is ByteArrayDataSource) read = true }
+            override fun onBytesTransferred(source: androidx.media3.datasource.DataSource, dataSpec: DataSpec, isNetwork: Boolean, bytesTransferred: Int) = Unit
+            override fun onTransferEnd(source: androidx.media3.datasource.DataSource, dataSpec: DataSpec, isNetwork: Boolean) = Unit
+        })
+        CacheWriter(source, DataSpec(uri), null, null).cache()
+        return read
+    }
+
+    @Test fun aFlacASongStartedOnIsReadFromThePhoneByAPlayerPutOnItOutright() {
+        val flac = externalStreamUri(id, "addon-key")
+        // As it's opened by a song that starts on it (see StartupSelection), and by a mix's second player.
+        assertTrue(fetched(flac))
+        assertTrue(AudioCache.holdsWhole(cache, cacheKeyOf(flac)!!))
+        // As the main player opens it, taking the song over.
+        assertFalse(fetched(withoutStartup(flac.buildUpon().appendQueryParameter("startup", "s1").build())))
+        // The song's other streams are still their own.
+        assertTrue(fetched(externalStreamUri(id, "another-key")))
+        assertTrue(fetched(streamUri(id, false)))
+    }
+
     @Test fun anotherQualitysCopyDoesNotCount() {
         play(null)
         assertFalse(AudioCache.holdsWhole(cache, cacheKeyOf(streamUri(id, true))!!))

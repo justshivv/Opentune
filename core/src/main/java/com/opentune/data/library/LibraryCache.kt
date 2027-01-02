@@ -6,6 +6,7 @@ import com.opentune.data.account.AccountStore
 import com.opentune.data.innertube.InnertubeParser
 import com.opentune.data.model.ShelfItem
 import com.opentune.data.settings.AppSettings
+import com.opentune.data.toHex
 import java.io.File
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
@@ -294,5 +295,5 @@ object LibraryCache {
             check(tmp.renameTo(file))
         }
     }.isSuccess
-    private fun hash(text: String) = MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
+    private fun hash(text: String) = MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).toHex()
 }

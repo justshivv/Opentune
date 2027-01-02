@@ -2,7 +2,10 @@ package com.opentune.data.download
 
 import com.opentune.data.library.SongRef
 import java.io.ByteArrayOutputStream
+import java.io.EOFException
 import java.io.File
+import java.io.OutputStream
+import java.io.RandomAccessFile
 
 /**
  * What an exported copy's ReplayGain 2.0 tags say of its loudness: the gain to
@@ -31,58 +34,74 @@ internal data class TrackGain(val gainDb: Double, val peak: Double? = null) {
  * on the copy that leaves for the Music folder, and a tagging failure
  * exports the plain copy rather than failing the export.
  *
+ * The audio goes from file to file as it is, never held in memory: a few
+ * lossless songs at once took more than an app is given.
+ *
  * FLAC (Vorbis comments), MP3 (ID3v2.3) and M4A/MP4 (iTunes atoms) are
  * written here; the other exportable containers keep their MediaStore
  * rows until their writers land.
  */
 object TagEmbed {
 
-    /** A tagged copy of [file] in a temp file, or [file] itself when unsupported. */
-    internal fun taggedCopy(file: File, song: SongRef, cover: ByteArray? = null, lyrics: String? = null, gain: TrackGain? = null): File {
-        val tagged = runCatching {
-            when (file.extension.lowercase()) {
-                "flac" -> flac(file.readBytes(), song, cover, lyrics, gain)
-                "mp3" -> mp3(file.readBytes(), song, cover, lyrics, gain)
-                "m4a", "mp4" -> mp4(file.readBytes(), song, cover, lyrics)
-                else -> null
+    /** A stretch of the copy: [bytes] written here, or the file's own from [from] until [until]. */
+    internal class Piece(val bytes: ByteArray?, val from: Long = 0, val until: Long = 0)
+
+    private fun part(from: Long, until: Long) = Piece(null, from, until)
+
+    /** Writes [file] to [out] with its tags, or as it is when unsupported. */
+    internal fun copy(file: File, out: OutputStream, song: SongRef, cover: ByteArray? = null, lyrics: String? = null, gain: TrackGain? = null) {
+        RandomAccessFile(file, "r").use { input ->
+            val pieces = runCatching {
+                when (file.extension.lowercase()) {
+                    "flac" -> flac(input, song, cover, lyrics, gain)
+                    "mp3" -> mp3(input, song, cover, lyrics, gain)
+                    "m4a", "mp4" -> mp4(input, song, cover, lyrics)
+                    else -> null
+                }
+            }.getOrNull() ?: listOf(part(0, input.length()))
+            val buffer = ByteArray(64 * 1024)
+            for (piece in pieces) {
+                if (piece.bytes != null) { out.write(piece.bytes); continue }
+                input.seek(piece.from)
+                var left = piece.until - piece.from
+                while (left > 0) {
+                    val n = input.read(buffer, 0, minOf(left, buffer.size.toLong()).toInt())
+                    if (n < 0) throw EOFException("${file.name} ended early")
+                    out.write(buffer, 0, n)
+                    left -= n
+                }
             }
-        }.getOrNull() ?: return file
-        val out = File.createTempFile("neptune-tagged-", "." + file.extension, file.parentFile)
-        out.writeBytes(tagged)
-        return out
+        }
     }
+
+    private fun RandomAccessFile.bytes(from: Long, count: Int) = ByteArray(count).also { seek(from); readFully(it) }
 
     // ---- FLAC: replace the Vorbis comment block, keep every other block ----
 
-    internal fun flac(bytes: ByteArray, song: SongRef, cover: ByteArray?, lyrics: String? = null, gain: TrackGain? = null): ByteArray? {
-        if (bytes.size < 8 || bytes.decodeToString(0, 4) != "fLaC") return null
-        val blocks = mutableListOf<Pair<Int, ByteArray>>()
-        var pos = 4
+    internal fun flac(input: RandomAccessFile, song: SongRef, cover: ByteArray?, lyrics: String? = null, gain: TrackGain? = null): List<Piece>? {
+        if (input.length() < 8 || input.bytes(0, 4).decodeToString() != "fLaC") return null
+        val out = mutableListOf(part(0, 4))
+        fun header(type: Int, size: Int) = byteArrayOf(type.toByte(), (size shr 16).toByte(), (size shr 8).toByte(), size.toByte())
+        var pos = 4L
         var last = false
         while (!last) {
-            if (pos + 4 > bytes.size) return null
-            val header = bytes[pos].toInt() and 0xFF
-            last = header and 0x80 != 0
-            val type = header and 0x7F
-            val length = ((bytes[pos + 1].toInt() and 0xFF) shl 16) or
-                    ((bytes[pos + 2].toInt() and 0xFF) shl 8) or (bytes[pos + 3].toInt() and 0xFF)
-            if (pos + 4 + length > bytes.size) return null
-            blocks += type to bytes.copyOfRange(pos + 4, pos + 4 + length)
-            pos += 4 + length
+            if (pos + 4 > input.length()) return null
+            val head = input.bytes(pos, 4)
+            last = head[0].toInt() and 0x80 != 0
+            val type = head[0].toInt() and 0x7F
+            val body = pos + 4
+            pos = body + (u32(head, 0) and 0xFFFFFF)
+            if (pos > input.length()) return null
+            if (type == 4 || (cover != null && type == 6)) continue
+            out += Piece(header(type, (pos - body).toInt()))
+            out += part(body, pos)
         }
-        val audio = bytes.copyOfRange(pos, bytes.size)
-        val kept = blocks.filter { it.first != 4 && !(cover != null && it.first == 6) }
-        val out = ByteArrayOutputStream()
-        out.write("fLaC".encodeToByteArray())
-        val all = kept + listOf(4 to vorbisComment(song, lyrics, gain)) +
-                listOfNotNull(cover?.let { 6 to flacPicture(it) })
-        all.forEachIndexed { index, (type, body) ->
-            out.write((if (index == all.lastIndex) 0x80 else 0) or type)
-            out.write(body.size shr 16); out.write(body.size shr 8); out.write(body.size)
-            out.write(body)
+        val added = listOfNotNull(4 to vorbisComment(song, lyrics, gain), cover?.let { 6 to flacPicture(it) })
+        added.forEachIndexed { index, (type, body) ->
+            out += Piece(header(if (index == added.lastIndex) type or 0x80 else type, body.size))
+            out += Piece(body)
         }
-        out.write(audio)
-        return out.toByteArray()
+        return out + part(pos, input.length())
     }
 
     private fun vorbisComment(song: SongRef, lyrics: String?, gain: TrackGain? = null): ByteArray {
@@ -115,13 +134,16 @@ object TagEmbed {
 
     // ---- MP3: a fresh ID3v2.3 tag in front of the audio ----
 
-    internal fun mp3(bytes: ByteArray, song: SongRef, cover: ByteArray?, lyrics: String? = null, gain: TrackGain? = null): ByteArray? {
-        var audioStart = 0
-        if (bytes.size > 10 && bytes.decodeToString(0, 3) == "ID3") {
-            val size = ((bytes[6].toInt() and 0x7F) shl 21) or ((bytes[7].toInt() and 0x7F) shl 14) or
-                    ((bytes[8].toInt() and 0x7F) shl 7) or (bytes[9].toInt() and 0x7F)
-            audioStart = 10 + size
-            if (audioStart > bytes.size) return null
+    internal fun mp3(input: RandomAccessFile, song: SongRef, cover: ByteArray?, lyrics: String? = null, gain: TrackGain? = null): List<Piece>? {
+        var audioStart = 0L
+        if (input.length() > 10) {
+            val head = input.bytes(0, 10)
+            if (head.decodeToString(0, 3) == "ID3") {
+                val size = ((head[6].toInt() and 0x7F) shl 21) or ((head[7].toInt() and 0x7F) shl 14) or
+                        ((head[8].toInt() and 0x7F) shl 7) or (head[9].toInt() and 0x7F)
+                audioStart = 10L + size
+                if (audioStart > input.length()) return null
+            }
         }
         val frames = ByteArrayOutputStream()
         fun textFrame(id: String, value: String) {
@@ -167,8 +189,7 @@ object TagEmbed {
         out.write("ID3".encodeToByteArray()); out.write(3); out.write(0); out.write(0)
         for (shift in 21 downTo 0 step 7) out.write((tag.size shr shift) and 0x7F)
         out.write(tag)
-        out.write(bytes, audioStart, bytes.size - audioStart)
-        return out.toByteArray()
+        return listOf(Piece(out.toByteArray()), part(audioStart, input.length()))
     }
 
     // ---- M4A/MP4: an iTunes-style udta/meta/ilst inside moov ----
@@ -209,12 +230,34 @@ object TagEmbed {
         return out.toByteArray()
     }
 
-    internal fun mp4(bytes: ByteArray, song: SongRef, cover: ByteArray?, lyrics: String? = null): ByteArray? {
-        val top = boxes(bytes, 0, bytes.size) ?: return null
-        val moovIndex = top.indexOfFirst { it.type == "moov" }
+    /** The boxes the file is made of, each where it starts and ends, its header included. */
+    private fun topBoxes(input: RandomAccessFile): List<Triple<String, LongRange, Int>>? {
+        val out = mutableListOf<Triple<String, LongRange, Int>>()
+        var pos = 0L
+        while (pos + 8 <= input.length()) {
+            val head = input.bytes(pos, 8)
+            var size = u32(head, 0)
+            var header = 8
+            if (size == 1L) { // 64-bit largesize
+                if (pos + 16 > input.length()) return null
+                size = u64(input.bytes(pos + 8, 8), 0); header = 16
+            } else if (size == 0L) size = input.length() - pos
+            if (size < header || size > input.length() - pos) return null
+            out += Triple(head.decodeToString(4, 8), pos until pos + size, header)
+            pos += size
+        }
+        return if (pos == input.length()) out else null
+    }
+
+    internal fun mp4(input: RandomAccessFile, song: SongRef, cover: ByteArray?, lyrics: String? = null): List<Piece>? {
+        val top = topBoxes(input) ?: return null
+        val moovIndex = top.indexOfFirst { it.first == "moov" }
         if (moovIndex < 0) return null
-        val moov = top[moovIndex]
-        val children = boxes(moov.body, 0, moov.body.size) ?: return null
+        val (_, moovAt, moovHeader) = top[moovIndex]
+        val moovSize = moovAt.last + 1 - moovAt.first
+        if (moovSize > MAX_MOOV) return null
+        val moov = input.bytes(moovAt.first + moovHeader, (moovSize - moovHeader).toInt())
+        val children = boxes(moov, 0, moov.size) ?: return null
 
         fun dataAtom(kind: Int, payload: ByteArray): ByteArray {
             val body = ByteArrayOutputStream()
@@ -246,18 +289,17 @@ object TagEmbed {
             kept.forEach { write(box(it.type, it.body)) }
             write(udta)
         }.toByteArray()
-        val delta = (newMoovBody.size + 8) - (moov.body.size + 8)
+        val delta = (newMoovBody.size + 8 - moovSize).toInt()
         // A moov in front of mdat pushes the audio later: chunk offsets
         // inside it must move by the same amount or playback breaks.
-        val mdatIndex = top.indexOfFirst { it.type == "mdat" }
+        val mdatIndex = top.indexOfFirst { it.first == "mdat" }
         val adjusted = if (delta != 0 && mdatIndex > moovIndex) shiftChunkOffsets(newMoovBody, delta) else newMoovBody
 
-        val out = ByteArrayOutputStream()
-        top.forEachIndexed { index, item ->
-            if (index == moovIndex) out.write(box("moov", adjusted)) else out.write(box(item.type, item.body))
-        }
-        return out.toByteArray()
+        return top.mapIndexed { index, (_, at, _) -> if (index == moovIndex) Piece(box("moov", adjusted)) else part(at.first, at.last + 1) }
     }
+
+    /** The index of a file of many hours is a few megabytes. */
+    private const val MAX_MOOV = 32L * 1024 * 1024
 
     /** Adds [delta] to every stco/co64 chunk offset in a moov body. */
     private fun shiftChunkOffsets(moovBody: ByteArray, delta: Int): ByteArray {

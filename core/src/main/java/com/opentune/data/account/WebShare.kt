@@ -35,7 +35,6 @@ import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -197,11 +196,7 @@ object WebShare {
             put("s", PairingCrypto.encode(sealed))
         }.toString()
         val event = NostrEvent.signed(Schnorr.newPrivateKey(), KIND, listOf(listOf("t", offer.tag)), content)
-        val filter = buildJsonObject {
-            put("kinds", JsonArray(listOf(JsonPrimitive(KIND))))
-            put("#t", JsonArray(listOf(JsonPrimitive(offer.tag))))
-            put("since", System.currentTimeMillis() / 1000 - 10)
-        }
+        val filter = com.opentune.data.together.liveFilter(KIND, listOf(offer.tag))
         val pool = transport(filter)
         val sent = AtomicBoolean(false)
         try {

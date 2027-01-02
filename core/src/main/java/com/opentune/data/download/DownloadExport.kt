@@ -61,12 +61,8 @@ object DownloadExport {
         runCatching {
             // The copy carries its tags inside the file, so other apps read
             // the real title and artist instead of guessing from the name.
-            val tagged = TagEmbed.taggedCopy(file, song, cover?.takeIf { it.exists() }?.readBytes(), lyrics, gain)
-            try {
-                resolver.openOutputStream(uri)?.use { out -> tagged.inputStream().use { it.copyTo(out) } } ?: error("no stream")
-            } finally {
-                if (tagged != file) tagged.delete()
-            }
+            val art = cover?.takeIf { it.exists() }?.readBytes()
+            resolver.openOutputStream(uri)?.use { out -> TagEmbed.copy(file, out, song, art, lyrics, gain) } ?: error("no stream")
             resolver.update(uri, ContentValues().apply { put(MediaStore.Audio.Media.IS_PENDING, 0) }, null, null)
             uri
         }.getOrElse {

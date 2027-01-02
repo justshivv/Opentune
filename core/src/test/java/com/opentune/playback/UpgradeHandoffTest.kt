@@ -16,11 +16,11 @@ class UpgradeHandoffTest {
     private suspend fun Follower.align(tries: Int = 4, sought: Boolean = false) =
         alignFollower(tries, firstLeadMs = 120, sought = sought, drift = { off }, seek = ::seek)
 
-    @Test fun aStreamThatTookLongToLoadIsLinedUpInOneSeek() = runBlocking {
+    @Test fun aStreamThatTookLongToLoadIsLinedUp() = runBlocking {
         // Loaded for five seconds: that is where it stands, not how long a seek takes.
         val late = Follower(off = -5_000, startupMs = 200)
-        assertEquals(UpgradeAlignment.SHORT_FADE, late.align())
-        assertEquals(listOf(120L), late.seeks)
+        assertEquals(UpgradeAlignment.BLEND, late.align())
+        assertEquals(listOf(120L, 200L), late.seeks)
         // One already ahead of the song comes back to it the same way.
         val early = Follower(off = 1_300, startupMs = 100)
         assertEquals(UpgradeAlignment.BLEND, early.align())
@@ -35,6 +35,17 @@ class UpgradeHandoffTest {
         val back = Follower(off = 120 - 900, startupMs = 900)
         assertEquals(UpgradeAlignment.BLEND, back.align(sought = true))
         assertEquals(listOf(900L), back.seeks)
+    }
+
+    @Test fun aLittleOutOfStepIsPutRightBeforeTheSoundComesBack() = runBlocking {
+        // The main player, whose first seek took 200 ms where 120 were allowed for.
+        val back = Follower(off = 120 - 200, startupMs = 200)
+        assertEquals(UpgradeAlignment.BLEND, back.align(sought = true))
+        assertEquals(listOf(200L), back.seeks)
+        // Seeks that never take the same time twice: what's left is stepped over, after the tries there are.
+        var seeks = 0
+        assertEquals(UpgradeAlignment.SHORT_FADE, alignFollower(4, 120, true, drift = { if (seeks % 2 == 0) 90 else -90 }, seek = { seeks++ }))
+        assertEquals(4, seeks)
     }
 
     @Test fun onePausedMeanwhileIsLeft() = runBlocking {
@@ -235,5 +246,40 @@ class UpgradeHandoffTest {
         // A seek within what's loaded doesn't hide a real stop later.
         song.stalls.moved(); song.now += 5_000
         assertEquals(listOf(false, false, true), List(3) { song.stops() })
+    }
+
+    /** When a switch would go ahead on a stream that starts after [lateMs] and then comes in at [speed] times playing speed; null if not in time. */
+    private fun switchesAt(speed: Double, lateMs: Long = 0, limitMs: Long = 12_000): Long? =
+        (0..limitMs step 100).firstOrNull { at ->
+            val got = ((at - lateMs).coerceAtLeast(0) * speed).toLong()
+            // Loaded from 1.5 s ahead of the song, which plays on meanwhile; six seconds are wanted past it.
+            1_500 + got >= at + 6_000 && keepsPace(got, at)
+        }
+
+    @Test fun aFlacThatBarelyKeepsUpIsNotSwitchedTo() {
+        // From a shared log: about one and a half times playing speed, and dry seven seconds after the switch.
+        assertNull(switchesAt(1.5))
+        assertNull(switchesAt(1.9))
+        assertNull(switchesAt(0.1))
+    }
+
+    @Test fun aFastConnectionSwitchesAsSoonAsBefore() {
+        assertTrue(switchesAt(5.0)!! <= 1_200)
+        assertTrue(switchesAt(20.0)!! <= 300)
+        // Its server takes three seconds to answer: made up for at once.
+        assertTrue(switchesAt(10.0, lateMs = 3_000)!! <= 3_900)
+    }
+
+    @Test fun aSongWhoseFlacCameInSlowlyTwiceIsLeft() {
+        val loads = SlowLoads(2)
+        assertFalse(loads.slow("a"))
+        assertTrue(loads.slow("a"))
+        // Played again later, or asked for from the menu, it's judged afresh.
+        assertFalse(loads.slow("a"))
+        loads.clear()
+        assertFalse(loads.slow("a"))
+        // Another song's isn't this one's.
+        assertFalse(loads.slow("b"))
+        assertFalse(loads.slow("a"))
     }
 }

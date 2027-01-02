@@ -11,6 +11,7 @@ import com.opentune.data.DebugLog as Log
 import com.opentune.data.Http
 import com.opentune.data.download.Downloads
 import com.opentune.data.subsonic.Subsonic
+import com.opentune.data.toHex
 import java.io.File
 import java.io.FileNotFoundException
 import java.security.MessageDigest
@@ -108,7 +109,7 @@ class ArtworkProvider : ContentProvider() {
     private val keptVerdicts = java.util.concurrent.ConcurrentHashMap<String, Pair<Pair<Long, Long>, Boolean>>()
 
     private fun sha1(text: String): String =
-        MessageDigest.getInstance("SHA-1").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
+        MessageDigest.getInstance("SHA-1").digest(text.toByteArray()).toHex()
 
     override fun query(uri: Uri, projection: Array<out String>?, selection: String?, selectionArgs: Array<out String>?, sortOrder: String?): Cursor? = null
     override fun insert(uri: Uri, values: ContentValues?): Uri? = null

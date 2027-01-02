@@ -554,10 +554,7 @@ class PlaybackService : MediaLibraryService() {
                     // by a silent player and then played from what's already here.
                     // In pieces, each asked for only as playback nears it (see ChunkedDataSource).
                     val pieces = androidx.media3.datasource.DataSource.Factory { ChunkedDataSource(resolving.createDataSource()) { true } }
-                    val data = androidx.media3.datasource.cache.CacheDataSource.Factory()
-                        .setCache(AudioCache.get(context))
-                        .setUpstreamDataSourceFactory(pieces)
-                        .setFlags(androidx.media3.datasource.cache.CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+                    val data = throughSongCache(AudioCache.get(context), pieces)
                     return FineLoadingSources(data).createMediaSource(mediaItem.buildUpon().setMimeType(addon.mimeType).build())
                 }
                 val uri = if (bare) input else withoutStartup(input)
@@ -740,7 +737,8 @@ class PlaybackService : MediaLibraryService() {
                 .setMediaSourceFactory(qualitySources)
                 .setLoadControl(
                     DefaultLoadControl.Builder()
-                        .setBufferDurationsMsForStreaming((AUDITION_AHEAD_MS + 10_000).toInt(), (AUDITION_AHEAD_MS + 20_000).toInt(), 500, 1_000)
+                        // At least as much as [keepsPace] may ask for before the time is up.
+                        .setBufferDurationsMsForStreaming((AUDITION_TIMEOUT_MS * LOSSLESS_PACE).toInt(), (AUDITION_TIMEOUT_MS * LOSSLESS_PACE + 6_000).toInt(), 500, 1_000)
                         .setPrioritizeTimeOverSizeThresholds(true)
                         .build(),
                 )
@@ -954,6 +952,7 @@ class PlaybackService : MediaLibraryService() {
 
             // Only a swap under way holds a mix back; a search for a better stream doesn't.
             busy = { swapRamping || swappingTo != null },
+            restreaming = { keptPlace != null },
             silentMs = { dsp.meterRate.takeIf { it > 0 }?.let { rate -> dsp.silentFrames * 1000 / rate } ?: 0L },
             heardSilentMs = { dsp.heardSilentMs },
             levelled = { a, b -> loudnessMbFor(a) != null && loudnessMbFor(b) != null },
@@ -3287,7 +3286,7 @@ class PlaybackService : MediaLibraryService() {
             revertHold = revertHold - id
         }
         if (id != stalls.first || asked) { stalls = "" to 0; tooSlowFor = null }
-        if (asked) { shortStalls.clear(); LosslessHold.now.end() }
+        if (asked) { shortStalls.clear(); slowLoads.clear(); LosslessHold.now.end() }
         if (id == tooSlowFor) return
         // Video mode is a rendition the user picked: upgrading it away would
         // swap the picture out from under them mid-song. Its audio side
@@ -3823,8 +3822,28 @@ class PlaybackService : MediaLibraryService() {
                 if (player.duration > 0 && player.duration - player.currentPosition < UPGRADE_MIN_REMAINING_MS) return false
             }
             if (swapRound(player, id, candidates, current, quiet || round > 0)) return true
+            if (roundSlow && slowLoads.slow(id)) {
+                if (player.currentMediaItem?.mediaId == id) tooSlowToLoad(id, candidates, current)
+                return false
+            }
         }
         return false
+    }
+
+    /**
+     * The lossless files of [id] came in too slowly to be played, more than once: no more tries. Another
+     * that just made it was switched to, ran dry within seconds, and the song went back again. It stays
+     * on the stream it has, and on mobile data the next songs do too until the connection is faster.
+     */
+    private fun tooSlowToLoad(id: String, candidates: List<ExternalStreams.Rendition>, current: ExternalStreams.Rendition?) {
+        Log.i(TAG, "The lossless stream of $id comes in too slowly to play; it stays on the one it has")
+        ExternalStreams.swapFailed(id, swapNotes.map { (provider, why) -> "$provider: $why" })
+        updateExternalStats()
+        // On a lossless file already, which does come in fast enough: only the better one doesn't.
+        if (current?.lossless == true) return
+        tooSlowFor = id
+        stalls = id to 0
+        if (ExternalStreams.onMobileData()) holdLossless(candidates.filter { it.lossless && !it.picked }.minByOrNull { it.kbps ?: Int.MAX_VALUE }, onMobile = true)
     }
 
     private suspend fun swapRound(
@@ -3837,6 +3856,7 @@ class PlaybackService : MediaLibraryService() {
         fun score(r: ExternalStreams.Rendition) = com.opentune.data.addons.AddonResolver.qualityScore(r.bits, r.sampleRate, r.codec)
         var playing = if (current?.lossless == true) score(current) else -1L
         val upgrades = candidates.filter { score(it) > playing || current?.lossless != true }
+        roundSlow = false
         if (upgrades.isEmpty()) return@coroutineScope false
         val answers = kotlinx.coroutines.channels.Channel<ExternalStreams.Rendition?>(kotlinx.coroutines.channels.Channel.UNLIMITED)
         val pings = upgrades.map { r ->
@@ -3877,6 +3897,7 @@ class PlaybackService : MediaLibraryService() {
                     pending.removeAll { score(it) <= playing }
                 } else {
                     swapNotes[best.provider] = loadFailure ?: "its stream didn't load"
+                    if (loadSlow) roundSlow = true
                     Log.w(TAG, "${best.provider}'s stream for $id didn't load (${swapNotes[best.provider]}); trying the next verified source")
                 }
             }
@@ -3907,6 +3928,27 @@ class PlaybackService : MediaLibraryService() {
 
     /** Why the last stream [prebuffer] or the bridge tried didn't load. */
     private var loadFailure: String? = null
+
+    /** Whether that was a lossless stream coming in too slowly (see [keepsPace]), not one that failed. */
+    private var loadSlow = false
+
+    /** Whether any of the last [swapRound]'s streams was. */
+    private var roundSlow = false
+
+    private val slowLoads = SlowLoads(SLOW_LOADS_HOLD)
+
+    /** Whether [item]'s stream has to come in well faster than it plays before the song moves onto it: any lossless one not picked by hand. */
+    private fun mustKeepPace(item: MediaItem): Boolean =
+        item.localConfiguration?.uri?.let(::externalStreamKeyOf)?.let { ExternalStreams.get(item.mediaId, it) }?.let { it.lossless && !it.picked } == true
+
+    /** Whether [p], loading from [from] since [since], has enough for [main]'s song to move onto it. */
+    private fun loadedEnough(p: ExoPlayer, main: ExoPlayer, from: Long, since: Long, paced: Boolean): Boolean {
+        if (p.playbackState != Player.STATE_READY) return false
+        if (p.duration > 0 && p.bufferedPosition >= p.duration - 500) return true
+        if (p.bufferedPosition < main.currentPosition + AUDITION_AHEAD_MS) return false
+        // The song's own stream has run dry: anything that plays is better than silence.
+        return !paced || main.playbackState == Player.STATE_BUFFERING || keepsPace(p.bufferedPosition - from, SystemClock.elapsedRealtime() - since)
+    }
 
     /** What went wrong on [p], which was asked to load from [from]: an error, or how little arrived in time. */
     private fun whyNotLoaded(p: ExoPlayer, from: Long): String {
@@ -3943,17 +3985,16 @@ class PlaybackService : MediaLibraryService() {
             audition.setMediaItem(item)
             audition.seekTo(from)
             audition.prepare()
+            val since = SystemClock.elapsedRealtime()
+            val paced = mustKeepPace(item)
             val result = kotlinx.coroutines.withTimeoutOrNull(AUDITION_TIMEOUT_MS) {
                 awaitUpgradeBuffer(
                     superseded = superseded,
                     invalid = { audition.playerError != null || audition.playbackState == Player.STATE_ENDED || previewOnly(audition, item) || main.currentMediaItem?.mediaId != item.mediaId },
-                    ready = {
-                        val covered = audition.bufferedPosition >= main.currentPosition + AUDITION_AHEAD_MS ||
-                                (audition.duration > 0 && audition.bufferedPosition >= audition.duration - 500)
-                        audition.playbackState == Player.STATE_READY && covered
-                    },
+                    ready = { loadedEnough(audition, main, from, since, paced) },
                 )
             }
+            loadSlow = paced && result == null && !keepsPace(audition.bufferedPosition - from, SystemClock.elapsedRealtime() - since)
             (result == UpgradeBufferResult.READY).also {
                 if (!it && result != UpgradeBufferResult.SUPERSEDED && main.currentMediaItem?.mediaId == item.mediaId) loadFailure = whyNotLoaded(audition, from)
             }
@@ -4026,6 +4067,7 @@ class PlaybackService : MediaLibraryService() {
         item.localConfiguration?.uri?.let(::selectedUri)?.let { beforeSwap = id to it }
         val next = item.buildUpon().setUri(uri).setMimeType(externalStreamKeyOf(uri)?.let { ExternalStreams.get(id, it)?.mimeType }).build()
         loadFailure = null
+        loadSlow = false
         // The spinner holds off while the stream switches (see PlayerConnection.refreshLoading).
         PlaybackRequests.switchingStream = true
         return try {
@@ -4169,17 +4211,16 @@ class PlaybackService : MediaLibraryService() {
             val from = player.currentPosition + AUDITION_LEAD_MS
             bridge.seekTo(from)
             bridge.prepare()
+            val since = SystemClock.elapsedRealtime()
+            val paced = mustKeepPace(next)
             val prepared = kotlinx.coroutines.withTimeoutOrNull(AUDITION_TIMEOUT_MS) {
                 awaitUpgradeBuffer(
                     superseded = superseded,
                     invalid = { bridge.playerError != null || bridge.playbackState == Player.STATE_ENDED || previewOnly(bridge, next) || player.currentMediaItem?.mediaId != id },
-                    ready = {
-                        val covered = bridge.bufferedPosition >= player.currentPosition + AUDITION_AHEAD_MS ||
-                                (bridge.duration > 0 && bridge.bufferedPosition >= bridge.duration - 500)
-                        bridge.playbackState == Player.STATE_READY && covered
-                    },
+                    ready = { loadedEnough(bridge, player, from, since, paced) },
                 )
             }
+            loadSlow = paced && prepared == null && !keepsPace(bridge.bufferedPosition - from, SystemClock.elapsedRealtime() - since)
             if (prepared == UpgradeBufferResult.SUPERSEDED || superseded()) return UpgradeBridgeResult.ABORTED
             val loaded = prepared == UpgradeBufferResult.READY
             if (!loaded) {
@@ -4272,7 +4313,7 @@ class PlaybackService : MediaLibraryService() {
         }
     }
 
-    /** Small offsets take a short fade immediately; only a large offset needs another seek. */
+    /** Seeks [follower] into step with [leader]; what is still a little off after that takes a short fade. */
     private suspend fun lineUp(follower: ExoPlayer, leader: ExoPlayer, sought: Boolean, seek: (Long) -> Unit): UpgradeAlignment = boundedUpgradeAlignment {
         alignFollower(
             BRIDGE_ALIGN_TRIES, BRIDGE_SEEK_LEAD_MS, sought,
@@ -5363,8 +5404,7 @@ class PlaybackService : MediaLibraryService() {
 
     /** Whether all of the stream [uri] is in the song cache. */
     private fun keptWhole(uri: Uri): Boolean = preloadCache?.cache?.let { cache ->
-        // A song opened on its FLAC from the start is there under its whole address.
-        listOfNotNull(cacheKeyOf(uri), uri.toString()).any { AudioCache.holdsWhole(cache, it) }
+        AudioCache.holdsWhole(cache, cacheKeyOf(uri) ?: uri.toString())
     } == true
 
     /** Whether a song may be started on lossless, or moved to it. */
@@ -5423,7 +5463,8 @@ class PlaybackService : MediaLibraryService() {
         val at = player.currentPosition
         // Only mid-song: the start and a seek buffer by design.
         // Nor while another stream is loading beside it, which is what may be starving it.
-        val counts = at >= STALL_MIN_POSITION_MS && !PlaybackRequests.switchingStream
+        // Nor while a mix is lining this player up with the one that's heard, by seeking it about.
+        val counts = at >= STALL_MIN_POSITION_MS && !PlaybackRequests.switchingStream && crossfade?.blending != true
         val tooOften = shortStalls.state(state, player.playWhenReady, better?.takeIf { counts }?.toString())
         if (state != Player.STATE_BUFFERING || item == null || better == null || at < STALL_MIN_POSITION_MS) return
         Log.d(TAG, "Better stream for ${item.mediaId} buffers at ${at}ms")
@@ -5434,17 +5475,20 @@ class PlaybackService : MediaLibraryService() {
             Log.w(TAG, "Better stream for ${item.mediaId} ${if (tooOften) "kept stopping" else "stalled for ${STALL_FALLBACK_MS}ms"} at ${at}ms; back to the one before it")
             StreamResolver.dropUpgrade(item.mediaId)
             val stalled = selectedUri(uri)
+            // A mix's second player is playing the song meanwhile: this one goes on from where that has
+            // it, nothing stopped for the listener, and two players loading at once says little about the connection.
+            val carriedTo = crossfade?.carriedTo()
             // Before it's let go of, and before the stream to go back to is chosen: this says whether that may be lossless.
-            noteStall(item.mediaId, tooOften, externalStreamKeyOf(stalled)?.let { ExternalStreams.get(item.mediaId, it) })
+            if (carriedTo == null) noteStall(item.mediaId, tooOften, externalStreamKeyOf(stalled)?.let { ExternalStreams.get(item.mediaId, it) })
             externalStreamKeyOf(stalled)?.let { ExternalStreams.failed(item.mediaId, it) }
             val index = player.currentMediaItemIndex
             swappingTo = item.mediaId
             player.swapStream(index, item.buildUpon().setUri(fallbackUri(item.mediaId, stalled)).setMimeType(null).build())
             updateExternalStats()
             applyLoudness()
-            player.seekTo(index, at)
+            player.seekTo(index, carriedTo ?: at)
             player.prepare()
-            PlaybackRequests.report("The better stream kept stopping, so this song went back to the one before it")
+            if (carriedTo == null) PlaybackRequests.report("The better stream kept stopping, so this song went back to the one before it")
             if (item.mediaId != tooSlowFor && !ExternalStreams.slowHold()) upgradeAgainSoon(item.mediaId)
         }
     }
@@ -5950,6 +5994,8 @@ class PlaybackService : MediaLibraryService() {
         /** Tries at switching to the verified files, this far apart, before giving up for the song. */
         const val SWAP_ROUNDS = 4
         const val SWAP_ROUND_GAP_MS = 3_000L
+        /** Rounds of them in which a lossless file came in too slowly, before the song stays as it is. */
+        const val SLOW_LOADS_HOLD = 2
         /** The volume dip around a swap: quickly down, gently back. */
         /** Each crossfade between the main player and the bridge. */
         const val BRIDGE_FADE_MS = 160L

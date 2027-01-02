@@ -37,6 +37,14 @@ object AddonHttp {
             }
         }
         .build() }
+    /**
+     * For an add-on finding a song's file: some (AerTune) spend up to 8 s on that themselves. Hanging
+     * up at 8 s too meant their answer, or their own word on what went wrong, never arrived.
+     */
+    private val resolveClient by lazy { client.newBuilder().readTimeout(0, TimeUnit.MILLISECONDS).build() }
+    internal const val RESOLVE_EXTRA_MS = 4_000L
+    /** How long one request may take in all: [base], and longer when the add-on has a file to find. */
+    internal fun patience(base: Long, resolving: Boolean): Long = if (resolving) base + RESOLVE_EXTRA_MS else base
     val mediaClient by lazy { client.newBuilder().callTimeout(0, TimeUnit.MILLISECONDS)
         .readTimeout(25, TimeUnit.SECONDS).followRedirects(true)
         // The file is asked for with BitChord's User-Agent and, when its server turns that down,
@@ -112,7 +120,7 @@ object AddonHttp {
             reportAddonRequestStage("waiting for source connection")
             val response = slots.withPermit(address.host, catalogue) {
                 reportAddonRequestStage(stage)
-                request(outgoing, limit, prefix)
+                request(outgoing, limit, prefix, resolving = !prefix && !catalogue)
             }
             if (response.redirect != null) {
                 address = AddonProtocol.url(address.resolve(response.redirect)?.toString() ?: error("Invalid redirect"))
@@ -166,9 +174,9 @@ object AddonHttp {
     private const val RATE_WAIT_CAP_MS = 8_000L
     /** [total]: the whole file's length, for a read of its start, where the server says it. */
     private data class Reply(val bytes: ByteArray, val redirect: String? = null, val total: Long? = null)
-    private suspend fun request(request: Request, limit: Int, prefix: Boolean): Reply = suspendCancellableCoroutine { continuation ->
-        val call = client.newCall(request).apply {
-            timeout().timeout(com.opentune.data.config.RemoteConfig.current.timeoutMs, TimeUnit.MILLISECONDS)
+    private suspend fun request(request: Request, limit: Int, prefix: Boolean, resolving: Boolean): Reply = suspendCancellableCoroutine { continuation ->
+        val call = (if (resolving) resolveClient else client).newCall(request).apply {
+            timeout().timeout(patience(com.opentune.data.config.RemoteConfig.current.timeoutMs, resolving), TimeUnit.MILLISECONDS)
         }
         continuation.invokeOnCancellation { call.cancel() }
         call.enqueue(object : Callback {

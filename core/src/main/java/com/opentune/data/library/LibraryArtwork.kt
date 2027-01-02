@@ -6,6 +6,7 @@ import com.opentune.data.DataPolicy
 import com.opentune.data.Http
 import com.opentune.data.model.PLAYER_ART_PX
 import com.opentune.data.model.artworkAt
+import com.opentune.data.toHex
 import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
@@ -29,6 +30,12 @@ object LibraryArtwork {
     /** Each cover to keep, and whether it's of a page open now (kept even while saving data). */
     private val queue = Channel<Pair<String, Boolean>>(Channel.UNLIMITED)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    /**
+     * One at a time: at start the library, the saved pages and the open page each hand over their
+     * covers at once, and a big library looked up by several workers together left the screen
+     * waiting for the processor.
+     */
+    private val looking = Dispatchers.IO.limitedParallelism(1)
     /**
      * The library's covers already looked for since the app started. Each like or playlist edit
      * hands over every cover in the library again, and each was hashed and looked up on the phone's
@@ -63,10 +70,10 @@ object LibraryArtwork {
         // Not started (a watch): nothing is kept, and nothing piles up waiting.
         if (dir == null) return
         if (!opened && DataPolicy.saving()) return
-        scope.launch {
-        urls.filterNotNull().distinct().mapNotNull { it.artworkAt(PLAYER_ART_PX) }.distinct()
-            .filter { it.startsWith("https://") && (seen.add(it) || opened) && local(it) == null }
-            .forEach { if (pending.add(it)) queue.trySend(it to opened) }
+        scope.launch(looking) {
+            urls.filterNotNull().distinct().mapNotNull { it.artworkAt(PLAYER_ART_PX) }.distinct()
+                .filter { it.startsWith("https://") && (seen.add(it) || opened) && local(it) == null }
+                .forEach { if (pending.add(it)) queue.trySend(it to opened) }
         }
     }
 
@@ -84,7 +91,7 @@ object LibraryArtwork {
 
     private fun target(url: String): File? {
         val normalized = url.artworkAt(PLAYER_ART_PX) ?: return null
-        val key = MessageDigest.getInstance("SHA-256").digest(normalized.toByteArray()).joinToString("") { "%02x".format(it) }
+        val key = MessageDigest.getInstance("SHA-256").digest(normalized.toByteArray()).toHex()
         return dir?.let { File(it, key) }
     }
 

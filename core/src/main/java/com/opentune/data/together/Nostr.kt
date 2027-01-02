@@ -34,6 +34,45 @@ import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 
+/**
+ * What to ask a relay for to hear [kind] on [tags] from now on. `limit: 0` leaves out anything it
+ * might have kept. Not `since` this device's own clock: relays hold live events to that too, by the
+ * sender's clock, so a phone half a minute fast heard nothing at all while everyone heard it.
+ */
+internal fun liveFilter(kind: Int, tags: Collection<String>): JsonObject = buildJsonObject {
+    put("kinds", buildJsonArray { add(JsonPrimitive(kind)) })
+    put("#t", buildJsonArray { tags.forEach { add(JsonPrimitive(it)) } })
+    put("limit", 0)
+}
+
+/**
+ * The time as the relays have it, from the Date they answer a connection with. Most turn away a live
+ * event stamped over a minute in the past or a quarter of an hour ahead, so a phone whose clock is set
+ * wrong was refused everywhere. The middle one of what the relays say counts, and only when it's well
+ * off this device's clock. Kept against the time since boot, so setting the clock right changes nothing.
+ */
+internal object RelayClock {
+    /** Each relay's time less this device's time since boot, in ms. */
+    private val bases = HashMap<String, Long>()
+    /** Closer than this, the device's own clock is right: a Date has whole seconds and takes time to arrive. */
+    private const val CLOSE_MS = 10_000L
+
+    @Synchronized fun told(url: String, dateMs: Long, sinceBoot: Long = android.os.SystemClock.elapsedRealtime()) {
+        bases[url] = dateMs - sinceBoot
+    }
+
+    @Synchronized fun nowMs(own: Long = System.currentTimeMillis(), sinceBoot: Long = android.os.SystemClock.elapsedRealtime()): Long {
+        if (bases.isEmpty()) return own
+        val theirs = bases.values.sorted().let { it[(it.size - 1) / 2] } + sinceBoot
+        return if (kotlin.math.abs(theirs - own) > CLOSE_MS) theirs else own
+    }
+
+    fun nowSeconds(): Long = nowMs() / 1000
+
+    /** For tests. */
+    @Synchronized fun reset() = bases.clear()
+}
+
 /** One Nostr event (NIP-01), as relays pass them around. */
 data class NostrEvent(
     val id: String,
@@ -52,7 +91,7 @@ data class NostrEvent(
 
     companion object {
         /** Builds and signs an event; [privateKey] is the sender's session key. */
-        fun signed(privateKey: ByteArray, kind: Int, tags: List<List<String>>, content: String, createdAt: Long = System.currentTimeMillis() / 1000): NostrEvent {
+        fun signed(privateKey: ByteArray, kind: Int, tags: List<List<String>>, content: String, createdAt: Long = RelayClock.nowSeconds()): NostrEvent {
             val pubkey = Schnorr.publicKey(privateKey).toHex()
             val id = MessageDigest.getInstance("SHA-256").digest(serialize(pubkey, createdAt, kind, tags, content).toByteArray())
             return NostrEvent(id.toHex(), pubkey, createdAt, kind, tags, content, Schnorr.sign(id, privateKey).toHex())
@@ -238,6 +277,7 @@ class RelayPool(
                 override fun onOpen(webSocket: WebSocket, response: Response) {
                     synchronized(open) { open += url; through -= url; heard[url] = System.currentTimeMillis(); _connected.value = open.size; counted() }
                     openedAt = android.os.SystemClock.elapsedRealtime()
+                    response.headers.getDate("Date")?.let { RelayClock.told(url, it.time) }
                     _links.tryEmit(RelayLink.Opened(url))
                     // With no filters this is a write-only cleanup connection.
                     if (filters.isNotEmpty()) webSocket.send(subscription())

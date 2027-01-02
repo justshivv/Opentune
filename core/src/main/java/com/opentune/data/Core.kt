@@ -85,6 +85,7 @@ object Core {
         // read, and the welcome decision after the gate reads the followed
         // artists NewReleases loads.
         OpeningGate.afterOpening { com.opentune.data.lyrics.LyricsDisk.init(app) }
+        com.opentune.data.local.EmbeddedLyrics.init(app)
         // Not on a watch: nothing there reads the kept covers, and at every start it went through the
         // whole library's (a hash and a file each) and fetched the missing ones at full size.
         OpeningGate.afterOpening { if (form != "watch") com.opentune.data.library.LibraryArtwork.init(app) }

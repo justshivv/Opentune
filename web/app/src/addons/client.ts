@@ -76,6 +76,8 @@ const corsOk = new Set<string>();
 const NO_CORS_ORIGINS = new Set([JIOSAAVN_ORIGIN]);
 /** The extension's refusal for a host it hasn't been allowed to reach. */
 const isPermission = (error: unknown) => error instanceof BridgeCallError && error.code === 'permission';
+/** An add-on finding a song's file may take 8 s itself (AerTune does): it gets this much longer than a search. */
+const RESOLVE_EXTRA_MS = 4_000;
 export async function fetchJson(url: string): Promise<unknown> {
   const origin = publicHttps(url).origin;
   if ((cooldown.get(origin) ?? 0) > Date.now()) throw new Error('is rate limiting requests; it is asked again on the next song');
@@ -86,7 +88,7 @@ export async function fetchJson(url: string): Promise<unknown> {
     try {
       if (NO_CORS_ORIGINS.has(origin) || (corsBlocked.get(origin) ?? 0) > Date.now()) throw new TypeError('Blocked by CORS');
       const headers = await verificationHeaders(url);
-      const r = await fetch(url, { headers, credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(currentConfig().data.network.timeoutMs) });
+      const r = await fetch(url, { headers, credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(currentConfig().data.network.timeoutMs + (new URL(url).pathname.includes('/stream/') ? RESOLVE_EXTRA_MS : 0)) });
       status = r.status;
       retryAfter = r.headers.get('retry-after') ?? '';
       const reader = r.body?.getReader(); if (!reader) throw new Error('Empty response');

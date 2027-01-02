@@ -29,6 +29,9 @@ internal fun upgradeAlignment(driftMs: Long): UpgradeAlignment = when (driftMs) 
  * the leader's place plus a lead. The lead covers the time a seek takes to sound, so what's measured
  * after a seek corrects it. What's measured before the first one ([sought] false) is only how far the
  * song went on while the follower loaded: taken for the seek's time, it put the follower seconds ahead.
+ *
+ * A little out of step is put right too while there are tries left, since nothing is heard of it: taken
+ * as good enough at once, nearly every switch dipped the sound for a moment instead of blending.
  */
 internal suspend fun alignFollower(
     tries: Int,
@@ -42,7 +45,7 @@ internal suspend fun alignFollower(
     repeat(tries) {
         val off = drift() ?: return UpgradeAlignment.SEEK
         val alignment = upgradeAlignment(off)
-        if (alignment != UpgradeAlignment.SEEK) return alignment
+        if (alignment == UpgradeAlignment.BLEND) return alignment
         if (landed) lead = (lead - off).coerceIn(0L, 2_000L)
         seek(lead)
         landed = true
@@ -100,6 +103,34 @@ internal suspend fun performUpgradeHandoff(
 /** A verified catalog candidate is not proof that the player's current format is lossless. */
 internal fun upgradeFormatReady(lossless: Boolean, codec: String?): Boolean =
     codec != null && (!lossless || codec in setOf("audio/flac", "audio/alac", "audio/raw"))
+
+/** How many times faster than it plays a lossless stream has to come in before a song is moved onto it. */
+internal const val LOSSLESS_PACE = 2L
+
+/**
+ * Whether [gotMs] of audio in [tookMs] is fast enough to play on without running dry. A few seconds
+ * ready said nothing of it: on a weak signal a FLAC coming in barely faster than it plays got there
+ * too, and the song was back on its old stream seconds after the switch. The wait for the first of
+ * it counts: a fast connection makes up for that within a second or two.
+ */
+internal fun keepsPace(gotMs: Long, tookMs: Long): Boolean = gotMs >= tookMs * LOSSLESS_PACE
+
+/** Counts how often a song's lossless files came in too slowly to switch to. Main thread only. */
+internal class SlowLoads(private val most: Int) {
+    private var song: String? = null
+    private var times = 0
+
+    fun clear() { times = 0 }
+
+    /** They did again for [song]. True once that's often enough to leave it; it's counted afresh after that. */
+    fun slow(song: String): Boolean {
+        if (song != this.song) times = 0
+        this.song = song
+        if (++times < most) return false
+        times = 0
+        return true
+    }
+}
 
 internal enum class UpgradeBufferResult { READY, SUPERSEDED, FAILED }
 

@@ -31,6 +31,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.yield
 
 /**
  * Blends the end of each song into the start of the next: a crossfade of a
@@ -65,6 +66,8 @@ internal class Crossfade(
     private val mainBass: (bass: Float, rest: Float) -> Unit,
     /** True while something else (a quality swap) is moving the main player. */
     private val busy: () -> Boolean,
+    /** True while the service itself puts the main player's song on another stream where it stands: no move of the listener's. */
+    private val restreaming: () -> Boolean = { false },
     /** How long the main player's sound has been silent, as it's decoded (see DspAudioProcessor.meter). */
     private val silentMs: () -> Long = { 0L },
     /** How long the main player's sound has been silent as it's heard (see DspAudioProcessor.heardSilentMs). */
@@ -160,7 +163,7 @@ internal class Crossfade(
 
     private val listener = object : Player.Listener {
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-            if (handingOver || tail == null) return
+            if (handingOver || tail == null || restreamed()) return
             // The old song ran to its end under the blend: the main player is on the next one now,
             // which the second player is already playing; it stays silent until the hand-over.
             if ((reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO || reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT) && phase == Phase.BLENDING) {
@@ -174,7 +177,10 @@ internal class Crossfade(
         }
 
         override fun onPositionDiscontinuity(old: Player.PositionInfo, new: Player.PositionInfo, reason: Int) {
-            if (reason == Player.DISCONTINUITY_REASON_SEEK && !handingOver && tail != null) bail()
+            if (reason != Player.DISCONTINUITY_REASON_SEEK || handingOver || tail == null || restreamed()) return
+            // Its stream opened again where it stood (a new link for a broken one): the hand-over goes on.
+            if (phase == Phase.HANDOVER && old.mediaItemIndex == new.mediaItemIndex && abs(new.positionMs - old.positionMs) <= SAME_PLACE_MS) return
+            bail()
         }
 
         override fun onPlaybackParametersChanged(playbackParameters: androidx.media3.common.PlaybackParameters) {
@@ -197,6 +203,26 @@ internal class Crossfade(
             t.playWhenReady = playWhenReady && main.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE
         }
     }
+
+    /**
+     * Whether the change just told of is the service putting the main player's song on another
+     * stream (it stalled, its link broke), and what that means for the mix. Taken for the
+     * listener's own seek, it dropped the second player while that was the one being heard, and
+     * the song went back to where the main player had stopped to load. During the hand-over the
+     * second player plays on, and the main one is lined up with it once it sounds.
+     */
+    private fun restreamed(): Boolean {
+        if (!restreaming()) return false
+        when (phase) {
+            Phase.HANDOVER -> Unit
+            Phase.BLENDING -> bail(keepPlace = true, why = "the playing song went onto another stream")
+            else -> bail()
+        }
+        return true
+    }
+
+    /** Where the second player has the song while it plays it for the main one, which is loading it; null otherwise. */
+    fun carriedTo(): Long? = tail?.player?.takeIf { phase == Phase.HANDOVER && it.isPlaying }?.let { it.currentPosition + TAIL_LEAD_MS }
 
     fun start() {
         if (ticker?.isActive == true) return
@@ -827,7 +853,8 @@ internal class Crossfade(
             delay(SETTLE_MS)
             val d = drift(follower, leader)
             if (abs(d) <= ALIGNED_MS) return true
-            lead = (lead - d).coerceIn(0L, 1_500L)
+            // Further off than any start-up takes, it's in another place, and says nothing of the delay.
+            if (abs(d) <= MAX_LEAD_MS) lead = (lead - d).coerceIn(0L, MAX_LEAD_MS)
             handingOver = true
             try { follower.seekTo(leader.currentPosition + lead) } finally { handingOver = false }
         }
@@ -983,6 +1010,8 @@ internal class Crossfade(
         }
         mix = scope.launch {
             try {
+                // Whoever put the song on another stream seeks it back to its place next: after that.
+                if (keep && restreaming()) yield()
                 if (keep && incoming != null && nextItem != null) takeBack(t, nextItem, incoming.first, playingIndex, why, known = true)
                 main.volume = 1f
                 val v = t.player.volume
@@ -1065,6 +1094,10 @@ internal class Crossfade(
         const val MIN_LEFT_MS = 400L
         /** The tail is started this far ahead to cover its start-up; corrected after. */
         const val TAIL_LEAD_MS = 150L
+        /** The most a follower is started ahead by. */
+        const val MAX_LEAD_MS = 1_500L
+        /** A seek to within this of where the player already was moves nothing. */
+        const val SAME_PLACE_MS = 50L
         const val START_TIMEOUT_MS = 1_500L
         const val SETTLE_MS = 250L
         const val ALIGN_TRIES = 5

@@ -48,6 +48,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Semaphore
@@ -1645,6 +1646,12 @@ internal object RangedFetch {
     const val CHUNK = 2L * 1024 * 1024
     private const val PARALLEL = 3
     private const val ATTEMPTS = 3
+    /**
+     * Less than [STALL_BYTES] in this long and the address is given up. YouTube can slow one to a
+     * trickle: bytes still come, so no timeout ends it, and the download stood still for good.
+     */
+    private const val STALL_SECONDS = 60
+    private const val STALL_BYTES = 64 * 1024L
 
     /** The ranges already in the part file, for the same file asked for again (see [goingOn]). */
     class Kept {
@@ -1668,6 +1675,7 @@ internal object RangedFetch {
         parallel: Int = PARALLEL,
         maxBytes: Long = Long.MAX_VALUE,
         kept: Kept = Kept(),
+        stallSeconds: Int = STALL_SECONDS,
         onProgress: (Float) -> Unit,
     ) = withContext(Dispatchers.IO) {
         // Ranges land out of order, so a partial file isn't a prefix to resume from: [kept] says which are in.
@@ -1688,13 +1696,31 @@ internal object RangedFetch {
             file.setLength(total)
             val starts = (0 until total step CHUNK).filterNot(kept.ranges::containsKey)
             val next = AtomicInteger(0)
+            // Only ever counts up, unlike [done], which a failed try takes its bytes back from.
+            val received = AtomicLong(0)
             coroutineScope {
-                repeat(minOf(parallel, starts.size)) {
+                val watch = launch {
+                    var mark = 0L
+                    var quiet = 0
+                    while (quiet < stallSeconds) {
+                        delay(1_000)
+                        val now = received.get()
+                        if (now - mark >= STALL_BYTES) { mark = now; quiet = 0 }
+                        // Held back for the song being waited for: not the address's doing.
+                        else if (!com.opentune.playback.SongFirst.holds) quiet++
+                    }
+                    com.opentune.data.DebugLog.w("DownloadWorker", "Nothing much came for $stallSeconds s, at ${done.get() / 1024} of ${total / 1024} kB; asking for a new address")
+                    // As good as refused: the next try leaves out the client this address came from.
+                    StreamResolver.onDownloadRefused(url, 403)
+                    throw IOException("The download stood still")
+                }
+                List(minOf(parallel, starts.size)) {
                     launch {
                         while (true) {
                             val start = starts.getOrNull(next.getAndIncrement()) ?: break
                             val end = minOf(start + CHUNK, total) - 1
                             fetchRange(client, url, headers, start, end, total, file) { n ->
+                                if (n > 0) received.addAndGet(n)
                                 val now = done.addAndGet(n)
                                 val last = reported.get()
                                 if (now - last > 256 * 1024 && reported.compareAndSet(last, now)) onProgress(now.toFloat() / total)
@@ -1702,7 +1728,8 @@ internal object RangedFetch {
                             kept.ranges[start] = end - start + 1
                         }
                     }
-                }
+                }.joinAll()
+                watch.cancel()
             }
         }
         if (part.length() != total) throw IOException("Download came out the wrong size")

@@ -13,17 +13,20 @@ interface LyricsSettings {
   preferSyllables: boolean;
   /** PaxSenix's Spotify and Musixmatch routes need the user's own key. */
   paxsenixKey: string;
+  /** What the translate button translates into: a code from TRANSLATION_LANGUAGES. */
+  translateTo: string;
   setEnabled: (id: LyricsSourceId, on: boolean) => void;
   move: (id: LyricsSourceId, by: -1 | 1) => void;
   setPreferSyllables: (on: boolean) => void;
   setPaxsenixKey: (key: string) => void;
+  setTranslateTo: (code: string) => void;
   /** A whole order and set of switched-off sources at once (another device's, taken over Connect). */
   setSources: (order: readonly LyricsSourceId[], disabled: readonly LyricsSourceId[]) => void;
   reset: () => void;
 }
 
 const KEY = 'opentune:lyrics';
-type Saved = Pick<LyricsSettings, 'order' | 'disabled' | 'preferSyllables' | 'paxsenixKey'>;
+type Saved = Pick<LyricsSettings, 'order' | 'disabled' | 'preferSyllables' | 'paxsenixKey' | 'translateTo'>;
 
 const DEFAULTS: Saved = {
   order: offeredSources(),
@@ -31,6 +34,7 @@ const DEFAULTS: Saved = {
   disabled: ['paxsenix-spotify', 'paxsenix-musixmatch'],
   preferSyllables: false,
   paxsenixKey: '',
+  translateTo: 'en',
 };
 
 function load(): Saved {
@@ -45,8 +49,8 @@ function load(): Saved {
 export const useLyricsSettings = create<LyricsSettings>()((set, get) => {
   const save = (change: Partial<Saved>) => {
     set(change);
-    const { order, disabled, preferSyllables, paxsenixKey } = get();
-    localStorage.setItem(KEY, JSON.stringify({ order, disabled, preferSyllables, paxsenixKey }));
+    const { order, disabled, preferSyllables, paxsenixKey, translateTo } = get();
+    localStorage.setItem(KEY, JSON.stringify({ order, disabled, preferSyllables, paxsenixKey, translateTo }));
   };
   return {
     ...load(),
@@ -61,6 +65,7 @@ export const useLyricsSettings = create<LyricsSettings>()((set, get) => {
     },
     setPreferSyllables: (preferSyllables) => save({ preferSyllables }),
     setPaxsenixKey: (paxsenixKey) => save({ paxsenixKey: paxsenixKey.trim() }),
+    setTranslateTo: (translateTo) => save({ translateTo }),
     setSources: (order, disabled) => save({ order: orderedSources(order), disabled: [...new Set(disabled)] }),
     reset: () => save(DEFAULTS),
   };
