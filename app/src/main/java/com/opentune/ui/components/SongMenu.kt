@@ -541,9 +541,12 @@ private fun QuickAction(
         ) {
             Icon(icon, null, Modifier.size(24.dp), tint = if (active) accent else tint.ink)
         }
-        Text(
-            com.opentune.ui.theme.tr(label), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Medium,
-            color = if (active) tint.ink else tint.inkSoft, modifier = Modifier.padding(top = 8.dp), maxLines = 1,
+        // A name too wide for the button ("Needs Wi-Fi" in a wide font, a long translation) slides by
+        // rather than stopping after its first word.
+        MarqueeText(
+            com.opentune.ui.theme.tr(label), Modifier.padding(top = 8.dp),
+            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
+            color = if (active) tint.ink else tint.inkSoft,
         )
     }
 }
