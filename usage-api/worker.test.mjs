@@ -470,7 +470,7 @@ test('the yesterday badge shows the whole of the day before', async () => {
   assert.equal(shield.message, '1.2k'); assert.equal(shield.label, 'listening yesterday'); assert.equal(shield.cacheSeconds, 3600);
 });
 
-const { housekeeping, NIGHT, KEEP_DAYS } = await import('./worker.mjs');
+const { housekeeping, NIGHT, KEEP_DAYS, DIRECT_ROWS, DIRECT_ROWS_A_DAY } = await import('./worker.mjs');
 test('a day row counts an installation once, even when it updates that day, and keeps its plays', async () => {
   const db = database();
   await ingest(db, body(3, '0.4.2'), now);
@@ -626,13 +626,20 @@ const evening=new Date('2026-11-26T14:00:00Z'), nightly=new Date('2026-11-26T00:
 const lastDays=(n,to='2026-11-26')=>({from:new Date(Date.parse(to)-(n-1)*86400000).toISOString().slice(0,10),to});
 const ranges=[lastDays(1),lastDays(7),lastDays(30),lastDays(90),lastDays(21),lastDays(60),lastDays(366),
   lastDays(11,'2026-10-31'),lastDays(10,'2026-11-25'),lastDays(1,'2026-11-25'),{from:'2026-11-17',to:'2026-11-26'}];
+// A range that starts before the 31 days counted nightly leaves out the versions and the split of the plays.
+const older=(page,now,zone)=>{
+  const day=new Intl.DateTimeFormat('en-CA',{timeZone:zone}).format(now);
+  if(page.range.from>=new Date(Date.parse(day)-31*86400000).toISOString().slice(0,10)||page.range.to<new Date(Date.parse(day)-86400000).toISOString().slice(0,10)) return page;
+  const {versions,...rest}=page,{newInstallations,returningInstallations}=page.split;
+  return {...rest,split:{newInstallations,returningInstallations},long:true};
+};
 async function sameAsBefore(db, now, label, {skip=[]}={}) {
   for(const zone of ['Asia/Kolkata','UTC']) {
     const page=figures(await summary(db,now,zone,{shared:true})), before=figures(await oldSummary(db,now,zone));
     for(const key of skip) { delete page[key]; delete before[key]; }
     assert.deepEqual(page,before,`${label}: summary ${zone}`);
     for(const range of ranges.filter(r=>r.to<=new Intl.DateTimeFormat('en-CA',{timeZone:zone}).format(now)))
-      assert.deepEqual(figures(await analytics(db,range,now,zone,{shared:true})),figures(await oldAnalytics(db,range,now,zone)),`${label}: ${zone} ${range.from}..${range.to}`);
+      assert.deepEqual(figures(await analytics(db,range,now,zone,{shared:true})),older(figures(await oldAnalytics(db,range,now,zone)),now,zone),`${label}: ${zone} ${range.from}..${range.to}`);
   }
 }
 test('the dashboard from the nightly counts matches the queries it replaced, figure for figure', async () => {
@@ -779,7 +786,7 @@ test('the night is counted in small pieces: a start D1 cuts short goes on in the
   const {sql}=built(), at=n=>new Date(nightly.getTime()+n*180_000), small={...NIGHT,pauseMs:0};
   const overloaded=failing(sql,'D1_ERROR: D1 DB is overloaded. Too many resources consumed within a 10 second window.','activity_ist a WHERE a.day BETWEEN');
   const [first,lines]=await quietly(async()=>{ let r; for(let n=0;n<3;n++) r=await housekeeping(overloaded,at(n),small); return r; });
-  assert.ok(first.left.includes('window:Asia/Kolkata')); assert.ok(!first.left.includes('window:UTC')&&!first.left.includes('lifetime'),'the rest is made');
+  assert.ok(first.left.includes('window2:Asia/Kolkata')); assert.ok(!first.left.includes('window2:UTC')&&!first.left.includes('lifetime'),'the rest is made');
   assert.ok(lines.every(l=>l.failed.startsWith('nightly Asia/Kolkata/days:'))); assert.equal(overloaded.tries,lines.length,'one try a start');
   // Each start may be another instance; none may pass the free plan's 50 statements.
   let last, starts=0;
@@ -789,11 +796,66 @@ test('the night is counted in small pieces: a start D1 cuts short goes on in the
   const done=wrapped(sql); await housekeeping(done,at(9),small);
   assert.equal(done.log.length,1,'nothing left: one read');
 });
+test('a long range up to today reads no activity history, whatever it starts on', async () => {
+  const {sql}=built(), db=wrapped(sql);
+  await housekeeping(db,nightly); await housekeeping(db,new Date(nightly.getTime()+60_000));   // the older days' rows too
+  for(const n of [90,45,60,366]) {
+    db.log.length=0;
+    const page=await analytics(db,lastDays(n),evening,'Asia/Kolkata',{shared:true});
+    assert.equal(page.long,true); assert.ok(page.totals.active>0);
+    // Today's rows, yesterday's and today's totals, and the table's first day: as for the 30 days.
+    for(const q of db.log.filter(q=>/(FROM|JOIN) activity/.test(q)))
+      assert.ok(/a\.day BETWEEN \?1 AND \?2`?$/.test(q.trim())||/WHERE day>=\?1 GROUP BY day/.test(q)||/^SELECT MIN\(day\)/.test(q),q);
+    assert.equal(page.cohorts.length,page.daily.length);
+  }
+});
+test('a range that ended is counted only while it is small, and only so much in a day', async () => {
+  const sql=new DatabaseSync(':memory:'); sql.exec(schemaText); history(sql);
+  await housekeeping(wrapped(sql),nightly);
+  const past=lastDays(20,'2026-11-10'), counts=db=>db.log.filter(q=>q.includes('COUNT(DISTINCT installation) AS active,')).length;
+  const small=wrapped(sql), page=await analytics(small,past,evening,'Asia/Kolkata',{shared:true});
+  assert.ok(page.totals.active>0&&page.versions.length>0&&!page.long); assert.equal(counts(small),1);
+  const rows=page.daily.reduce((n,d)=>n+d.active,0);
+  assert.equal(sql.prepare("SELECT payload FROM report_cache WHERE key LIKE 'dash2:spent:%'").get().payload,String(rows));
+  // The day's allowance used up: daily figures alone, from another instance too; the range already counted still shows.
+  sql.exec(`UPDATE report_cache SET payload='${DIRECT_ROWS_A_DAY}' WHERE key LIKE 'dash2:spent:%'`);
+  const spent=wrapped(sql), other={from:'2026-10-20',to:'2026-11-09'}, plain=await analytics(spent,other,evening,'Asia/Kolkata',{shared:true});
+  assert.equal(plain.long,'past'); assert.equal(plain.limited,undefined); assert.equal(plain.totals.active,null); assert.ok(plain.totals.plays>0);
+  assert.equal(plain.cohorts.length,plain.daily.length); assert.equal(counts(spent),0);
+  assert.equal((await analytics(spent,past,evening,'Asia/Kolkata',{shared:true})).totals.active,page.totals.active);
+  // The next UTC day it can be counted again.
+  const next=new Date('2026-11-27T01:00:00Z'); await housekeeping(wrapped(sql),new Date('2026-11-27T00:35:00Z'));
+  assert.ok((await analytics(wrapped(sql),other,next,'Asia/Kolkata',{shared:true})).totals.active>0);
+  // Too large by itself, whatever is left of the day.
+  sql.exec(`DELETE FROM report_cache WHERE key LIKE 'dash2:spent:%'; UPDATE daily_totals SET installations=${DIRECT_ROWS} WHERE day BETWEEN '2026-10-20' AND '2026-10-21'`);
+  const large=wrapped(sql), big=await analytics(large,{from:'2026-10-20',to:'2026-11-08'},next,'Asia/Kolkata',{shared:true});
+  assert.equal(big.long,'past'); assert.equal(counts(large),0);
+});
+test('older days without a new/returning row are filled in at night, a few at a time, never in bulk by a page', async () => {
+  const sql=new DatabaseSync(':memory:'); sql.exec(schemaText); history(sql);
+  const missing=()=>sql.prepare("SELECT COUNT(*) AS n FROM daily_totals t WHERE zone='Asia/Kolkata' AND day<'2026-10-26' AND NOT EXISTS (SELECT 1 FROM daily_cohorts c WHERE c.zone=t.zone AND c.day=t.day)").get().n;
+  const real=new Map(sql.prepare("SELECT day,installations FROM daily_totals WHERE zone='Asia/Kolkata'").all().map(r=>[r.day,r.installations]));
+  const all=missing(); assert.ok(all>20);
+  sql.exec("UPDATE daily_totals SET installations=10000 WHERE zone='Asia/Kolkata' AND day<'2026-10-24'");   // as busy as the real days
+  await housekeeping(wrapped(sql),nightly);
+  const left=missing(); assert.ok(left>0&&left<all&&all-left<=8,`${all} to ${left}`);
+  const db=wrapped(sql), page=await analytics(db,lastDays(90),evening,'Asia/Kolkata',{shared:true});
+  assert.equal(page.cohorts.length,page.daily.length-left); assert.equal(missing(),left,'the page counted none');
+  assert.ok(real.size>0);
+});
+test('after midnight, yesterday and today are counted with the reports so far, and yesterday is not kept as final', async () => {
+  const sql=new DatabaseSync(':memory:'); sql.exec(schemaText); history(sql);
+  await housekeeping(wrapped(sql),nightly);
+  const night=new Date('2026-11-26T20:00:00Z');   // 01:30 on the 27th in India, before that night's count
+  const page=await analytics(wrapped(sql),{from:'2026-11-26',to:'2026-11-27'},night,'Asia/Kolkata',{shared:true});
+  assert.deepEqual(figures(page),figures(await oldAnalytics(wrapped(sql),{from:'2026-11-26',to:'2026-11-27'},night,'Asia/Kolkata')));
+  assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM daily_cohorts WHERE day>='2026-10-27'").get().n,0);
+});
 test('a custom range whose count fails shows its daily figures, is logged, and is not counted again by every visit or instance', async () => {
   const sql=new DatabaseSync(':memory:'); sql.exec(schemaText);
   await recentHistory(wrapped(sql)); await housekeeping(wrapped(sql),new Date());
   const day=n=>new Date(Date.parse(new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata'}).format(new Date()))-n*86400000).toISOString().slice(0,10);
-  const range={from:day(12),to:day(1)}, load=db=>analytics(db,range,new Date(),'Asia/Kolkata',{shared:true}), db=failing(sql), other=failing(sql);
+  const range={from:day(12),to:day(2)}, load=db=>analytics(db,range,new Date(),'Asia/Kolkata',{shared:true}), heavy='COUNT(DISTINCT installation) AS active,', db=failing(sql,'D1_ERROR: out of memory',heavy), other=failing(sql,'D1_ERROR: out of memory',heavy);
   const [page,lines]=await quietly(()=>load(db));
   assert.equal(page.limited,true); assert.ok(page.daily.length>0);
   assert.ok(lines.some(l=>l.failed.startsWith('range:Asia/Kolkata')&&/out of memory/.test(l.error)));
@@ -801,7 +863,7 @@ test('a custom range whose count fails shows its daily figures, is logged, and i
   assert.equal(db.tries+other.tries,1,'not counted again');
   // Past D1's daily limit nothing is remembered as failed: the next visit after the reset counts.
   sql.exec("DELETE FROM report_cache WHERE key LIKE '%failed:%'");
-  const limit=failing(sql,"Your account has exceeded D1's free tier daily row read limit.");
+  const limit=failing(sql,"Your account has exceeded D1's free tier daily row read limit.",heavy);
   await quietly(async()=>assert.equal((await load(limit)).limited,true));
   limit.error=null; assert.equal((await load(limit)).limited,undefined);
 });
@@ -823,8 +885,8 @@ test('when a page cannot be made, the last saved one is shown, marked as such, f
 test('one zone failing at night leaves the other counts made, and the log names it', async () => {
   const {sql}=built(), db=failing(sql,'D1_ERROR: too heavy','activity_ist a WHERE a.installation=i.installation AND a.day BETWEEN ?1');
   const [,lines]=await quietly(()=>housekeeping(db,nightly));
-  assert.deepEqual(lines,[{failed:'nightly Asia/Kolkata/lasts',error:'D1_ERROR: too heavy'}]);
-  assert.deepEqual(sql.prepare("SELECT key FROM report_cache ORDER BY key").all().map(r=>r.key),['dash2:lifetime','dash2:window:UTC']);
+  assert.deepEqual(lines,[{failed:'nightly Asia/Kolkata/all lasts',error:'D1_ERROR: too heavy'}]);
+  assert.deepEqual(sql.prepare("SELECT key FROM report_cache ORDER BY key").all().map(r=>r.key),['dash2:lifetime','dash2:window2:UTC']);
 });
 test('the public and reporting routes never show the database\'s own words', async () => {
   const DB={prepare(){throw new Error('secret detail');},batch(){throw new Error('secret detail');}};
