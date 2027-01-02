@@ -80,3 +80,21 @@ test('telegram session: keys Telegram refuses are forgotten, and the keys step c
   assert.ok(wiped >= 1, 'TDLib’s local data is deleted');
   assert.deepEqual(fake.calls, ['setParameters', 'requestQrCode', 'logOut']);
 });
+
+test('telegram session: keys a locked keyring keeps back are not taken for gone', async () => {
+  const fake = refusingClient();
+  let wiped = 0;
+  const session = new TelegramSession({
+    safe: { ...memorySafe(), locked: () => true },
+    create: () => ({ client: fake.client, closed: fake.closed }),
+    data: { databaseDirectory: 'db', filesDirectory: 'files', wipe: () => void wiped++ },
+    device: { model: 'Test', system: 'Test', appVersion: '1', language: 'en' },
+    onReady: () => undefined,
+    onSignedOut: () => undefined,
+    changed: () => undefined,
+  });
+  session.start();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(wiped, 0, 'the library stays for when the keyring opens');
+  assert.deepEqual(fake.calls, []);
+});

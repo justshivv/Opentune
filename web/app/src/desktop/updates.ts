@@ -43,7 +43,9 @@ export function useDesktopUpdateAction() {
     mutationFn: async (call: UpdateCall): Promise<DesktopUpdateState> => {
       const bridge = getBridge();
       if (!bridge) throw new Error('The desktop app is not answering');
-      return call.method === 'desktop.setAutoUpdate' ? bridge.call(call.method, { enabled: call.enabled }) : bridge.call(call.method, {});
+      return call.method === 'desktop.setAutoUpdate' ? bridge.call(call.method, { enabled: call.enabled })
+        // The answer comes once the installer is downloaded, which the app itself gives half an hour.
+        : bridge.call(call.method, {}, { timeoutMs: call.method === 'desktop.installUpdate' ? 35 * 60_000 : 90_000 });
     },
     onSuccess: (state) => queryClient.setQueryData(updateQueryKey, state),
   });

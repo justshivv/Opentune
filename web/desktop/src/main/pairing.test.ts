@@ -194,3 +194,22 @@ test('extras: only what the code asked for, and only well formed', () => {
   assert.deepEqual(decodeExtras(Buffer.from('not json'), ['lastfm']), {});
   assert.deepEqual(decodeExtras(bytes([1, 2]), ['lastfm']), {});
 });
+
+test('a code taken back takes nothing from a phone already connected', async () => {
+  const receiver = await PairingReceiver.start(HOME, []);
+  const took: string[] = [];
+  const done = receiver.receive((cookie) => (took.push(cookie), true)).catch((e: PairingError) => e.reason);
+  const held = connect({ host: '127.0.0.1', port: receiver.offer.port });
+  held.on('error', () => undefined);
+  await new Promise((r) => held.once('connect', r));
+  await new Promise((r) => setTimeout(r, 50));
+  receiver.close();
+  // Closing blanks the key: a packet sealed with the blank one must not pass for the phone's.
+  const packet = seal(Buffer.alloc(32), Buffer.from(COOKIE), 'session');
+  const header = Buffer.alloc(4);
+  header.writeInt32BE(packet.length, 0);
+  held.write(Buffer.concat([header, packet]));
+  await new Promise((r) => held.once('close', r).resume());
+  assert.equal(await done, 'stopped');
+  assert.deepEqual(took, []);
+});

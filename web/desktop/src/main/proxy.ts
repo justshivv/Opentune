@@ -1,3 +1,4 @@
+import { getCACertificates, setDefaultCACertificates } from 'node:tls';
 import { fetch as undiciFetch, ProxyAgent, type Dispatcher } from 'undici';
 
 /**
@@ -11,6 +12,20 @@ import { fetch as undiciFetch, ProxyAgent, type Dispatcher } from 'undici';
 /** Electron's user agent without the app's and Electron's own tokens: the Chrome it runs. */
 export function chromeAgent(agent: string): string {
   return agent.replace(/\s(?:Electron|NepTune|neptune|@opentune\/desktop)\/\S+/g, '').trim();
+}
+
+/**
+ * Trusts the system's own certificates beside Node's built-in list, as Chromium does for the
+ * page: an antivirus or a company proxy that re-signs HTTPS adds its certificate there, and
+ * without it every request made here failed while the page loaded. Call before any request.
+ */
+export function trustSystemCertificates(): void {
+  try {
+    const system = getCACertificates('system');
+    if (system.length) setDefaultCACertificates([...new Set([...getCACertificates('default'), ...system])]);
+  } catch (error) {
+    console.error('[tls] system certificates not read:', error);
+  }
 }
 
 /** Where a URL should go: straight there, or through an HTTP(S) proxy at this address. */
