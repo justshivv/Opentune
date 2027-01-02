@@ -1,4 +1,5 @@
 import { Check } from 'lucide-react';
+import { isDesktop, titleBar } from '@/desktop/desktop';
 import { liquidGlassSupported } from '@/lib/liquidGlass';
 import { ACCENTS, PLAYER_STYLES, useAppearance } from '@/state/appearance';
 import { Toggle } from './IntegrationSettings';
@@ -71,7 +72,16 @@ export function AppearanceSettings() {
         </label>
         <Toggle label="Animations" detail="Moving artwork, the player's waves and page motion. Your system's reduced-motion setting also applies." checked={a.motion} onChange={(motion) => a.update({ motion })} />
       </section>
-      <p className={settingsUi.footer}>Saved in this browser. Wallpaper colors are in the Android app.</p>
+      {/* Only where the page draws the buttons: macOS places its own. */}
+      {titleBar === 'drawn' && (
+        <>
+          <h3 className={settingsUi.sectionHeader}>Window</h3>
+          <section className={settingsUi.group} aria-label="Window">
+            <Segmented title="Window buttons" value={a.windowButtons} options={[['left', 'Left, Mac style'], ['right', 'Right, Windows style']]} onChange={(windowButtons) => a.update({ windowButtons })} />
+          </section>
+        </>
+      )}
+      {!isDesktop && <p className={settingsUi.footer}>Saved in this browser. Wallpaper colors are in the Android app.</p>}
     </>
   );
 }

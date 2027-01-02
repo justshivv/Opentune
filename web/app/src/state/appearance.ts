@@ -20,10 +20,13 @@ export interface Appearance {
   homeGlow: boolean;
   /** Artist, album and playlist pages: the artwork's own colour, or always a dark or light shade of it. */
   pageTone: 'auto' | 'dark' | 'light';
+  /** The desktop app's window buttons where the page draws them: a Mac's lights at the left, or Windows' at the right. */
+  windowButtons: 'left' | 'right';
 }
 export const DEFAULT_APPEARANCE: Appearance = {
   mode: 'system', accent: '#ff6b57', pureBlack: true, artworkColors: true,
   playerBackground: 'mesh', playerStyle: 'classic', motion: true, liquidGlass: true, homeGlow: false, pageTone: 'auto',
+  windowButtons: 'left',
 };
 export function appearanceOf(value: unknown): Appearance {
   const v = (value && typeof value === 'object' ? value : {}) as Partial<Appearance>;
@@ -38,6 +41,7 @@ export function appearanceOf(value: unknown): Appearance {
     liquidGlass: typeof v.liquidGlass === 'boolean' ? v.liquidGlass : true,
     homeGlow: typeof v.homeGlow === 'boolean' ? v.homeGlow : false,
     pageTone: ['auto', 'dark', 'light'].includes(v.pageTone ?? '') ? v.pageTone! : 'auto',
+    windowButtons: v.windowButtons === 'right' ? 'right' : 'left',
   };
 }
 const KEY = 'opentune:appearance';
