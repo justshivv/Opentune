@@ -196,11 +196,12 @@ export class Gateway {
     this.onStatus('connecting');
     const socket = new WebSocket(this.resumeUrl ?? this.url);
     this.socket = socket;
+    // Kept up while it's retrying too: a worker put to sleep between tries never makes the next one.
+    this.keepAlive ??= setInterval(() => void browser.runtime.getPlatformInfo(), KEEPALIVE_MS);
     let opened = false;
     socket.onopen = () => {
       opened = true;
       this.backoff = INITIAL_RECONNECT_MS;
-      this.keepAlive ??= setInterval(() => void browser.runtime.getPlatformInfo(), KEEPALIVE_MS);
     };
     socket.onmessage = (event) => {
       // Per frame: one payload this build doesn't understand can't take the connection down.
@@ -217,6 +218,7 @@ export class Gateway {
       // 4004: authentication failed. Retrying with the same token never helps.
       if (event.code === 4004) {
         this.looping = false;
+        this.letSleep();
         this.onStatus('error', 'Discord refused the token. Connect the account again.');
         return;
       }
@@ -238,11 +240,14 @@ export class Gateway {
     this.awaitingAck = false;
     this.delivered = null;
     clearTimeout(this.heartbeatTimer);
-    clearInterval(this.keepAlive);
-    this.keepAlive = undefined;
     const socket = this.socket;
     this.socket = null;
     if (socket && socket.readyState <= WebSocket.OPEN) socket.close();
+  }
+
+  private letSleep(): void {
+    clearInterval(this.keepAlive);
+    this.keepAlive = undefined;
   }
 
   private forgetSession(): void {
@@ -391,6 +396,7 @@ export class Gateway {
     this.lastPresence = null;
     this.forgetSession();
     this.teardown();
+    this.letSleep();
     this.onStatus('off');
   }
 }
@@ -504,7 +510,14 @@ async function announce(): Promise<void> {
   listener?.(await discordState());
 }
 
+/** Counts what's asked of the card, so one whose picture took long doesn't land over a later one. */
+let latest = 0;
+/** The tab whose song the card shows. */
+let cardTab: number | undefined;
+
 function closeGateway(): void {
+  latest++;
+  cardTab = undefined;
   clearTimeout(idleTimer);
   gateway?.close();
   gateway = null;
@@ -519,25 +532,41 @@ function ensureGateway(token: string): Gateway {
   return gateway;
 }
 
-/** The page reports what's playing; null takes the card down but leaves the socket up for a while. */
-export async function setPresence(track: DiscordNowPlaying | null, options: DiscordPresenceOptions): Promise<void> {
+/**
+ * The page in [tab] reports what's playing; null takes the card down but leaves the socket up for a while.
+ * Only the tab whose song it is takes it down: another one, opened and not playing, has nothing to say.
+ */
+export async function setPresence(track: DiscordNowPlaying | null, options: DiscordPresenceOptions, tab?: number): Promise<void> {
   if (!AVAILABLE) return;
   const held = await account();
   if (!held || !(await enabled())) return;
+  if (!track && cardTab !== undefined && tab !== cardTab) return;
+  const turn = ++latest;
   clearTimeout(idleTimer);
   if (!track) {
+    cardTab = undefined;
     gateway?.clearActivity();
     idleTimer = setTimeout(closeGateway, IDLE_CLOSE_MS);
     return;
   }
+  cardTab = tab;
   const presence = await buildPresence(held.token, track, options);
+  if (turn !== latest) return;
   await ensureGateway(held.token).sendActivity(presence);
 }
 
 /** Every NepTune page has gone: nobody is playing, so the card comes down with the socket. */
 export function allPagesClosed(): void {
+  latest++;
+  cardTab = undefined;
+  clearTimeout(idleTimer);
   gateway?.clearActivity();
   idleTimer = setTimeout(closeGateway, 2_000);
+}
+
+/** [tab] has gone while others are open: its song's card goes too. */
+export function pageClosed(tab: number | undefined): void {
+  if (tab !== undefined && tab === cardTab) allPagesClosed();
 }
 
 export async function setEnabled(on: boolean): Promise<DiscordState> {

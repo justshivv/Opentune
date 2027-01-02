@@ -57,7 +57,7 @@ function failure(id: string, error: unknown): BridgeResponse {
   return errorResponse(id, code, message.length > MAX_ERROR_MESSAGE ? `${message.slice(0, MAX_ERROR_MESSAGE)}…` : message);
 }
 
-async function handle(request: BridgeRequest): Promise<BridgeResponse> {
+async function handle(request: BridgeRequest, tab?: number): Promise<BridgeResponse> {
   if (request.protocol !== BRIDGE_PROTOCOL) {
     return errorResponse(
       request.id,
@@ -166,7 +166,7 @@ async function handle(request: BridgeRequest): Promise<BridgeResponse> {
         return okResponse<'discord.allowAccess'>(request.id, {});
       case 'discord.presence': {
         const { track, options } = (request as BridgeRequest<'discord.presence'>).params;
-        await discord.setPresence(track, options);
+        await discord.setPresence(track, options, tab);
         return okResponse<'discord.presence'>(request.id, {});
       }
       default:
@@ -196,7 +196,7 @@ function listener(
     return false;
   }
   if (isPlayerSender(sender, SITE_ORIGINS)) noteContact(sender.tab?.id);
-  handle(message)
+  handle(message, sender.tab?.id)
     .catch((error: unknown) => failure(message.id, error))
     .then(sendResponse);
   return true; // answering asynchronously
@@ -231,6 +231,7 @@ function acceptPort(port: Browser.runtime.Port): void {
     // A hidden tab's port can drop and come back; only a lasting silence means the player is gone.
     clearTimeout(lastPortTimer);
     if (!ports.size) lastPortTimer = setTimeout(() => !ports.size && discord.allPagesClosed(), 30_000);
+    else setTimeout(() => [...ports].every((p) => p.sender?.tab?.id !== tabId) && discord.pageClosed(tabId), 30_000);
   });
 }
 

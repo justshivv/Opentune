@@ -62,6 +62,8 @@ export interface Prefs {
   /** "Disconnect" sets this false; the Google session itself is left alone. */
   connected: boolean;
   selectedChannelId: string | null;
+  /** The address of the login it belongs to: its number in the browser moves as others sign in and out. */
+  selectedEmail?: string | null;
 }
 
 /** What each host supplies. */
@@ -98,7 +100,7 @@ function env(): YtAuthEnv {
 
 async function loadPrefs(): Promise<Prefs> {
   const stored = await env().loadPrefs();
-  return { connected: stored?.connected ?? true, selectedChannelId: stored?.selectedChannelId ?? null };
+  return { connected: stored?.connected ?? true, selectedChannelId: stored?.selectedChannelId ?? null, selectedEmail: stored?.selectedEmail ?? null };
 }
 
 async function savePrefs(change: Partial<Prefs>): Promise<void> {
@@ -521,11 +523,15 @@ export function isSessionCookie(cookie: { name: string; domain: string }): boole
   return SESSION_COOKIES.has(cookie.name) && /(^|\.)youtube\.com$/.test(cookie.domain.replace(/^\./, ''));
 }
 
-function chooseChannel({ list, webIndex }: Accounts, selectedId: string | null): StoredChannel | null {
-  const all = list.flatMap((a) => a.channels);
+export function chooseChannel({ list, webIndex }: Pick<Accounts, 'list' | 'webIndex'>, { selectedChannelId, selectedEmail }: Prefs): StoredChannel | null {
+  // By the login's address where it's known: its number may be another person's by now.
+  const theirs = selectedEmail ? list.find((a) => a.email === selectedEmail) : undefined;
+  const channel = selectedChannelId?.slice(selectedChannelId.indexOf(':') + 1);
   const web = list.find((a) => a.authUser === webIndex) ?? list[0];
   return (
-    all.find((c) => c.id === selectedId) ??
+    (selectedEmail
+      ? theirs?.channels.find((c) => (c.pageId ?? 'own') === channel)
+      : list.flatMap((a) => a.channels).find((c) => c.id === selectedChannelId)) ??
     web?.channels.find((c) => c.selectedOnWeb) ??
     web?.channels[0] ??
     null
@@ -544,7 +550,7 @@ export async function authState(refresh = false): Promise<YtAuthState> {
   }
   const read = await accounts(refresh);
   const { list } = read;
-  const active = chooseChannel(read, prefs.selectedChannelId);
+  const active = chooseChannel(read, prefs);
   return {
     browserSignedIn,
     connected: true,
@@ -561,7 +567,7 @@ export async function activeIdentity(): Promise<Identity | null> {
   const prefs = await loadPrefs();
   if (!prefs.connected || (await signingSecret()) === null) return null;
   const read = await accounts(false);
-  const active = chooseChannel(read, prefs.selectedChannelId);
+  const active = chooseChannel(read, prefs);
   // Not "signed out": YouTube didn't answer the account read, and asking again soon may work.
   if (!active && !read.complete) throw new NetworkError(`Couldn't read your Google account just now: ${read.problem}`);
   return active && { authUser: active.authUser, pageId: active.pageId };
@@ -569,8 +575,9 @@ export async function activeIdentity(): Promise<Identity | null> {
 
 export async function selectChannel(id: string): Promise<YtAuthState> {
   const { list } = await accounts(false);
-  if (!list.some((a) => a.channels.some((c) => c.id === id))) throw new Error(`No channel ${id} in this browser`);
-  await savePrefs({ selectedChannelId: id });
+  const account = list.find((a) => a.channels.some((c) => c.id === id));
+  if (!account) throw new Error(`No channel ${id} in this browser`);
+  await savePrefs({ selectedChannelId: id, selectedEmail: account.email });
   return authState();
 }
 
